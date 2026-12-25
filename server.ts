@@ -869,62 +869,158 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       return;
     }
 
-    const upstream = await safeFetch(
-      endpoint,
-      {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          model: logModel,
-          messages: safeMessages,
-          temperature: Number.isFinite(Number(temperature)) ? Number(temperature) : 0.7,
-          max_tokens: Number.isFinite(Number(maxTokens)) ? Math.min(Math.max(64, Number(maxTokens)), 8192) : 1200,
-          stream: false,
-        }),
-      },
-      60000
-    );
+    const baseMaxTokens = Number.isFinite(Number(maxTokens))
+      ? Math.min(Math.max(64, Number(maxTokens)), 8192)
+      : 1600;
+    const reqTemperature = Number.isFinite(Number(temperature)) ? Number(temperature) : 0.7;
 
-    const rawBuf = await readBufferWithLimit(upstream);
-    const text = rawBuf.toString('utf8');
-
-    if (!upstream.ok) {
-      let detail = text.slice(0, 300);
-      try {
-        const parsedErr = JSON.parse(text) as { error?: { message?: string } | string; message?: string };
-        if (typeof parsedErr.error === 'string') detail = parsedErr.error;
-        else if (parsedErr.error && typeof parsedErr.error === 'object' && parsedErr.error.message) {
-          detail = parsedErr.error.message;
-        } else if (parsedErr.message) {
-          detail = parsedErr.message;
-        }
-      } catch {
-        // Keep truncated text
+    const extractMessageText = (msg?: {
+      content?: unknown;
+      reasoning_content?: unknown;
+      reasoning?: unknown;
+      refusal?: unknown;
+    }): string => {
+      if (!msg) return '';
+      if (typeof msg.content === 'string' && msg.content.trim()) {
+        return msg.content.trim();
       }
-      const errMsg = `OpenAI 接口报错 (${upstream.status}): ${detail}`;
-      recordApiLog({
-        category: 'openai',
-        action: 'chat',
-        method: 'POST',
-        target: logTarget,
-        status: upstream.status,
-        durationMs: Date.now() - startedAt,
-        ok: false,
-        model: logModel,
-        summary: errMsg,
-        detail: `消息数: ${safeMessages.length} · 返回: ${detail}`,
-      });
-      res.status(upstream.status).json({ error: errMsg });
-      return;
+      if (Array.isArray(msg.content)) {
+        const joined = msg.content
+          .map((part: unknown) => {
+            if (typeof part === 'string') return part;
+            if (part && typeof part === 'object') {
+              const p = part as { text?: unknown; content?: unknown };
+              if (typeof p.text === 'string') return p.text;
+              if (typeof p.content === 'string') return p.content;
+            }
+            return '';
+          })
+          .join('')
+          .trim();
+        if (joined) return joined;
+      }
+      if (typeof msg.reasoning_content === 'string' && msg.reasoning_content.trim()) {
+        return msg.reasoning_content.trim();
+      }
+      if (typeof msg.reasoning === 'string' && msg.reasoning.trim()) {
+        return msg.reasoning.trim();
+      }
+      return '';
+    };
+
+    const MAX_EMPTY_RETRIES = 2;
+    let finalStatus = 200;
+    let finalContent = '';
+    let finalUsage: Record<string, unknown> | undefined;
+    let lastFinishReason = '';
+
+    for (let attempt = 0; attempt <= MAX_EMPTY_RETRIES; attempt += 1) {
+      const attemptMaxTokens =
+        attempt === 0
+          ? baseMaxTokens
+          : Math.min(8192, Math.max(baseMaxTokens + attempt * 1024, 2400));
+
+      const upstream = await safeFetch(
+        endpoint,
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            model: logModel,
+            messages: safeMessages,
+            temperature: reqTemperature,
+            max_tokens: attemptMaxTokens,
+            stream: false,
+          }),
+        },
+        60000
+      );
+
+      finalStatus = upstream.status;
+      const rawBuf = await readBufferWithLimit(upstream);
+      const text = rawBuf.toString('utf8');
+
+      if (!upstream.ok) {
+        let detail = text.slice(0, 300);
+        try {
+          const parsedErr = JSON.parse(text) as { error?: { message?: string } | string; message?: string };
+          if (typeof parsedErr.error === 'string') detail = parsedErr.error;
+          else if (parsedErr.error && typeof parsedErr.error === 'object' && parsedErr.error.message) {
+            detail = parsedErr.error.message;
+          } else if (parsedErr.message) {
+            detail = parsedErr.message;
+          }
+        } catch {
+          // Keep truncated text
+        }
+        const errMsg = `OpenAI 接口报错 (${upstream.status}): ${detail}`;
+        recordApiLog({
+          category: 'openai',
+          action: 'chat',
+          method: 'POST',
+          target: logTarget,
+          status: upstream.status,
+          durationMs: Date.now() - startedAt,
+          ok: false,
+          model: logModel,
+          summary: errMsg,
+          detail: `消息数: ${safeMessages.length} · 返回: ${detail}`,
+        });
+        res.status(upstream.status).json({ error: errMsg });
+        return;
+      }
+
+      let data: {
+        choices?: Array<{
+          finish_reason?: string;
+          message?: {
+            content?: unknown;
+            reasoning_content?: unknown;
+            reasoning?: unknown;
+            refusal?: unknown;
+          };
+        }>;
+        usage?: Record<string, unknown>;
+      };
+      try {
+        data = JSON.parse(text);
+      } catch {
+        if (attempt < MAX_EMPTY_RETRIES) continue;
+        recordApiLog({
+          category: 'openai',
+          action: 'chat',
+          method: 'POST',
+          target: logTarget,
+          status: 502,
+          durationMs: Date.now() - startedAt,
+          ok: false,
+          model: logModel,
+          summary: 'OpenAI 接口返回的不是有效 JSON',
+        });
+        res.status(502).json({ error: 'OpenAI 接口返回的不是有效 JSON' });
+        return;
+      }
+
+      const choice = data.choices?.[0];
+      lastFinishReason = typeof choice?.finish_reason === 'string' ? choice.finish_reason : '';
+      const extracted = extractMessageText(choice?.message);
+      finalUsage = data.usage;
+
+      if (extracted) {
+        finalContent = extracted;
+        break;
+      }
+      // Retry when upstream returned HTTP 200 with empty content (空回 / token truncation)
     }
 
-    let data: {
-      choices?: Array<{ message?: { content?: string | Array<{ text?: string }> } }>;
-      usage?: Record<string, unknown>;
-    };
-    try {
-      data = JSON.parse(text);
-    } catch {
+    const totalTokens =
+      finalUsage && typeof finalUsage.total_tokens === 'number'
+        ? ` · Tokens ${finalUsage.total_tokens}`
+        : '';
+
+    if (!finalContent) {
+      const reasonNote = lastFinishReason ? `（finish_reason: ${lastFinishReason}）` : '';
+      const errMsg = `OpenAI 接口连续返回空内容（空回）${reasonNote}，请稍后重试或切换模型`;
       recordApiLog({
         category: 'openai',
         action: 'chat',
@@ -934,40 +1030,29 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
         durationMs: Date.now() - startedAt,
         ok: false,
         model: logModel,
-        summary: 'OpenAI 接口返回的不是有效 JSON',
+        summary: errMsg,
+        detail: `消息数: ${safeMessages.length} · 模型: ${logModel}${totalTokens}`,
       });
-      res.status(502).json({ error: 'OpenAI 接口返回的不是有效 JSON' });
+      res.status(502).json({ error: errMsg });
       return;
     }
 
-    const rawContent = data.choices?.[0]?.message?.content;
-    const content =
-      typeof rawContent === 'string'
-        ? rawContent
-        : Array.isArray(rawContent)
-          ? rawContent.map((part) => (typeof part.text === 'string' ? part.text : '')).join('')
-          : '';
-
-    const totalTokens =
-      data.usage && typeof data.usage.total_tokens === 'number'
-        ? ` · Tokens ${data.usage.total_tokens}`
-        : '';
     recordApiLog({
       category: 'openai',
       action: 'chat',
       method: 'POST',
       target: logTarget,
-      status: upstream.status,
+      status: finalStatus,
       durationMs: Date.now() - startedAt,
       ok: true,
       model: logModel,
-      summary: `提炼成功（输出 ${content.length} 字${totalTokens}）`,
+      summary: `提炼成功（输出 ${finalContent.length} 字${totalTokens}）`,
       detail: `消息数: ${safeMessages.length} · 模型: ${logModel}${totalTokens}`,
     });
 
     res.json({
-      content,
-      usage: data.usage,
+      content: finalContent,
+      usage: finalUsage,
       endpoint,
     });
   } catch (err) {

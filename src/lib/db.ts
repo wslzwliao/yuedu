@@ -284,12 +284,27 @@ export async function hydrateDatabase(): Promise<HydratedState> {
   }
   writeLocalBackup('endpoints', rawEndpoints);
 
+  let mergedPresets: PromptPreset[] =
+    (presets as PromptPreset[])?.length ? (presets as PromptPreset[]) : DEFAULT_PRESETS;
+  const presetsSeeded = await db.get('kv', 'builtInPresetsV2Seeded');
+  if (!presetsSeeded && Array.isArray(presets) && presets.length > 0) {
+    const existingIds = new Set(mergedPresets.map((p) => p.id));
+    const additions = DEFAULT_PRESETS.filter((p) => !existingIds.has(p.id));
+    if (additions.length > 0) {
+      mergedPresets = [...mergedPresets, ...additions];
+      await db.put('kv', mergedPresets, 'presets');
+    }
+    await db.put('kv', true, 'builtInPresetsV2Seeded');
+  } else if (!presetsSeeded) {
+    await db.put('kv', true, 'builtInPresetsV2Seeded');
+  }
+
   return {
     books: sortedBooks,
     illustrations: sortedIllustrations,
     endpoints: rawEndpoints,
     openaiConfig: mergedOpenAi,
-    presets: (presets as PromptPreset[])?.length ? (presets as PromptPreset[]) : DEFAULT_PRESETS,
+    presets: mergedPresets,
     schemes: (schemes as ImageScheme[])?.length ? (schemes as ImageScheme[]) : DEFAULT_SCHEMES,
     characters: (characters as CharacterCard[]) || DEFAULT_CHARACTERS,
     replaceRules: (replaceRules as ReplaceRule[]) || DEFAULT_RULES,

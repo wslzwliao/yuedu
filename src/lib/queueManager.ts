@@ -196,21 +196,27 @@ class ImageQueueManager {
     }
 
     try {
-      const start = Math.max(0, paragraphIndex - openaiConfig.contextBefore);
-      const end = Math.min(chapter.paragraphs.length - 1, paragraphIndex + openaiConfig.contextAfter);
-      const ctxLines: string[] = [];
-      for (let i = start; i <= end; i += 1) {
-        if (i === paragraphIndex) continue;
-        const t = transformNovelText(
-          chapter.paragraphs[i],
-          replaceRules,
-          book.conversionMode,
-          book.id,
-          true
-        );
-        if (t) ctxLines.push(t);
+      // Expand context window to ~3 pages around the selected paragraph (unless already covered by selection)
+      const beforeLimit = Math.max(openaiConfig.contextBefore, 8);
+      const afterLimit = Math.max(openaiConfig.contextAfter, 8);
+      const MAX_SIDE_CHARS = 1600;
+      const beforeLines: string[] = [];
+      let usedBefore = 0;
+      for (let i = paragraphIndex - 1; i >= Math.max(0, paragraphIndex - beforeLimit) && usedBefore < MAX_SIDE_CHARS; i -= 1) {
+        const t = transformNovelText(chapter.paragraphs[i], replaceRules, book.conversionMode, book.id, true).trim();
+        if (!t || rawSelection.includes(t)) continue;
+        beforeLines.unshift(t);
+        usedBefore += t.length;
       }
-      const contextSnippet = ctxLines.join('\n');
+      const afterLines: string[] = [];
+      let usedAfter = 0;
+      for (let i = paragraphIndex + 1; i <= Math.min(chapter.paragraphs.length - 1, paragraphIndex + afterLimit) && usedAfter < MAX_SIDE_CHARS; i += 1) {
+        const t = transformNovelText(chapter.paragraphs[i], replaceRules, book.conversionMode, book.id, true).trim();
+        if (!t || rawSelection.includes(t)) continue;
+        afterLines.push(t);
+        usedAfter += t.length;
+      }
+      const contextSnippet = [...beforeLines, ...afterLines].join('\n');
 
       const latestCharacters = this.charactersProvider();
       const activeCharacters = latestCharacters.length > 0 ? latestCharacters : characters;
@@ -240,30 +246,63 @@ class ImageQueueManager {
 
       compiledMessages.push({
         role: 'system',
-        content: buildCharacterSyncInstruction(scopedCharacters, promptMode),
+        content: [
+          '场景挑选要求：请在提供的多页正文范围（当前页及前后页）中，优先挑选最好看、最有画面感的女性角色出场场景（发色、眼眸、服饰、神态、动作或光影互动）；若该范围内确实没有女性角色，再挑选视觉效果最强的核心场景。',
+          '务必直接输出有效英文绘图提示词，不要返回空内容、拒绝语或多余解释。',
+          buildCharacterSyncInstruction(scopedCharacters, promptMode),
+        ].join('\n'),
       });
 
-      const res = await fetch('/api/proxy/openai', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          baseUrl: openaiConfig.baseUrl,
-          apiKey: openaiConfig.apiKey,
-          model: openaiConfig.model,
-          messages: compiledMessages,
-          temperature: openaiConfig.temperature,
-          maxTokens: Math.max(openaiConfig.maxTokens || 1200, 1400),
-        }),
-      });
-      const data = (await res.json()) as { content?: string; error?: string };
-      if (!res.ok) {
-        throw new Error(data.error || `提炼提示词失败 (${res.status})`);
+      const callProxy = async (msgs: typeof compiledMessages, tokens: number): Promise<string> => {
+        const res = await fetch('/api/proxy/openai', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            baseUrl: openaiConfig.baseUrl,
+            apiKey: openaiConfig.apiKey,
+            model: openaiConfig.model,
+            messages: msgs,
+            temperature: openaiConfig.temperature,
+            maxTokens: Math.max(openaiConfig.maxTokens || 1600, tokens),
+          }),
+        });
+        const data = (await res.json()) as { content?: string; error?: string };
+        if (!res.ok) {
+          throw new Error(data.error || `提炼提示词失败 (${res.status})`);
+        }
+        return (data.content || '').trim();
+      };
+
+      let rawOutput = '';
+      let parsed = parseLlmPromptOutput('');
+      try {
+        rawOutput = await callProxy(compiledMessages, 2400);
+        parsed = parseLlmPromptOutput(rawOutput);
+      } catch {
+        // Retry once with simplified direct prompt below
       }
 
-      const rawOutput = data.content || '';
-      const parsed = parseLlmPromptOutput(rawOutput);
       if (!parsed.positive) {
-        throw new Error('未能提炼出有效的正面提示词');
+        const modeHint =
+          promptMode === 'tags'
+            ? '只输出英文 Danbooru 标签（逗号分隔）'
+            : '只输出精炼英文画面描述';
+        const fallbackMessages: typeof compiledMessages = [
+          {
+            role: 'system',
+            content: `你是轻小说插画提示词师。请从以下多页正文中选出最好看的女性角色场景（无女性则选最强画面），${modeHint}。严禁返回空内容或解释。`,
+          },
+          {
+            role: 'user',
+            content: `${matchedChars.length > 0 ? `【角色外观】\n${matchedChars.map((c) => `${c.name}: ${c.appearanceTags}`).join('\n')}\n\n` : ''}【正文】\n${rawSelection}\n${contextSnippet}`.slice(0, 3800),
+          },
+        ];
+        rawOutput = await callProxy(fallbackMessages, 2200);
+        parsed = parseLlmPromptOutput(rawOutput);
+      }
+
+      if (!parsed.positive) {
+        throw new Error('模型多次返回空内容（空回），请稍后重试或切换模型');
       }
 
       const charDrafts = parseCharacterUpdatesFromRaw(rawOutput, scopedCharacters);

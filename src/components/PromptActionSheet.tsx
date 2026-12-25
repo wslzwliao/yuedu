@@ -305,23 +305,34 @@ export function PromptActionSheet({
     }
     setLlmLoading(true);
     try {
-      const res = await fetch('/api/proxy/openai', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          baseUrl: openaiConfig.baseUrl,
-          apiKey: openaiConfig.apiKey,
-          model: openaiConfig.model,
-          messages: compiledMessages,
-          temperature: openaiConfig.temperature,
-          maxTokens: openaiConfig.maxTokens,
-        }),
-      });
-      const data = (await res.json()) as { content?: string; error?: string };
-      if (!res.ok) {
-        throw new Error(data.error || `提炼失败 (${res.status})`);
+      let parsed = parseLlmPromptOutput('');
+      let lastErr = '';
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const res = await fetch('/api/proxy/openai', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            baseUrl: openaiConfig.baseUrl,
+            apiKey: openaiConfig.apiKey,
+            model: openaiConfig.model,
+            messages: compiledMessages,
+            temperature: openaiConfig.temperature,
+            maxTokens: Math.max(openaiConfig.maxTokens || 1600, 1800 + attempt * 600),
+          }),
+        });
+        const data = (await res.json()) as { content?: string; error?: string };
+        if (!res.ok) {
+          lastErr = data.error || `提炼失败 (${res.status})`;
+          if (attempt === 0 && (res.status >= 500 || lastErr.includes('空'))) continue;
+          throw new Error(lastErr);
+        }
+        parsed = parseLlmPromptOutput(data.content || '');
+        if (parsed.positive) break;
+        lastErr = '模型返回了空内容（空回），正在重试或请切换模型';
       }
-      const parsed = parseLlmPromptOutput(data.content || '');
+      if (!parsed.positive) {
+        throw new Error(lastErr || '模型返回为空（空回），请重试或切换模型');
+      }
       setPositivePrompt(parsed.positive);
       const mergedNeg = [activeScheme?.negativePrompt || '', parsed.negative]
         .map((s) => s.trim())

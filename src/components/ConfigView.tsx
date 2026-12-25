@@ -1006,10 +1006,11 @@ export function ConfigView(props: ConfigViewProps) {
               </div>
 
               <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-                可用变量占位符：
+                当前预设的 <span className="font-mono-tabular text-[var(--text-secondary)]">system</span> 条目会同步应用于<strong>手动选段生图、每章自动生图与翻页预生成</strong>；修改后立即生效。可用变量：
                 <span className="font-mono-tabular text-[var(--text-secondary)]">
-                  {' {{selection}}'} 选中段落 · {'{{context}}'} 前后文 · {'{{characters}}'} 匹配角色卡 · {'{{style}}'} 画风方案 · {'{{mode}}'} 提示词模式
+                  {' {{selection}}'} 选中/窗口正文 · {'{{context}}'} 前后文 · {'{{characters}}'} 匹配角色卡 · {'{{style}}'} 画风方案 · {'{{mode}}'} 提示词模式
                 </span>
+                （支持 <span className="font-mono-tabular text-[var(--text-secondary)]">{'{{#nl}}...{{/nl}}'}</span> / <span className="font-mono-tabular text-[var(--text-secondary)]">{'{{^nl}}...{{/nl}}'}</span> 按自然语言/Tag 模式切换）
               </p>
 
               <div className="space-y-3">

@@ -300,6 +300,7 @@ export function ReaderView({
   const [menuVisible, setMenuVisible] = useState(false);
   const [selectedParagraph, setSelectedParagraph] = useState<number | null>(null);
   const [selectionUnits, setSelectionUnits] = useState<SelectionUnit[]>([]);
+  const [selectionCurrentPageIndices, setSelectionCurrentPageIndices] = useState<number[]>([]);
   const [selStart, setSelStart] = useState(0);
   const [selEnd, setSelEnd] = useState(0);
   const [chapterTransitionHidden, setChapterTransitionHidden] = useState(false);
@@ -657,6 +658,32 @@ export function ReaderView({
     return firstIdx;
   }, []);
 
+  const getPageWindowParagraphIndices = useCallback(
+    (startPage: number, endPage: number): number[] => {
+      const colEl = columnsRef.current;
+      if (!colEl || pageSize.width <= 0) return [];
+      const stride = pageSize.width + PAGE_GAP;
+      const clampedStart = Math.max(0, Math.min(totalPages - 1, startPage));
+      const clampedEnd = Math.max(clampedStart, Math.min(totalPages - 1, endPage));
+      const winLeft = clampedStart * stride + 8;
+      const winRight = clampedEnd * stride + pageSize.width - 8;
+      const colLeft = colEl.getBoundingClientRect().left;
+      const indices: number[] = [];
+      paragraphRefs.current.forEach((el, idx) => {
+        const rect = el.getBoundingClientRect();
+        if (rect.height <= 0 || rect.width <= 0) return;
+        const relLeft = rect.left - colLeft;
+        const relRight = rect.right - colLeft;
+        if (relRight > winLeft && relLeft < winRight) {
+          indices.push(idx);
+        }
+      });
+      indices.sort((a, b) => a - b);
+      return indices;
+    },
+    [pageSize.width, totalPages]
+  );
+
   const getFirstVisibleParagraphInPage = useCallback(
     (targetPage: number): number => {
       if (targetPage <= 0 || pageSize.width <= 0) return 0;
@@ -869,17 +896,33 @@ export function ReaderView({
     const leadPages = clampNumber(Math.round(readerSettings.autoGenPageLead ?? 2), 1, 12);
     const rawTargetPage = pageIndex + leadPages;
 
-    const findCandidateInChapter = (targetCh: Chapter, startIdx: number): number | null => {
+    const getExcludedSet = (targetCh: Chapter): Set<number> => {
+      const set = new Set<number>();
       const imgs = bookImagesByChapter.get(targetCh.id);
-      const taskParas = new Set<number>();
+      if (imgs) imgs.forEach((_, idx) => set.add(idx));
       for (const task of queueTasks) {
         if (task.chapterId === targetCh.id && task.status !== 'done') {
-          taskParas.add(task.paragraphIndex);
+          set.add(task.paragraphIndex);
         }
       }
-      for (let i = startIdx; i < targetCh.paragraphs.length; i += 1) {
-        if (imgs?.has(i) || taskParas.has(i)) continue;
-        if (autoTriggeredKeysRef.current.has(`p:${targetCh.id}:${i}`)) continue;
+      autoTriggeredKeysRef.current.forEach((key) => {
+        const prefix = `p:${targetCh.id}:`;
+        if (key.startsWith(prefix)) {
+          const parsed = Number(key.slice(prefix.length));
+          if (Number.isFinite(parsed)) set.add(parsed);
+        }
+      });
+      return set;
+    };
+
+    const findEligibleWindowInChapter = (
+      targetCh: Chapter,
+      candidateIndices: number[]
+    ): { window: number[]; anchor: number; excluded: Set<number> } | null => {
+      const excluded = getExcludedSet(targetCh);
+      const validWindow = candidateIndices.filter((i) => i >= 0 && i < targetCh.paragraphs.length);
+      for (const i of validWindow) {
+        if (excluded.has(i)) continue;
         const cleaned = transformNovelText(
           targetCh.paragraphs[i],
           replaceRules,
@@ -888,40 +931,75 @@ export function ReaderView({
           true
         ).trim();
         if (cleaned.length >= 18) {
-          return i;
+          return { window: validWindow, anchor: i, excluded };
         }
       }
       return null;
     };
 
+    const buildOpeningWindow = (targetCh: Chapter): number[] => {
+      const out: number[] = [];
+      let total = 0;
+      for (let i = 0; i < targetCh.paragraphs.length && out.length < 14 && total < 2200; i += 1) {
+        out.push(i);
+        total += targetCh.paragraphs[i].length;
+      }
+      return out;
+    };
+
     let targetChapter: Chapter | null = null;
-    let chosenIdx: number | null = null;
+    let targetWindow: number[] = [];
+    let targetAnchor = 0;
+    let targetExcluded = new Set<number>();
     let isNextChapterTarget = false;
 
     if (rawTargetPage < totalPages) {
-      const startPara = getFirstVisibleParagraphInPage(rawTargetPage);
-      const found = findCandidateInChapter(chapter, startPara);
-      if (found !== null) {
+      // Build 3-page window centered on rawTargetPage (prev + target + next page)
+      const threePageWindow = getPageWindowParagraphIndices(rawTargetPage - 1, rawTargetPage + 1);
+      const matched = findEligibleWindowInChapter(chapter, threePageWindow);
+      if (matched) {
         targetChapter = chapter;
-        chosenIdx = found;
-      } else if (nextChapter) {
-        const nextFound = findCandidateInChapter(nextChapter, 0);
-        if (nextFound !== null) {
-          targetChapter = nextChapter;
-          chosenIdx = nextFound;
-          isNextChapterTarget = true;
+        targetWindow = matched.window;
+        targetAnchor = matched.anchor;
+        targetExcluded = matched.excluded;
+      } else {
+        // Spill forward if the 3-page window is already illustrated
+        const startForward = getFirstVisibleParagraphInPage(Math.min(totalPages - 1, rawTargetPage + 1));
+        const forwardIndices: number[] = [];
+        let fwdLen = 0;
+        for (let i = startForward; i < chapter.paragraphs.length && forwardIndices.length < 14 && fwdLen < 2200; i += 1) {
+          forwardIndices.push(i);
+          fwdLen += chapter.paragraphs[i].length;
+        }
+        const fwdMatch = findEligibleWindowInChapter(chapter, forwardIndices);
+        if (fwdMatch) {
+          targetChapter = chapter;
+          targetWindow = fwdMatch.window;
+          targetAnchor = fwdMatch.anchor;
+          targetExcluded = fwdMatch.excluded;
+        } else if (nextChapter) {
+          const nextMatch = findEligibleWindowInChapter(nextChapter, buildOpeningWindow(nextChapter));
+          if (nextMatch) {
+            targetChapter = nextChapter;
+            targetWindow = nextMatch.window;
+            targetAnchor = nextMatch.anchor;
+            targetExcluded = nextMatch.excluded;
+            isNextChapterTarget = true;
+          }
         }
       }
     } else if (nextChapter) {
-      const nextFound = findCandidateInChapter(nextChapter, 0);
-      if (nextFound !== null) {
+      const nextMatch = findEligibleWindowInChapter(nextChapter, buildOpeningWindow(nextChapter));
+      if (nextMatch) {
         targetChapter = nextChapter;
-        chosenIdx = nextFound;
+        targetWindow = nextMatch.window;
+        targetAnchor = nextMatch.anchor;
+        targetExcluded = nextMatch.excluded;
         isNextChapterTarget = true;
       }
     }
 
-    if (!targetChapter || chosenIdx === null) return;
+    if (!targetChapter || targetWindow.length === 0) return;
 
     const resolved = resolveAutoConfig();
     if (!resolved) return;
@@ -931,19 +1009,20 @@ export function ReaderView({
     }
 
     const finalChapter = targetChapter;
-    const finalIdx = chosenIdx;
-    autoTriggeredKeysRef.current.add(`p:${finalChapter.id}:${finalIdx}`);
+    const finalAnchor = targetAnchor;
     autoInFlightRef.current = true;
     showAutoToast(
       isNextChapterTarget
-        ? `已触发预生成：下一章第 ${finalIdx + 1} 段...`
-        : `已触发预生成：第 ${rawTargetPage + 1} 页（第 ${finalIdx + 1} 段）...`
+        ? '正在从下一章前段挑选女性画面预生成...'
+        : `正在从第 ${Math.max(1, rawTargetPage)}–${Math.min(totalPages, rawTargetPage + 2)} 页挑选画面预生成...`
     );
 
     void generateAutoParagraphPayload({
       book,
       chapter: finalChapter,
-      paragraphIndex: finalIdx,
+      paragraphIndex: finalAnchor,
+      windowIndices: targetWindow,
+      excludedIndices: targetExcluded,
       openaiConfig,
       preset: resolved.preset,
       scheme: resolved.scheme,
@@ -955,11 +1034,12 @@ export function ReaderView({
       onCharacterUpdates,
     })
       .then((payload) => {
+        autoTriggeredKeysRef.current.add(`p:${finalChapter.id}:${payload.paragraphIndex}`);
         onEnqueueImage(payload);
         showAutoToast(
           isNextChapterTarget
-            ? `已预排队下一章第 ${finalIdx + 1} 段配图`
-            : `已预排队第 ${rawTargetPage + 1} 页（第 ${finalIdx + 1} 段）配图`
+            ? `已预排队下一章第 ${payload.paragraphIndex + 1} 段配图`
+            : `已预排队第 ${payload.paragraphIndex + 1} 段配图`
         );
       })
       .catch((err: unknown) => {
@@ -975,6 +1055,7 @@ export function ReaderView({
     pageSize.width,
     chapterIndex,
     nextChapter,
+    getPageWindowParagraphIndices,
     getFirstVisibleParagraphInPage,
     scheduleProgressSave,
     book,
@@ -1297,18 +1378,68 @@ export function ReaderView({
     }
   };
 
+  const getExpandedWindowParagraphIndices = (
+    anchorIdx?: number
+  ): { expanded: number[]; current: number[] } => {
+    const current = getVisibleParagraphIndices(anchorIdx);
+    const expandedSet = new Set<number>(current);
+
+    if (isPaginated && pageSize.width > 0) {
+      let centerPage = pageIndex;
+      if (typeof anchorIdx === 'number' && columnsRef.current) {
+        const el = paragraphRefs.current.get(anchorIdx);
+        if (el) {
+          const stride = pageSize.width + PAGE_GAP;
+          const colLeft = columnsRef.current.getBoundingClientRect().left;
+          const relLeft = el.getBoundingClientRect().left - colLeft;
+          if (relLeft >= -16) {
+            centerPage = clampNumber(Math.floor(relLeft / stride), 0, totalPages - 1);
+          }
+        }
+      }
+      const win = getPageWindowParagraphIndices(centerPage - 1, centerPage + 1);
+      win.forEach((i) => expandedSet.add(i));
+    } else if (scrollContainerRef.current) {
+      const scRect = scrollContainerRef.current.getBoundingClientRect();
+      const topLimit = scRect.top - scRect.height;
+      const bottomLimit = scRect.bottom + scRect.height;
+      paragraphRefs.current.forEach((el, idx) => {
+        const rect = el.getBoundingClientRect();
+        if (rect.height <= 0) return;
+        if (rect.bottom > topLimit && rect.top < bottomLimit) {
+          expandedSet.add(idx);
+        }
+      });
+    }
+
+    // Guarantee generous surrounding paragraphs even on short screens
+    const baseMin = current.length > 0 ? current[0] : typeof anchorIdx === 'number' ? anchorIdx : 0;
+    const baseMax =
+      current.length > 0 ? current[current.length - 1] : typeof anchorIdx === 'number' ? anchorIdx : 0;
+    const padStart = Math.max(0, baseMin - 4);
+    const padEnd = Math.min(chapter.paragraphs.length - 1, baseMax + 4);
+    for (let i = padStart; i <= padEnd; i += 1) {
+      expandedSet.add(i);
+    }
+    if (typeof anchorIdx === 'number') expandedSet.add(anchorIdx);
+
+    const expanded = Array.from(expandedSet).sort((a, b) => a - b);
+    return { expanded, current };
+  };
+
   const openParagraphPanel = (idx?: number, _existingSelection = '') => {
     setMenuVisible(false);
     setDrawer('none');
     if (selectedParagraph !== null) {
       setSelectedParagraph(null);
       setSelectionUnits([]);
+      setSelectionCurrentPageIndices([]);
       return;
     }
 
-    const visibleIndices = getVisibleParagraphIndices(idx);
+    const { expanded, current } = getExpandedWindowParagraphIndices(idx);
     const units: SelectionUnit[] = [];
-    for (const pIdx of visibleIndices) {
+    for (const pIdx of expanded) {
       const raw = chapter.paragraphs[pIdx] || '';
       const displayText = transformNovelText(
         raw,
@@ -1329,10 +1460,11 @@ export function ReaderView({
     }
 
     if (units.length === 0) {
-      showAutoToast('当前页暂无可用于生图的正文', true);
+      showAutoToast('当前范围暂无可用于生图的正文', true);
       return;
     }
-    const anchorIdx = typeof idx === 'number' ? idx : units[0].paragraphIndex;
+    const anchorIdx = typeof idx === 'number' ? idx : current[0] ?? units[0].paragraphIndex;
+    setSelectionCurrentPageIndices(current);
     setSelectionUnits(units);
     setSelStart(0);
     setSelEnd(units.length - 1);
@@ -2905,12 +3037,18 @@ export function ReaderView({
           }
           return chunks.join('').trim();
         })();
-        const anchorParaIdx = selectedUnits[0]?.paragraphIndex ?? selectedParagraph;
+        const currentSet = new Set<number>(selectionCurrentPageIndices);
+        const anchorParaIdx = selectedUnits.some((u) => u.paragraphIndex === selectedParagraph)
+          ? selectedParagraph
+          : selectedUnits.find((u) => currentSet.has(u.paragraphIndex))?.paragraphIndex ??
+            selectedUnits[0]?.paragraphIndex ??
+            selectedParagraph;
 
         const closeSelectionModal = () => {
           selDragRef.current = null;
           setSelectedParagraph(null);
           setSelectionUnits([]);
+          setSelectionCurrentPageIndices([]);
         };
 
         const updateRangeAtPoint = (clientX: number, clientY: number) => {
@@ -2942,6 +3080,22 @@ export function ReaderView({
           };
           window.addEventListener('mousemove', onMove);
           window.addEventListener('mouseup', onUp);
+        };
+
+        const selectCurrentPageOnly = () => {
+          const curSet = new Set<number>(selectionCurrentPageIndices);
+          let first = -1;
+          let last = -1;
+          selectionUnits.forEach((u, i) => {
+            if (curSet.has(u.paragraphIndex)) {
+              if (first === -1) first = i;
+              last = i;
+            }
+          });
+          if (first !== -1) {
+            setSelStart(first);
+            setSelEnd(last);
+          }
         };
 
         const selectOnlyDoubleClickedPara = () => {
@@ -2994,7 +3148,7 @@ export function ReaderView({
                 <div className="min-w-0">
                   <h2 className="text-base font-semibold leading-tight">选取正文</h2>
                   <p className="text-[11px] text-[var(--text-muted)] mt-0.5 truncate">
-                    默认整页 · 已选 {chosenText.length} 字 · 拖动「起/止」标点选区
+                    默认三页范围（上页+当前页+下页）· 已选 {chosenText.length} 字 · 自动挑最好看的女性画面
                   </p>
                 </div>
                 <button
@@ -3021,7 +3175,14 @@ export function ReaderView({
                         : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]'
                     }`}
                   >
-                    整页
+                    三页范围
+                  </button>
+                  <button
+                    type="button"
+                    onClick={selectCurrentPageOnly}
+                    className="min-h-[32px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
+                  >
+                    当前页
                   </button>
                   <button
                     type="button"
@@ -3032,7 +3193,7 @@ export function ReaderView({
                   </button>
                 </div>
                 <span className="text-[11px] text-[var(--text-muted)] hidden sm:inline">
-                  也可直接点句子收窄范围
+                  拖动「起/止」或点句子微调
                 </span>
               </div>
 

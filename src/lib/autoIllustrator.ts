@@ -6,6 +6,7 @@ import {
 import {
   combineFullPrompt,
   compilePresetMessages,
+  compilePresetPrefixMessages,
   matchCharactersInText,
   parseLlmPromptOutput,
   resolveDimensions,
@@ -159,6 +160,9 @@ function parseChapterPicks(
 ): Array<{ index: number; positive: string; negative: string; aspect?: AspectPreset }> {
   let text = raw.trim();
   text = text.replace(/<thinking>[\s\S]*?<\/thinking>/gi, '').trim();
+  if (text.includes('<thinking>') && !text.includes('</thinking>')) {
+    text = text.slice(0, text.indexOf('<thinking>')).trim();
+  }
   const fence = text.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
   const candidate = fence ? fence[1].trim() : text;
   const start = candidate.indexOf('{');
@@ -214,31 +218,49 @@ function parseChapterPicks(
 async function callOpenAiProxy(
   openaiConfig: OpenAiConfig,
   messages: CompiledMessage[],
-  minMaxTokens = 1200
+  minMaxTokens = 1600
 ): Promise<string> {
-  const res = await fetch('/api/proxy/openai', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      baseUrl: openaiConfig.baseUrl,
-      apiKey: openaiConfig.apiKey,
-      model: openaiConfig.model,
-      messages,
-      temperature: openaiConfig.temperature,
-      maxTokens: Math.max(openaiConfig.maxTokens || 1200, minMaxTokens),
-    }),
-  });
-  const data = (await res.json()) as { content?: string; error?: string };
-  if (!res.ok) {
-    throw new Error(data.error || `提炼提示词失败 (${res.status})`);
+  const maxAttempts = 2;
+  let lastError = '模型返回为空，请稍后重试';
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    try {
+      const res = await fetch('/api/proxy/openai', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          baseUrl: openaiConfig.baseUrl,
+          apiKey: openaiConfig.apiKey,
+          model: openaiConfig.model,
+          messages,
+          temperature: openaiConfig.temperature,
+          maxTokens: Math.max(openaiConfig.maxTokens || 1600, minMaxTokens + attempt * 600),
+        }),
+      });
+      const data = (await res.json()) as { content?: string; error?: string };
+      if (!res.ok) {
+        lastError = data.error || `提炼提示词失败 (${res.status})`;
+        if (attempt < maxAttempts - 1 && (res.status >= 500 || lastError.includes('空'))) {
+          continue;
+        }
+        throw new Error(lastError);
+      }
+      const text = (data.content || '').trim();
+      if (text) return text;
+      lastError = '模型返回了空内容（空回）';
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : '提炼提示词失败';
+      if (attempt >= maxAttempts - 1) throw new Error(lastError);
+    }
   }
-  return data.content || '';
+  throw new Error(lastError);
 }
 
 export async function generateAutoParagraphPayload(params: {
   book: Book;
   chapter: Chapter;
   paragraphIndex: number;
+  windowIndices?: number[];
+  excludedIndices?: Set<number>;
   openaiConfig: OpenAiConfig;
   preset: PromptPreset;
   scheme: ImageScheme;
@@ -253,6 +275,8 @@ export async function generateAutoParagraphPayload(params: {
     book,
     chapter,
     paragraphIndex,
+    windowIndices,
+    excludedIndices,
     openaiConfig,
     preset,
     scheme,
@@ -264,53 +288,162 @@ export async function generateAutoParagraphPayload(params: {
     onCharacterUpdates,
   } = params;
 
-  const rawSelection = transformNovelText(
-    chapter.paragraphs[paragraphIndex] || '',
-    replaceRules,
-    book.conversionMode,
-    book.id,
-    true
-  );
+  const cleanPara = (idx: number) =>
+    transformNovelText(chapter.paragraphs[idx] || '', replaceRules, book.conversionMode, book.id, true).trim();
 
-  const start = Math.max(0, paragraphIndex - openaiConfig.contextBefore);
-  const end = Math.min(chapter.paragraphs.length - 1, paragraphIndex + openaiConfig.contextAfter);
-  const ctxLines: string[] = [];
-  for (let i = start; i <= end; i += 1) {
-    if (i === paragraphIndex) continue;
-    const t = transformNovelText(chapter.paragraphs[i], replaceRules, book.conversionMode, book.id, true);
-    if (t) ctxLines.push(t);
+  // Build an expanded ~3-page window centered on paragraphIndex (when caller didn't pass one)
+  const resolvedWindow: Array<{ index: number; text: string }> = [];
+  if (windowIndices && windowIndices.length > 0) {
+    const uniq = Array.from(new Set(windowIndices))
+      .filter((i) => i >= 0 && i < chapter.paragraphs.length)
+      .sort((a, b) => a - b);
+    for (const i of uniq) {
+      const t = cleanPara(i);
+      if (t) resolvedWindow.push({ index: i, text: t });
+    }
+  } else {
+    const MAX_WINDOW_CHARS = 3600;
+    const before: Array<{ index: number; text: string }> = [];
+    const after: Array<{ index: number; text: string }> = [];
+    const centerText = cleanPara(paragraphIndex);
+    let usedBefore = 0;
+    for (let i = paragraphIndex - 1; i >= 0 && before.length < 12 && usedBefore < MAX_WINDOW_CHARS / 2; i -= 1) {
+      const t = cleanPara(i);
+      if (!t) continue;
+      before.unshift({ index: i, text: t });
+      usedBefore += t.length;
+    }
+    let usedAfter = 0;
+    for (
+      let i = paragraphIndex + 1;
+      i < chapter.paragraphs.length && after.length < 12 && usedAfter < MAX_WINDOW_CHARS / 2;
+      i += 1
+    ) {
+      const t = cleanPara(i);
+      if (!t) continue;
+      after.push({ index: i, text: t });
+      usedAfter += t.length;
+    }
+    resolvedWindow.push(...before);
+    if (centerText) resolvedWindow.push({ index: paragraphIndex, text: centerText });
+    resolvedWindow.push(...after);
   }
-  const contextSnippet = ctxLines.join('\n');
 
-  const matchedChars = matchCharactersInText(`${rawSelection}\n${contextSnippet}`, characters, book.id);
+  // Fallback if window somehow empty
+  if (resolvedWindow.length === 0) {
+    const fallbackText = cleanPara(paragraphIndex);
+    resolvedWindow.push({ index: paragraphIndex, text: fallbackText || chapter.title });
+  }
+
+  const eligibleForPick = resolvedWindow.filter((item) => !excludedIndices?.has(item.index));
+  const pickPool = eligibleForPick.length > 0 ? eligibleForPick : resolvedWindow;
+  const pickIndexSet = new Set<number>(pickPool.map((item) => item.index));
+
+  const windowCombinedText = resolvedWindow.map((item) => item.text).join('\n');
+  const numberedWindow = resolvedWindow
+    .map((item) => {
+      const clipped = item.text.length > 420 ? `${item.text.slice(0, 420)}…` : item.text;
+      return `[P${item.index}] ${clipped}`;
+    })
+    .join('\n');
+
+  const matchedChars = matchCharactersInText(windowCombinedText, characters, book.id);
   const promptMode: PromptMode = scheme.preferredPromptMode || openaiConfig.promptMode;
-  const compiled = compilePresetMessages({
+  const scopedChars = characters.filter((c) => !c.bookId || c.bookId === book.id);
+  const charsText =
+    scopedChars.length > 0
+      ? scopedChars.map((c) => `- ${c.name}（别名：${c.aliases.join('/') || '无'}）：${c.appearanceTags}`).join('\n')
+      : '（暂无预设角色卡，请根据正文描写提取外观）';
+
+  const styleHint = [scheme.name, scheme.prefixPrompt, scheme.suffixPrompt].filter(Boolean).join(' | ');
+  const focusNote = getFocusInstruction(focus, customFocus);
+  const formatInstruction =
+    promptMode === 'tags'
+      ? '正面提示词使用英文 Danbooru 标签串（逗号分隔），涵盖人数主体、角色外观、动作表情、服装、场景、光影与镜头景别。'
+      : '正面提示词使用精炼英文自然语言段落描写，按主体与动作、外貌服饰、环境光线、镜头氛围组织。';
+
+  const presetPrefixMessages = compilePresetPrefixMessages({
     preset,
     promptMode,
-    selection: rawSelection,
-    context: contextSnippet,
     matchedCharacters: matchedChars,
     scheme,
+    selection: numberedWindow,
+    context: charsText,
   });
 
-  const scopedChars = characters.filter((c) => !c.bookId || c.bookId === book.id);
-  const focusNote = getFocusInstruction(focus, customFocus);
-  compiled.push({
-    role: 'system',
-    content: `自动配图画面偏好：${focusNote}`,
-  });
-  compiled.push({
-    role: 'system',
-    content: buildCharacterSyncInstruction(scopedChars, promptMode),
-  });
+  const windowMessages: CompiledMessage[] = [
+    ...presetPrefixMessages,
+    {
+      role: 'system',
+      content: [
+        '【当前自动任务协议｜三页窗口选图】以下是当前页及其前后页（约三页范围）的带编号正文窗口。',
+        '请仔细通读整段窗口，从中选出 1 个最适合画成插画的精彩场景——优先挑选最好看、最有画面感与表现力的女性角色出场场景（发色、眼眸、服饰、神态、动作或光影互动）；若该范围内确实没有女性角色，再挑选视觉效果最强的核心场景。',
+        `附加偏好：${focusNote}`,
+        `输出规范：${formatInstruction}`,
+        '如前方预设包含 <thinking> 清单，请先完成单个简短的 <thinking>...</thinking> 结论块，然后立即输出下方 JSON；务必直接给出结果，不要返回空内容或多余解释。',
+        buildCharacterSyncInstruction(scopedChars, promptMode),
+        '最终 JSON 必须严格使用以下字段：\n{\n  "index": 选中段落的编号整数,\n  "positive": "英文正面提示词",\n  "negative": "可选英文负面词",\n  "aspect": "portrait 或 landscape 或 square",\n  "characters": [\n    { "name": "新增或外貌有变化的角色原名", "aliases": ["简称"], "appearanceTags": "最新完整英文外貌", "note": "简短中文说明" }\n  ]\n}',
+      ].join('\n'),
+    },
+    {
+      role: 'user',
+      content: [
+        `【小说章节】${chapter.title}`,
+        `【画风参考】${styleHint || '轻小说插画'}`,
+        `【角色外观档案】\n${charsText}`,
+        `【可选段落编号范围】${Array.from(pickIndexSet).map((i) => `P${i}`).join(', ')}`,
+        `【三页范围正文窗口】\n${numberedWindow}`,
+      ].join('\n\n'),
+    },
+  ];
 
-  const content = await callOpenAiProxy(openaiConfig, compiled);
-  const parsed = parseLlmPromptOutput(content);
-  if (!parsed.positive) {
-    throw new Error('未能提炼出有效的正面提示词');
+  let rawContent = '';
+  let parsed = parseLlmPromptOutput('');
+  try {
+    rawContent = await callOpenAiProxy(openaiConfig, windowMessages, 2400);
+    parsed = parseLlmPromptOutput(rawContent);
+  } catch {
+    // Fall through to simplified direct retry below
   }
 
-  const charDrafts = parseCharacterUpdatesFromRaw(content, scopedChars);
+  // Anti-empty-response fallback retry: simplified direct prompt
+  if (!parsed.positive) {
+    const fallbackParaIdx =
+      pickFallbackFromCandidates(pickPool, 'female') ?? pickPool[0]?.index ?? paragraphIndex;
+    const directMessages: CompiledMessage[] = [
+      ...compilePresetMessages({
+        preset,
+        promptMode,
+        selection: resolvedWindow.map((item) => item.text).join('\n').slice(0, 3200),
+        context: '',
+        matchedCharacters: matchedChars,
+        scheme,
+      }),
+      {
+        role: 'system',
+        content: `请从上述多页正文中选出一个最适合插画的女性角色精彩画面（无女性则选最强画面），${formatInstruction} 只输出英文绘图提示词，不要输出空内容或解释。`,
+      },
+    ];
+    rawContent = await callOpenAiProxy(openaiConfig, directMessages, 1800);
+    parsed = parseLlmPromptOutput(rawContent);
+    if (parsed.index === undefined) {
+      parsed.index = fallbackParaIdx;
+    }
+  }
+
+  if (!parsed.positive) {
+    throw new Error('模型多次返回空内容，未能生成有效提示词');
+  }
+
+  const chosenParagraphIndex =
+    parsed.index !== undefined && pickIndexSet.has(parsed.index)
+      ? parsed.index
+      : pickFallbackFromCandidates(pickPool, 'female') ?? paragraphIndex;
+
+  const rawSelection = cleanPara(chosenParagraphIndex) || windowCombinedText.slice(0, 600);
+  const contextSnippet = windowCombinedText.slice(0, 1200);
+
+  const charDrafts = parseCharacterUpdatesFromRaw(rawContent, scopedChars);
   const syncedCharIds =
     charDrafts.length > 0 && onCharacterUpdates ? onCharacterUpdates(book.id, charDrafts) : [];
   const finalCharIds = Array.from(
@@ -329,7 +462,7 @@ export async function generateAutoParagraphPayload(params: {
     chapterId: chapter.id,
     chapterIndex: chapter.index,
     chapterTitle: chapter.title,
-    paragraphIndex,
+    paragraphIndex: chosenParagraphIndex,
     endpointId: endpoint.id,
     endpointName: endpoint.name,
     characterIds: finalCharIds,
@@ -449,10 +582,20 @@ export async function generateAutoChapterPayloads(params: {
       ? `均匀分布要求：下方正文已被平均划分为 ${effectiveTarget} 个区间（区间 1/${effectiveTarget} 至区间 ${effectiveTarget}/${effectiveTarget}）。你必须从每个区间中恰好挑选 1 个最适合配图的段落（共 ${effectiveTarget} 个，按章节先后顺序排列），不要集中在同一段区域。`
       : '请从下方正文中挑选 1 个最适合配图的段落。';
 
+  const presetPrefixMessages = compilePresetPrefixMessages({
+    preset,
+    promptMode,
+    matchedCharacters: availableChars,
+    scheme,
+    selection: numberedChapter,
+    context: charsText,
+  });
+
   const messages: CompiledMessage[] = [
+    ...presetPrefixMessages,
     {
       role: 'system',
-      content: `你是轻小说视觉导演。请从下方带编号的章节段落中，选出最适合配图的 ${effectiveTarget} 个段落，并直接为每个段落生成英文绘图提示词。\n${distributionRule}\n剧情/画面偏好：${focusNote}\n输出规范：${formatInstruction}\n${buildCharacterSyncInstruction(availableChars, promptMode)}\n请严格返回如下 JSON，不要附带额外解释：\n{\n  "picks": [\n    { "index": 段落编号整数, "positive": "正面提示词", "negative": "可选负面词", "aspect": "portrait 或 landscape 或 square" }\n  ],\n  "characters": [\n    { "name": "新增或外貌有变化的角色全名", "aliases": ["简称"], "appearanceTags": "最新完整英文外貌", "note": "简短中文说明" }\n  ]\n}`,
+      content: `【当前自动任务协议｜整章区间均匀选图】请从下方带编号的章节段落中，选出最适合配图的 ${effectiveTarget} 个段落，并直接为每个段落生成英文绘图提示词。\n${distributionRule}\n剧情/画面偏好：${focusNote}\n输出规范：${formatInstruction}\n如前方预设包含 <thinking> 清单，请先完成单个 <thinking>...</thinking> 结论块，然后立即输出下方 JSON；不要返回空内容或多余解释。\n${buildCharacterSyncInstruction(availableChars, promptMode)}\n最终 JSON 必须严格使用以下字段：\n{\n  "picks": [\n    { "index": 段落编号整数, "positive": "正面提示词", "negative": "可选负面词", "aspect": "portrait 或 landscape 或 square" }\n  ],\n  "characters": [\n    { "name": "新增或外貌有变化的角色原名", "aliases": ["简称"], "appearanceTags": "最新完整英文外貌", "note": "简短中文说明" }\n  ]\n}`,
     },
     {
       role: 'user',
@@ -465,7 +608,7 @@ export async function generateAutoChapterPayloads(params: {
     },
   ];
 
-  const minTokens = effectiveTarget >= 4 ? 2800 : effectiveTarget >= 2 ? 1800 : 1200;
+  const minTokens = effectiveTarget >= 4 ? 3600 : effectiveTarget >= 2 ? 2600 : 2200;
   const rawOutput = await callOpenAiProxy(openaiConfig, messages, minTokens);
   const charDrafts = parseCharacterUpdatesFromRaw(rawOutput, availableChars);
   const syncedCharIds =
@@ -543,6 +686,8 @@ export async function generateAutoChapterPayloads(params: {
         book,
         chapter,
         paragraphIndex: fallbackIdx,
+        windowIndices: rawZones[z].map((item) => item.index),
+        excludedIndices,
         openaiConfig,
         preset,
         scheme,
