@@ -299,7 +299,13 @@ export async function hydrateDatabase(): Promise<HydratedState> {
         merged.pageTurnMode = 'slide';
       }
       const lead = Number(merged.autoGenPageLead);
-      merged.autoGenPageLead = Number.isFinite(lead) ? Math.min(6, Math.max(1, Math.round(lead))) : 2;
+      merged.autoGenPageLead = Number.isFinite(lead) ? Math.min(12, Math.max(1, Math.round(lead))) : 2;
+      const chCount = Number(merged.autoGenChapterCount);
+      merged.autoGenChapterCount = Number.isFinite(chCount) ? Math.min(6, Math.max(1, Math.round(chCount))) : 1;
+      const pageInterval = Number(merged.autoGenPageInterval);
+      merged.autoGenPageInterval = Number.isFinite(pageInterval)
+        ? Math.min(20, Math.max(1, Math.round(pageInterval)))
+        : 5;
       return merged;
     })(),
     activePresetId: (activePresetId as string) || DEFAULT_PRESETS[0].id,

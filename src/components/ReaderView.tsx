@@ -570,7 +570,7 @@ export function ReaderView({
     chapterImagesByPara.forEach((_, idx) => existingIndices.add(idx));
     chapterTasksByPara.forEach((_, idx) => existingIndices.add(idx));
 
-    const targetCount = clampNumber(Math.round(readerSettings.autoGenChapterCount || 1), 1, 3);
+    const targetCount = clampNumber(Math.round(readerSettings.autoGenChapterCount || 1), 1, 6);
     const remaining = targetCount - existingIndices.size;
     if (remaining <= 0) {
       autoTriggeredKeysRef.current.add(chKey);
@@ -866,7 +866,7 @@ export function ReaderView({
     if (!readerSettings.autoGenEnabled || !readerSettings.autoGenPageIntervalEnabled) return;
     if (autoInFlightRef.current) return;
 
-    const leadPages = clampNumber(Math.round(readerSettings.autoGenPageLead ?? 2), 1, 6);
+    const leadPages = clampNumber(Math.round(readerSettings.autoGenPageLead ?? 2), 1, 12);
     const rawTargetPage = pageIndex + leadPages;
 
     const findCandidateInChapter = (targetCh: Chapter, startIdx: number): number | null => {
@@ -1171,7 +1171,7 @@ export function ReaderView({
       setSelectedParagraph(null);
       if (delta === 1) {
         if (readerSettings.autoGenEnabled && readerSettings.autoGenPageIntervalEnabled) {
-          const threshold = clampNumber(Math.round(readerSettings.autoGenPageInterval || 5), 2, 20);
+          const threshold = clampNumber(Math.round(readerSettings.autoGenPageInterval || 5), 1, 20);
           forwardPageCountRef.current += 1;
           if (forwardPageCountRef.current >= threshold) {
             forwardPageCountRef.current = 0;
@@ -2679,34 +2679,39 @@ export function ReaderView({
 
                   {readerSettings.autoGenEnabled && (
                     <div className="space-y-3.5 pl-3 border-l-2 border-[var(--accent)]/35">
-                      <div className="flex items-center justify-between gap-2">
-                        <label className="flex items-center gap-2 text-xs cursor-pointer min-h-[40px]">
-                          <input
-                            type="checkbox"
-                            checked={readerSettings.autoGenChapter}
-                            onChange={(e) =>
-                              onUpdateReaderSettings({ autoGenChapter: e.target.checked })
-                            }
-                            className="w-4 h-4 accent-[var(--accent)]"
-                          />
-                          <span>每章自动生成</span>
-                        </label>
-                        <NumericStepper
-                          label="每章张数"
-                          value={readerSettings.autoGenChapterCount}
-                          min={1}
-                          max={3}
-                          step={1}
-                          unit="张"
-                          compact
-                          disabled={!readerSettings.autoGenChapter}
-                          onChange={(next) => onUpdateReaderSettings({ autoGenChapterCount: next })}
-                        />
-                      </div>
-
-                      <div className="space-y-2">
+                      <div className="space-y-1.5">
                         <div className="flex items-center justify-between gap-2">
                           <label className="flex items-center gap-2 text-xs cursor-pointer min-h-[40px]">
+                            <input
+                              type="checkbox"
+                              checked={readerSettings.autoGenChapter}
+                              onChange={(e) =>
+                                onUpdateReaderSettings({ autoGenChapter: e.target.checked })
+                              }
+                              className="w-4 h-4 accent-[var(--accent)]"
+                            />
+                            <span>每章自动生成</span>
+                          </label>
+                          <NumericStepper
+                            label="每章张数"
+                            value={readerSettings.autoGenChapterCount}
+                            min={1}
+                            max={6}
+                            step={1}
+                            unit="张"
+                            compact
+                            disabled={!readerSettings.autoGenChapter}
+                            onChange={(next) => onUpdateReaderSettings({ autoGenChapterCount: next })}
+                          />
+                        </div>
+                        <p className="text-[11px] text-[var(--text-muted)]">
+                          可选 1–6 张，自动按区间均匀分布于整章正文
+                        </p>
+                      </div>
+
+                      <div className="space-y-2.5 p-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)]/70">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="flex items-center gap-2 text-xs font-medium cursor-pointer min-h-[38px]">
                             <input
                               type="checkbox"
                               checked={readerSettings.autoGenPageIntervalEnabled}
@@ -2722,7 +2727,7 @@ export function ReaderView({
                           <NumericStepper
                             label="翻页间隔"
                             value={readerSettings.autoGenPageInterval}
-                            min={2}
+                            min={1}
                             max={20}
                             step={1}
                             unit="页"
@@ -2733,21 +2738,26 @@ export function ReaderView({
                             }
                           />
                         </div>
-                        <div className="flex items-center justify-between gap-2 pl-6">
-                          <span
-                            className={`text-xs ${
-                              readerSettings.autoGenPageIntervalEnabled
-                                ? 'text-[var(--text-secondary)]'
-                                : 'text-[var(--text-muted)]'
-                            }`}
-                          >
-                            提前几页生成
-                          </span>
+                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-hairline)]">
+                          <div className="min-w-0">
+                            <span
+                              className={`text-xs font-medium block ${
+                                readerSettings.autoGenPageIntervalEnabled
+                                  ? 'text-[var(--text-primary)]'
+                                  : 'text-[var(--text-muted)]'
+                              }`}
+                            >
+                              提前多少页生成
+                            </span>
+                            <span className="text-[11px] text-[var(--text-muted)]">
+                              1–12 页，生图慢时可调大
+                            </span>
+                          </div>
                           <NumericStepper
                             label="提前页数"
                             value={readerSettings.autoGenPageLead ?? 2}
                             min={1}
-                            max={6}
+                            max={12}
                             step={1}
                             unit="页"
                             compact

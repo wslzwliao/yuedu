@@ -94,19 +94,17 @@ function getFocusInstruction(focus: AutoSceneFocus, customFocus?: string): strin
   return custom ? `${base}\n额外偏好：${custom}` : base;
 }
 
-function pickFallbackParagraphIndex(
-  paragraphs: string[],
-  excludedIndices: Set<number>,
+function pickFallbackFromCandidates(
+  candidates: Array<{ index: number; text: string }>,
   focus: AutoSceneFocus
 ): number | null {
   const femaleHintRe = /她|少女|女孩|女子|姑娘|小姐|女士|女人|公主|学姐|学妹|母亲|姐姐|妹妹|裙|发辫|长发|眼眸|眉眼/;
   let bestIdx: number | null = null;
   let bestScore = -1;
 
-  for (let i = 0; i < paragraphs.length; i += 1) {
-    if (excludedIndices.has(i)) continue;
-    const text = paragraphs[i].trim();
-    if (text.length < 28) continue;
+  for (const item of candidates) {
+    const text = item.text.trim();
+    if (!text) continue;
     let score = Math.min(text.length, 240);
     if (focus === 'female' && femaleHintRe.test(text)) {
       score += 300;
@@ -116,10 +114,42 @@ function pickFallbackParagraphIndex(
     }
     if (score > bestScore) {
       bestScore = score;
-      bestIdx = i;
+      bestIdx = item.index;
     }
   }
   return bestIdx;
+}
+
+function subsampleZoneCandidates(
+  zoneItems: Array<{ index: number; text: string }>,
+  budgetChars: number
+): Array<{ index: number; text: string }> {
+  if (zoneItems.length === 0) return [];
+  const total = zoneItems.reduce((sum, item) => sum + Math.min(item.text.length, 360), 0);
+  if (total <= budgetChars || zoneItems.length <= 2) {
+    return zoneItems.map((item) => ({
+      index: item.index,
+      text: item.text.length > 360 ? `${item.text.slice(0, 360)}…` : item.text,
+    }));
+  }
+  const picked: Array<{ index: number; text: string }> = [];
+  let used = 0;
+  // Estimate how many items fit, then pick evenly spaced items across the zone
+  const avgLen = Math.max(80, Math.round(total / zoneItems.length));
+  const targetKeep = Math.max(2, Math.min(zoneItems.length, Math.floor(budgetChars / avgLen)));
+  for (let i = 0; i < targetKeep; i += 1) {
+    const pos =
+      targetKeep === 1
+        ? 0
+        : Math.min(zoneItems.length - 1, Math.round((i * (zoneItems.length - 1)) / (targetKeep - 1)));
+    const item = zoneItems[pos];
+    if (picked.some((p) => p.index === item.index)) continue;
+    const clipped = item.text.length > 360 ? `${item.text.slice(0, 360)}…` : item.text;
+    if (picked.length >= 1 && used + clipped.length > budgetChars + 200) break;
+    picked.push({ index: item.index, text: clipped });
+    used += clipped.length;
+  }
+  return picked;
 }
 
 function parseChapterPicks(
@@ -183,7 +213,8 @@ function parseChapterPicks(
 
 async function callOpenAiProxy(
   openaiConfig: OpenAiConfig,
-  messages: CompiledMessage[]
+  messages: CompiledMessage[],
+  minMaxTokens = 1200
 ): Promise<string> {
   const res = await fetch('/api/proxy/openai', {
     method: 'POST',
@@ -194,7 +225,7 @@ async function callOpenAiProxy(
       model: openaiConfig.model,
       messages,
       temperature: openaiConfig.temperature,
-      maxTokens: Math.max(openaiConfig.maxTokens || 1200, 1200),
+      maxTokens: Math.max(openaiConfig.maxTokens || 1200, minMaxTokens),
     }),
   });
   const data = (await res.json()) as { content?: string; error?: string };
@@ -350,25 +381,46 @@ export async function generateAutoChapterPayloads(params: {
     onCharacterUpdates,
   } = params;
 
-  const targetCount = Math.max(1, Math.min(3, Math.round(count)));
+  const targetCount = Math.max(1, Math.min(6, Math.round(count)));
   const cleanedParas = chapter.paragraphs.map((p) =>
     transformNovelText(p, replaceRules, book.conversionMode, book.id, true).trim()
   );
 
-  const candidates: Array<{ index: number; text: string }> = [];
-  let totalLen = 0;
+  // Collect ALL eligible paragraphs across the entire chapter so late chapters aren't truncated
+  const allCandidates: Array<{ index: number; text: string }> = [];
   for (let i = 0; i < cleanedParas.length; i += 1) {
     if (excludedIndices.has(i)) continue;
     const t = cleanedParas[i];
     if (t.length < 18) continue;
-    if (totalLen + t.length > 5600 && candidates.length >= 6) break;
-    candidates.push({ index: i, text: t });
-    totalLen += t.length;
+    allCandidates.push({ index: i, text: t });
   }
 
-  if (candidates.length === 0) return [];
+  if (allCandidates.length === 0) return [];
 
-  const validIndices = new Set(candidates.map((c) => c.index));
+  const effectiveTarget = Math.min(targetCount, allCandidates.length);
+  const totalCandidates = allCandidates.length;
+
+  // Partition eligible paragraphs into `effectiveTarget` equal zones spanning start -> end
+  const rawZones: Array<Array<{ index: number; text: string }>> = Array.from(
+    { length: effectiveTarget },
+    () => []
+  );
+  const indexToZone = new Map<number, number>();
+  for (let pos = 0; pos < totalCandidates; pos += 1) {
+    const zoneIdx = Math.min(
+      effectiveTarget - 1,
+      Math.floor((pos * effectiveTarget) / totalCandidates)
+    );
+    const item = allCandidates[pos];
+    rawZones[zoneIdx].push(item);
+    indexToZone.set(item.index, zoneIdx);
+  }
+
+  // Subsample evenly inside each zone so total prompt fits comfortably while keeping every zone represented
+  const perZoneBudget = Math.max(480, Math.floor(9600 / effectiveTarget));
+  const promptZones = rawZones.map((zoneItems) => subsampleZoneCandidates(zoneItems, perZoneBudget));
+  const validIndices = new Set<number>(allCandidates.map((c) => c.index));
+
   const promptMode: PromptMode = scheme.preferredPromptMode || openaiConfig.promptMode;
   const availableChars = characters.filter((c) => !c.bookId || c.bookId === book.id);
   const charsText =
@@ -379,16 +431,28 @@ export async function generateAutoChapterPayloads(params: {
   const styleHint = [scheme.name, scheme.prefixPrompt, scheme.suffixPrompt].filter(Boolean).join(' | ');
   const focusNote = getFocusInstruction(focus, customFocus);
 
-  const numberedChapter = candidates.map((c) => `[P${c.index}] ${c.text}`).join('\n');
+  const numberedChapter = promptZones
+    .map((zoneItems, zIdx) => {
+      const header = `【区间 ${zIdx + 1}/${effectiveTarget}】`;
+      const lines = zoneItems.map((c) => `[P${c.index}] ${c.text}`).join('\n');
+      return `${header}\n${lines}`;
+    })
+    .join('\n\n');
+
   const formatInstruction =
     promptMode === 'tags'
       ? '正面提示词使用英文 Danbooru 标签串（逗号分隔），涵盖人数主体、角色外观、动作表情、服装、场景、光影与镜头景别。'
       : '正面提示词使用精炼英文自然语言段落描写，按主体与动作、外貌服饰、环境光线、镜头氛围组织。';
 
+  const distributionRule =
+    effectiveTarget > 1
+      ? `均匀分布要求：下方正文已被平均划分为 ${effectiveTarget} 个区间（区间 1/${effectiveTarget} 至区间 ${effectiveTarget}/${effectiveTarget}）。你必须从每个区间中恰好挑选 1 个最适合配图的段落（共 ${effectiveTarget} 个，按章节先后顺序排列），不要集中在同一段区域。`
+      : '请从下方正文中挑选 1 个最适合配图的段落。';
+
   const messages: CompiledMessage[] = [
     {
       role: 'system',
-      content: `你是轻小说视觉导演。请从下方带编号的章节段落中，选出最适合配图的 ${targetCount} 个段落，并直接为每个段落生成英文绘图提示词。\n剧情/画面偏好：${focusNote}\n输出规范：${formatInstruction}\n${buildCharacterSyncInstruction(availableChars, promptMode)}\n请严格返回如下 JSON，不要附带额外解释：\n{\n  "picks": [\n    { "index": 段落编号整数, "positive": "正面提示词", "negative": "可选负面词", "aspect": "portrait 或 landscape 或 square" }\n  ],\n  "characters": [\n    { "name": "新增或外貌有变化的角色全名", "aliases": ["简称"], "appearanceTags": "最新完整英文外貌", "note": "简短中文说明" }\n  ]\n}`,
+      content: `你是轻小说视觉导演。请从下方带编号的章节段落中，选出最适合配图的 ${effectiveTarget} 个段落，并直接为每个段落生成英文绘图提示词。\n${distributionRule}\n剧情/画面偏好：${focusNote}\n输出规范：${formatInstruction}\n${buildCharacterSyncInstruction(availableChars, promptMode)}\n请严格返回如下 JSON，不要附带额外解释：\n{\n  "picks": [\n    { "index": 段落编号整数, "positive": "正面提示词", "negative": "可选负面词", "aspect": "portrait 或 landscape 或 square" }\n  ],\n  "characters": [\n    { "name": "新增或外貌有变化的角色全名", "aliases": ["简称"], "appearanceTags": "最新完整英文外貌", "note": "简短中文说明" }\n  ]\n}`,
     },
     {
       role: 'user',
@@ -401,73 +465,100 @@ export async function generateAutoChapterPayloads(params: {
     },
   ];
 
-  const rawOutput = await callOpenAiProxy(openaiConfig, messages);
+  const minTokens = effectiveTarget >= 4 ? 2800 : effectiveTarget >= 2 ? 1800 : 1200;
+  const rawOutput = await callOpenAiProxy(openaiConfig, messages, minTokens);
   const charDrafts = parseCharacterUpdatesFromRaw(rawOutput, availableChars);
   const syncedCharIds =
     charDrafts.length > 0 && onCharacterUpdates ? onCharacterUpdates(book.id, charDrafts) : [];
-  const picks = parseChapterPicks(rawOutput, validIndices, targetCount);
+  const rawPicks = parseChapterPicks(rawOutput, validIndices, Math.max(effectiveTarget * 2, 6));
 
-  if (picks.length > 0) {
-    return picks.map((pick) => {
-      const rawSelection = cleanedParas[pick.index] || '';
-      const ctxLines: string[] = [];
-      for (
-        let i = Math.max(0, pick.index - 1);
-        i <= Math.min(cleanedParas.length - 1, pick.index + 1);
-        i += 1
-      ) {
-        if (i !== pick.index && cleanedParas[i]) ctxLines.push(cleanedParas[i]);
-      }
-      const contextSnippet = ctxLines.join('\n');
-      const matched = matchCharactersInText(`${rawSelection}\n${contextSnippet}`, characters, book.id);
-      const finalCharIds = Array.from(
-        new Set([...matched.map((c) => c.id), ...syncedCharIds])
-      );
-      const dims = resolveDimensions(scheme, pick.aspect);
+  // Enforce at most 1 pick per zone to guarantee even distribution across the full chapter
+  const zonePicks: Array<(typeof rawPicks)[number] | null> = Array.from(
+    { length: effectiveTarget },
+    () => null
+  );
+  for (const pick of rawPicks) {
+    const z = indexToZone.get(pick.index);
+    if (z === undefined || zonePicks[z] !== null) continue;
+    zonePicks[z] = pick;
+  }
 
-      return {
-        bookId: book.id,
-        chapterId: chapter.id,
-        chapterIndex: chapter.index,
-        chapterTitle: chapter.title,
-        paragraphIndex: pick.index,
-        endpointId: endpoint.id,
-        endpointName: endpoint.name,
-        characterIds: finalCharIds,
-        positivePrompt: combineFullPrompt(pick.positive, scheme),
-        negativePrompt: [scheme.negativePrompt, pick.negative].map((s) => s.trim()).filter(Boolean).join(', '),
-        schemeName: scheme.name,
-        model: scheme.model,
-        sampler: scheme.sampler,
-        steps: scheme.steps,
-        scale: scheme.scale,
-        width: dims.width,
-        height: dims.height,
-        noiseSchedule: scheme.noiseSchedule,
-        rawSelection,
-        contextSnippet,
-        promptMode,
-        presetName: preset.name,
-      };
+  const payloads: AutoEnqueuePayload[] = [];
+  const missingZones: number[] = [];
+
+  for (let z = 0; z < effectiveTarget; z += 1) {
+    const pick = zonePicks[z];
+    if (!pick) {
+      missingZones.push(z);
+      continue;
+    }
+    const rawSelection = cleanedParas[pick.index] || '';
+    const ctxLines: string[] = [];
+    for (
+      let i = Math.max(0, pick.index - 1);
+      i <= Math.min(cleanedParas.length - 1, pick.index + 1);
+      i += 1
+    ) {
+      if (i !== pick.index && cleanedParas[i]) ctxLines.push(cleanedParas[i]);
+    }
+    const contextSnippet = ctxLines.join('\n');
+    const matched = matchCharactersInText(`${rawSelection}\n${contextSnippet}`, characters, book.id);
+    const finalCharIds = Array.from(
+      new Set([...matched.map((c) => c.id), ...syncedCharIds])
+    );
+    const dims = resolveDimensions(scheme, pick.aspect);
+
+    payloads.push({
+      bookId: book.id,
+      chapterId: chapter.id,
+      chapterIndex: chapter.index,
+      chapterTitle: chapter.title,
+      paragraphIndex: pick.index,
+      endpointId: endpoint.id,
+      endpointName: endpoint.name,
+      characterIds: finalCharIds,
+      positivePrompt: combineFullPrompt(pick.positive, scheme),
+      negativePrompt: [scheme.negativePrompt, pick.negative].map((s) => s.trim()).filter(Boolean).join(', '),
+      schemeName: scheme.name,
+      model: scheme.model,
+      sampler: scheme.sampler,
+      steps: scheme.steps,
+      scale: scheme.scale,
+      width: dims.width,
+      height: dims.height,
+      noiseSchedule: scheme.noiseSchedule,
+      rawSelection,
+      contextSnippet,
+      promptMode,
+      presetName: preset.name,
     });
   }
 
-  // Fallback if LLM didn't return structured JSON picks
-  const fallbackIdx = pickFallbackParagraphIndex(cleanedParas, excludedIndices, focus);
-  if (fallbackIdx === null) return [];
-  const single = await generateAutoParagraphPayload({
-    book,
-    chapter,
-    paragraphIndex: fallbackIdx,
-    openaiConfig,
-    preset,
-    scheme,
-    endpoint,
-    characters,
-    replaceRules,
-    focus,
-    customFocus,
-    onCharacterUpdates,
-  });
-  return [single];
+  // Fill any empty zone with a fallback paragraph from that exact zone so distribution stays even
+  for (const z of missingZones) {
+    const fallbackIdx = pickFallbackFromCandidates(rawZones[z], focus);
+    if (fallbackIdx === null) continue;
+    try {
+      const generated = await generateAutoParagraphPayload({
+        book,
+        chapter,
+        paragraphIndex: fallbackIdx,
+        openaiConfig,
+        preset,
+        scheme,
+        endpoint,
+        characters,
+        replaceRules,
+        focus,
+        customFocus,
+        onCharacterUpdates,
+      });
+      payloads.push(generated);
+    } catch {
+      // Skip only this zone if fallback call fails while keeping other zones
+    }
+  }
+
+  payloads.sort((a, b) => a.paragraphIndex - b.paragraphIndex);
+  return payloads;
 }
