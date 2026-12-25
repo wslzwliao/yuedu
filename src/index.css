@@ -75,6 +75,14 @@
   font-family: var(--font-serif);
 }
 
+.font-reader-sans {
+  font-family: var(--font-ui);
+}
+
+.font-reader-kai {
+  font-family: "LXGW WenKai", "Kaiti SC", "STKaiti", "KaiTi", "DFKai-SB", Georgia, serif;
+}
+
 .font-mono-tabular {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
@@ -108,8 +116,40 @@
   animation: sheet-up 180ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+@keyframes page-cover-next {
+  from {
+    opacity: 0.45;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes page-cover-prev {
+  from {
+    opacity: 0.45;
+    transform: translateX(-28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.animate-page-cover-next {
+  animation: page-cover-next 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.animate-page-cover-prev {
+  animation: page-cover-prev 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .animate-sheet-up {
+  .animate-sheet-up,
+  .animate-page-cover-next,
+  .animate-page-cover-prev {
     animation: none;
   }
 }

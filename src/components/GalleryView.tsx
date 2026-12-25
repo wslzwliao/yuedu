@@ -1,6 +1,16 @@
 import { useMemo, useState } from 'react';
 import JSZip from 'jszip';
-import { Download, Image as ImageIcon } from 'lucide-react';
+import {
+  BookMarked,
+  Check,
+  CheckSquare,
+  Download,
+  Image as ImageIcon,
+  LocateFixed,
+  Search,
+  Square,
+  Trash2,
+} from 'lucide-react';
 import type { Book, CharacterCard, Illustration } from '../types';
 
 interface GalleryViewProps {
@@ -10,6 +20,9 @@ interface GalleryViewProps {
   selectedBookId: string;
   onSelectBookId: (bookId: string) => void;
   onOpenLightbox: (ill: Illustration) => void;
+  onDeleteIllustrations: (ids: string[]) => void;
+  onSetAsCover: (ill: Illustration) => void;
+  onJumpToParagraph: (ill: Illustration) => void;
 }
 
 export function GalleryView({
@@ -19,11 +32,27 @@ export function GalleryView({
   selectedBookId,
   onSelectBookId,
   onOpenLightbox,
+  onDeleteIllustrations,
+  onSetAsCover,
+  onJumpToParagraph,
 }: GalleryViewProps) {
   const [chapterFilter, setChapterFilter] = useState('all');
   const [characterFilter, setCharacterFilter] = useState('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [groupByChapter, setGroupByChapter] = useState(true);
   const [exporting, setExporting] = useState(false);
+
+  // Batch management state
+  const [managing, setManaging] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
+  const [confirmSingleDeleteId, setConfirmSingleDeleteId] = useState<string | null>(null);
+  const [notice, setNotice] = useState('');
+
+  const flash = (msg: string) => {
+    setNotice(msg);
+    setTimeout(() => setNotice(''), 2400);
+  };
 
   const bookMap = useMemo(() => new Map(books.map((b) => [b.id, b])), [books]);
   const charMap = useMemo(() => new Map(characters.map((c) => [c.id, c])), [characters]);
@@ -59,12 +88,30 @@ export function GalleryView({
   }, [scopedByBook, charMap]);
 
   const filtered = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
     return scopedByBook.filter((ill) => {
       if (chapterFilter !== 'all' && ill.chapterId !== chapterFilter) return false;
       if (characterFilter !== 'all' && !ill.characterIds.includes(characterFilter)) return false;
+      if (q) {
+        const bookTitle = (bookMap.get(ill.bookId)?.title || '').toLowerCase();
+        const charNames = ill.characterIds
+          .map((id) => charMap.get(id)?.name || '')
+          .join(' ')
+          .toLowerCase();
+        const haystack = [
+          bookTitle,
+          ill.chapterTitle.toLowerCase(),
+          charNames,
+          ill.recipe.positivePrompt.toLowerCase(),
+          ill.recipe.rawSelection.toLowerCase(),
+          ill.recipe.model.toLowerCase(),
+          String(ill.recipe.seed),
+        ].join(' ');
+        if (!haystack.includes(q)) return false;
+      }
       return true;
     });
-  }, [scopedByBook, chapterFilter, characterFilter]);
+  }, [scopedByBook, chapterFilter, characterFilter, searchQuery, bookMap, charMap]);
 
   const grouped = useMemo(() => {
     const groups = new Map<string, { key: string; title: string; index: number; items: Illustration[] }>();
@@ -90,12 +137,41 @@ export function GalleryView({
     return Array.from(groups.values()).sort((a, b) => a.index - b.index);
   }, [filtered, bookMap, selectedBookId]);
 
-  const handleExportZip = async () => {
-    if (filtered.length === 0) return;
+  const toggleSelect = (id: string) => {
+    setConfirmBatchDelete(false);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const allFilteredSelected = filtered.length > 0 && filtered.every((ill) => selectedIds.has(ill.id));
+
+  const toggleSelectAllFiltered = () => {
+    setConfirmBatchDelete(false);
+    if (allFilteredSelected) {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        for (const ill of filtered) next.delete(ill.id);
+        return next;
+      });
+    } else {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        for (const ill of filtered) next.add(ill.id);
+        return next;
+      });
+    }
+  };
+
+  const handleExportZip = async (items: Illustration[]) => {
+    if (items.length === 0) return;
     setExporting(true);
     try {
       const zip = new JSZip();
-      filtered.forEach((ill, i) => {
+      items.forEach((ill, i) => {
         const parts = ill.imageDataUrl.split(',');
         if (parts.length < 2) return;
         const mimeMatch = parts[0].match(/image\/([a-zA-Z0-9.+-]+)/);
@@ -113,14 +189,139 @@ export function GalleryView({
       a.href = url;
       const label =
         selectedBookId === 'all'
-          ? '墨绘阅读-全部插画'
+          ? '墨绘阅读-插画导出'
           : bookMap.get(selectedBookId)?.title || '插画图库';
-      a.download = `${label}.zip`;
+      a.download = `${label}-${items.length}张.zip`;
       a.click();
       URL.revokeObjectURL(url);
+      flash(`已导出 ${items.length} 张插画`);
     } finally {
       setExporting(false);
     }
+  };
+
+  const handleBatchDelete = () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    if (!confirmBatchDelete) {
+      setConfirmBatchDelete(true);
+      return;
+    }
+    onDeleteIllustrations(ids);
+    setSelectedIds(new Set());
+    setConfirmBatchDelete(false);
+    setManaging(false);
+    flash(`已删除 ${ids.length} 张插画`);
+  };
+
+  const selectedItems = useMemo(
+    () => filtered.filter((ill) => selectedIds.has(ill.id)),
+    [filtered, selectedIds]
+  );
+
+  const renderCard = (ill: Illustration, caption: string) => {
+    const isSelected = selectedIds.has(ill.id);
+    const confirmingDelete = confirmSingleDeleteId === ill.id;
+
+    return (
+      <div key={ill.id} className="group flex flex-col">
+        <div
+          className={`relative aspect-[3/4] w-full rounded-xl overflow-hidden bg-[var(--bg-subtle)] border transition-colors ${
+            managing && isSelected
+              ? 'border-[var(--accent)] ring-2 ring-[var(--accent)]/40'
+              : 'border-[var(--border-hairline)]'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => (managing ? toggleSelect(ill.id) : onOpenLightbox(ill))}
+            className="w-full h-full block"
+          >
+            <img
+              src={ill.imageDataUrl}
+              alt={ill.recipe.rawSelection.slice(0, 40) || '插画'}
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+            />
+          </button>
+
+          {managing && (
+            <button
+              type="button"
+              onClick={() => toggleSelect(ill.id)}
+              aria-label={isSelected ? '取消选择' : '选择插画'}
+              className={`absolute top-2.5 right-2.5 w-7 h-7 rounded-lg flex items-center justify-center border transition-colors ${
+                isSelected
+                  ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
+                  : 'bg-black/45 border-white/60 text-white'
+              }`}
+            >
+              {isSelected ? <Check className="w-4 h-4" /> : null}
+            </button>
+          )}
+        </div>
+
+        <p className="text-xs text-[var(--text-secondary)] mt-2 line-clamp-1">{caption}</p>
+
+        {!managing && (
+          <div className="flex items-center justify-between gap-2 mt-1 text-[11px] text-[var(--text-muted)]">
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={() => onJumpToParagraph(ill)}
+                className="flex items-center gap-0.5 hover:text-[var(--accent)] whitespace-nowrap"
+              >
+                <LocateFixed className="w-3 h-3" />
+                <span>原文</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onSetAsCover(ill);
+                  flash('已设为小说封面');
+                }}
+                className="flex items-center gap-0.5 hover:text-[var(--accent)] whitespace-nowrap"
+              >
+                <BookMarked className="w-3 h-3" />
+                <span>封面</span>
+              </button>
+            </div>
+            {confirmingDelete ? (
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDeleteIllustrations([ill.id]);
+                    setConfirmSingleDeleteId(null);
+                    flash('已删除 1 张插画');
+                  }}
+                  className="text-[var(--danger)] font-medium"
+                >
+                  确认
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmSingleDeleteId(null)}
+                  className="text-[var(--text-secondary)]"
+                >
+                  取消
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmSingleDeleteId(ill.id)}
+                className="flex items-center gap-0.5 hover:text-[var(--danger)] shrink-0"
+                aria-label="删除插画"
+              >
+                <Trash2 className="w-3 h-3" />
+                <span>删除</span>
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    );
   };
 
   return (
@@ -131,23 +332,110 @@ export function GalleryView({
             图库
           </h1>
           <p className="text-sm text-[var(--text-secondary)] mt-1.5 tabular-nums">
-            共 {filtered.length} 张插画 · 按小说、章节或角色归档检索
+            共 {filtered.length} 张插画 · 支持搜索、批量导出与删除管理
+            {notice ? <span className="text-[var(--accent)] ml-2">{notice}</span> : null}
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleExportZip}
-          disabled={filtered.length === 0 || exporting}
-          className="h-11 px-4 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-medium flex items-center justify-center gap-1.5 hover:bg-[var(--bg-subtle)] disabled:opacity-40 whitespace-nowrap shrink-0"
-        >
-          <Download className="w-4 h-4" />
-          <span>{exporting ? '正在打包...' : '导出 ZIP'}</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={filtered.length === 0}
+            onClick={() => {
+              setManaging((prev) => !prev);
+              setSelectedIds(new Set());
+              setConfirmBatchDelete(false);
+              setConfirmSingleDeleteId(null);
+            }}
+            className={`h-11 px-4 rounded-lg border text-sm font-medium flex items-center justify-center gap-1.5 disabled:opacity-40 whitespace-nowrap ${
+              managing
+                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)]'
+            }`}
+          >
+            <CheckSquare className="w-4 h-4" />
+            <span>{managing ? '完成管理' : '批量管理'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleExportZip(managing && selectedItems.length > 0 ? selectedItems : filtered)}
+            disabled={filtered.length === 0 || exporting}
+            className="h-11 px-4 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-medium flex items-center justify-center gap-1.5 hover:bg-[var(--bg-subtle)] disabled:opacity-40 whitespace-nowrap"
+          >
+            <Download className="w-4 h-4" />
+            <span>
+              {exporting
+                ? '正在打包...'
+                : managing && selectedItems.length > 0
+                  ? `导出 (${selectedItems.length})`
+                  : '导出 ZIP'}
+            </span>
+          </button>
+        </div>
       </div>
 
-      {/* Filters */}
+      {/* Batch action toolbar */}
+      {managing && (
+        <div className="mt-4 px-4 py-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={toggleSelectAllFiltered}
+              className="flex items-center gap-1.5 font-medium text-[var(--text-primary)] min-h-[32px]"
+            >
+              {allFilteredSelected ? (
+                <CheckSquare className="w-4 h-4 text-[var(--accent)]" />
+              ) : (
+                <Square className="w-4 h-4 text-[var(--text-muted)]" />
+              )}
+              <span>{allFilteredSelected ? '取消全选' : `全选当前 (${filtered.length})`}</span>
+            </button>
+            <span className="text-[var(--text-muted)] tabular-nums">已选 {selectedIds.size} 张</span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {confirmBatchDelete && (
+              <button
+                type="button"
+                onClick={() => setConfirmBatchDelete(false)}
+                className="h-9 px-3 rounded-lg border border-[var(--border-hairline)] text-[var(--text-secondary)]"
+              >
+                取消
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={selectedIds.size === 0}
+              onClick={handleBatchDelete}
+              className={`h-9 px-3.5 rounded-lg font-medium flex items-center gap-1.5 disabled:opacity-40 ${
+                confirmBatchDelete
+                  ? 'bg-[var(--danger)] text-white'
+                  : 'border border-[var(--danger)]/40 text-[var(--danger)] hover:bg-[var(--danger)]/10'
+              }`}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>
+                {confirmBatchDelete ? `确认删除 ${selectedIds.size} 张` : `删除所选 (${selectedIds.size})`}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Filters & Search */}
       <div className="flex flex-wrap items-center gap-3 py-5">
+        <div className="relative flex-1 min-w-[180px] max-w-xs">
+          <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="搜索提示词、章节、角色或种子..."
+            className="w-full h-11 pl-9 pr-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-sm focus:outline-none focus:border-[var(--accent)]"
+          />
+        </div>
+
         <select
           value={selectedBookId}
           onChange={(e) => {
@@ -240,26 +528,9 @@ export function GalleryView({
                     .map((id) => charMap.get(id)?.name)
                     .filter(Boolean)
                     .join(' / ');
-                  return (
-                    <button
-                      key={ill.id}
-                      type="button"
-                      onClick={() => onOpenLightbox(ill)}
-                      className="group text-left flex flex-col"
-                    >
-                      <div className="aspect-[3/4] w-full rounded-xl overflow-hidden bg-[var(--bg-subtle)] border border-[var(--border-hairline)]">
-                        <img
-                          src={ill.imageDataUrl}
-                          alt={ill.recipe.rawSelection.slice(0, 40) || '插画'}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                        />
-                      </div>
-                      <p className="text-xs text-[var(--text-secondary)] mt-2 line-clamp-1">
-                        第 {ill.paragraphIndex + 1} 段
-                        {charNames ? ` · ${charNames}` : ''}
-                      </p>
-                    </button>
+                  return renderCard(
+                    ill,
+                    `第 ${ill.paragraphIndex + 1} 段${charNames ? ` · ${charNames}` : ''}`
                   );
                 })}
               </div>
@@ -274,26 +545,9 @@ export function GalleryView({
               .map((id) => charMap.get(id)?.name)
               .filter(Boolean)
               .join(' / ');
-            return (
-              <button
-                key={ill.id}
-                type="button"
-                onClick={() => onOpenLightbox(ill)}
-                className="group text-left flex flex-col"
-              >
-                <div className="aspect-[3/4] w-full rounded-xl overflow-hidden bg-[var(--bg-subtle)] border border-[var(--border-hairline)]">
-                  <img
-                    src={ill.imageDataUrl}
-                    alt={ill.recipe.rawSelection.slice(0, 40) || '插画'}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                  />
-                </div>
-                <p className="text-xs text-[var(--text-secondary)] mt-2 truncate">
-                  {bookTitle} · 第 {ill.chapterIndex + 1} 章 P{ill.paragraphIndex + 1}
-                  {charNames ? ` · ${charNames}` : ''}
-                </p>
-              </button>
+            return renderCard(
+              ill,
+              `${bookTitle} · 第 ${ill.chapterIndex + 1} 章 P${ill.paragraphIndex + 1}${charNames ? ` · ${charNames}` : ''}`
             );
           })}
         </div>

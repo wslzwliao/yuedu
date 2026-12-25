@@ -20,6 +20,8 @@ import {
 } from '../lib/characterExtractor';
 import { getChaptersByBook } from '../lib/db';
 import { applyReplaceRules, transformNovelText } from '../lib/textEngine';
+import { ApiLogsPanel } from './ApiLogsPanel';
+import { SystemUpdatePanel } from './SystemUpdatePanel';
 import type {
   AspectPreset,
   AuthHeaderMode,
@@ -86,6 +88,7 @@ const SECTION_TABS: Array<{ id: ConfigSection; label: string }> = [
   { id: 'schemes', label: '画风方案' },
   { id: 'characters', label: '角色卡' },
   { id: 'rules', label: '替换净化' },
+  { id: 'system', label: '系统更新' },
 ];
 
 export function ConfigView(props: ConfigViewProps) {
@@ -821,6 +824,17 @@ export function ConfigView(props: ConfigViewProps) {
                 ))}
               </div>
             )}
+          </section>
+
+          {/* Both API logs (OpenAI + Image) */}
+          <section className="space-y-3">
+            <div>
+              <h2 className="text-base font-semibold">接口调用日志（生图 &amp; OpenAI）</h2>
+              <p className="text-xs text-[var(--text-secondary)] mt-1">
+                记录最近 100 条代理请求的状态码、耗时与错误详情，不会记录 API 密钥
+              </p>
+            </div>
+            <ApiLogsPanel />
           </section>
         </div>
       )}
@@ -1758,6 +1772,9 @@ export function ConfigView(props: ConfigViewProps) {
           </div>
         </div>
       )}
+
+      {/* 6. Local Manual Git Update */}
+      {section === 'system' && <SystemUpdatePanel />}
     </div>
   );
 }

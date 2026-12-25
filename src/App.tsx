@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BookOpen, Image as ImageIcon, Library, Plus, SlidersHorizontal, X } from 'lucide-react';
+import { Image as ImageIcon, Library, Plus, SlidersHorizontal, X } from 'lucide-react';
 import { BookshelfView } from './components/BookshelfView';
 import { ConfigView } from './components/ConfigView';
 import { GalleryView } from './components/GalleryView';
@@ -19,6 +19,8 @@ import {
 import {
   deleteBookAndData,
   deleteIllustration,
+  deleteIllustrations,
+  getBookAssets,
   getChaptersByBook,
   hydrateDatabase,
   saveBookWithChapters,
@@ -29,6 +31,7 @@ import { imageQueue } from './lib/queueManager';
 import type {
   AppTab,
   Book,
+  BookAsset,
   Chapter,
   CharacterCard,
   ConfigSection,
@@ -45,11 +48,13 @@ import type {
 export default function App() {
   const [hydrated, setHydrated] = useState(false);
   const [tab, setTab] = useState<AppTab>('shelf');
+  const [readerOpen, setReaderOpen] = useState(false);
   const [configSection, setConfigSection] = useState<ConfigSection>('endpoints');
 
   const [books, setBooks] = useState<Book[]>([]);
   const [activeBookId, setActiveBookId] = useState<string | null>(null);
   const [activeChapters, setActiveChapters] = useState<Chapter[]>([]);
+  const [activeBookAssets, setActiveBookAssets] = useState<BookAsset[]>([]);
   const [illustrations, setIllustrations] = useState<Illustration[]>([]);
   const [galleryBookId, setGalleryBookId] = useState<string>('all');
 
@@ -108,8 +113,14 @@ export default function App() {
       if (state.books.length > 0) {
         const latest = state.books[0];
         setActiveBookId(latest.id);
-        const chs = await getChaptersByBook(latest.id);
-        if (alive) setActiveChapters(chs);
+        const [chs, assets] = await Promise.all([
+          getChaptersByBook(latest.id),
+          getBookAssets(latest.id),
+        ]);
+        if (alive) {
+          setActiveChapters(chs);
+          setActiveBookAssets(assets);
+        }
       }
       setHydrated(true);
     });
@@ -145,9 +156,13 @@ export default function App() {
             }
           : book.progress,
     };
-    const chs = await getChaptersByBook(book.id);
+    const [chs, assets] = await Promise.all([
+      getChaptersByBook(book.id),
+      getBookAssets(book.id),
+    ]);
     setActiveBookId(updated.id);
     setActiveChapters(chs);
+    setActiveBookAssets(assets);
     setBooks((prev) =>
       prev
         .map((b) => (b.id === updated.id ? updated : b))
@@ -157,15 +172,16 @@ export default function App() {
     if (typeof jumpParagraphIndex === 'number') {
       setFocusParagraphIndex(jumpParagraphIndex);
     }
-    setTab('reader');
+    setReaderOpen(true);
   }, []);
 
-  const handleImported = async (book: Book, chapters: Chapter[]) => {
-    await saveBookWithChapters(book, chapters);
+  const handleImported = async (book: Book, chapters: Chapter[], assets: BookAsset[] = []) => {
+    await saveBookWithChapters(book, chapters, assets);
     setBooks((prev) => [book, ...prev]);
     setActiveBookId(book.id);
     setActiveChapters(chapters);
-    setTab('reader');
+    setActiveBookAssets(assets);
+    setReaderOpen(true);
   };
 
   const handleDeleteBook = async (bookId: string) => {
@@ -175,6 +191,8 @@ export default function App() {
     if (activeBookId === bookId) {
       setActiveBookId(null);
       setActiveChapters([]);
+      setActiveBookAssets([]);
+      setReaderOpen(false);
     }
     if (galleryBookId === bookId) {
       setGalleryBookId('all');
@@ -306,6 +324,13 @@ export default function App() {
     setIllustrations((prev) => prev.filter((i) => i.id !== id));
   };
 
+  const handleDeleteIllustrations = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    await deleteIllustrations(ids);
+    setIllustrations((prev) => prev.filter((i) => !idSet.has(i.id)));
+  };
+
   const handleSaveQuickRule = () => {
     if (!quickRuleModal || !quickRuleModal.pattern.trim()) return;
     const newRule: ReplaceRule = {
@@ -326,7 +351,6 @@ export default function App() {
 
   const navItems: Array<{ id: AppTab; label: string; icon: typeof Library }> = [
     { id: 'shelf', label: '书架', icon: Library },
-    { id: 'reader', label: '阅读', icon: BookOpen },
     { id: 'gallery', label: '图库', icon: ImageIcon },
     { id: 'config', label: '配置', icon: SlidersHorizontal },
   ];
@@ -335,167 +359,181 @@ export default function App() {
     ? books.find((b) => b.id === lightboxIll.bookId)?.title
     : undefined;
 
+  const inImmersiveReader = readerOpen && hydrated && Boolean(activeBook) && activeChapters.length > 0;
+
   return (
     <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col">
-      {/* Clean 3-zone Desktop Top Bar / Compact 52px Mobile Top Bar */}
-      <header className="sticky top-0 z-30 h-[52px] lg:h-[60px] bg-[var(--bg-canvas)]/90 backdrop-blur-md border-b border-[var(--border-hairline)]">
-        <div className="h-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-8">
-          <button
-            type="button"
-            onClick={() => setTab('shelf')}
-            className="font-serif-editorial text-lg font-semibold tracking-tight whitespace-nowrap shrink-0"
-          >
-            墨绘阅读
-          </button>
+      {/* Main app shell chrome: completely hidden while reading */}
+      {!inImmersiveReader && (
+        <header className="sticky top-0 z-30 h-[52px] lg:h-[60px] bg-[var(--bg-canvas)]/90 backdrop-blur-md border-b border-[var(--border-hairline)]">
+          <div className="h-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-8">
+            <button
+              type="button"
+              onClick={() => setTab('shelf')}
+              className="font-serif-editorial text-lg font-semibold tracking-tight whitespace-nowrap shrink-0"
+            >
+              墨绘阅读
+            </button>
 
-          <nav className="hidden lg:flex items-center gap-7 text-sm">
+            <nav className="hidden lg:flex items-center gap-7 text-sm">
+              {navItems.map((item) => {
+                const active = tab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setTab(item.id)}
+                    className={`py-1 whitespace-nowrap shrink-0 transition-colors border-b-2 ${
+                      active
+                        ? 'border-[var(--accent)] text-[var(--text-primary)] font-medium'
+                        : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {item.label}
+                    {item.id === 'config' && runningCount > 0 ? ` (${runningCount})` : ''}
+                  </button>
+                );
+              })}
+            </nav>
+
+            <button
+              type="button"
+              onClick={() => setImportOpen(true)}
+              className="h-9 lg:h-10 px-3.5 lg:px-4 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs lg:text-sm font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+            >
+              <Plus className="w-4 h-4" />
+              <span>导入小说</span>
+            </button>
+          </div>
+        </header>
+      )}
+
+      {inImmersiveReader ? (
+        <ReaderView
+          book={activeBook}
+          chapters={activeChapters}
+          bookAssets={activeBookAssets}
+          illustrations={illustrations}
+          replaceRules={replaceRules}
+          readerSettings={readerSettings}
+          schemes={schemes}
+          presets={presets}
+          queueTasks={queueTasks}
+          focusParagraphIndex={focusParagraphIndex}
+          onFocusHandled={() => setFocusParagraphIndex(null)}
+          onUpdateProgress={handleUpdateProgress}
+          onUpdateBook={(patch) => activeBookId && handleUpdateBook(activeBookId, patch)}
+          onUpdateReaderSettings={persistReaderSettings}
+          onOpenParagraphSheet={(chapter, paragraphIndex) => {
+            if (!activeBook) return;
+            setParagraphTarget({ book: activeBook, chapter, paragraphIndex });
+          }}
+          onOpenLightbox={(ill) => setLightboxIll(ill)}
+          onDeleteIllustration={(id) => void handleDeleteIllustration(id)}
+          onQuickAddReplaceRule={(pattern, bookId) =>
+            setQuickRuleModal({ pattern: pattern.slice(0, 60), replacement: '', bookId })
+          }
+          onOpenBookGallery={(bookId) => {
+            setGalleryBookId(bookId);
+            setReaderOpen(false);
+            setTab('gallery');
+          }}
+          onRetryTask={(taskId) => imageQueue.retryTask(taskId)}
+          onGoToShelf={() => setReaderOpen(false)}
+        />
+      ) : (
+        <main className="flex-1">
+          {!hydrated ? (
+            <div className="py-24 text-center text-sm text-[var(--text-muted)]">正在加载本地书库...</div>
+          ) : tab === 'shelf' ? (
+            <BookshelfView
+              books={books}
+              illustrations={illustrations}
+              onOpenBook={(book) => void openBook(book)}
+              onOpenGallery={(bookId) => {
+                setGalleryBookId(bookId);
+                setTab('gallery');
+              }}
+              onDeleteBook={(id) => void handleDeleteBook(id)}
+              onOpenImport={() => setImportOpen(true)}
+            />
+          ) : tab === 'gallery' ? (
+            <GalleryView
+              books={books}
+              characters={characters}
+              illustrations={illustrations}
+              selectedBookId={galleryBookId}
+              onSelectBookId={setGalleryBookId}
+              onOpenLightbox={(ill) => setLightboxIll(ill)}
+              onDeleteIllustrations={(ids) => void handleDeleteIllustrations(ids)}
+              onSetAsCover={(ill) => handleUpdateBook(ill.bookId, { coverDataUrl: ill.imageDataUrl })}
+              onJumpToParagraph={(ill) => void handleJumpFromLightbox(ill)}
+            />
+          ) : (
+            <ConfigView
+              section={configSection}
+              onChangeSection={setConfigSection}
+              books={books}
+              activeBookId={activeBookId}
+              endpoints={endpoints}
+              openaiConfig={openaiConfig}
+              presets={presets}
+              schemes={schemes}
+              characters={characters}
+              replaceRules={replaceRules}
+              queueTasks={queueTasks}
+              activePresetId={activePresetId}
+              activeSchemeId={activeSchemeId}
+              activeEndpointId={activeEndpointId}
+              onSetEndpoints={persistEndpoints}
+              onSetOpenaiConfig={persistOpenaiConfig}
+              onSetPresets={persistPresets}
+              onSetSchemes={persistSchemes}
+              onSetCharacters={persistCharacters}
+              onSetReplaceRules={persistReplaceRules}
+              onSetActivePresetId={persistActivePresetId}
+              onSetActiveSchemeId={persistActiveSchemeId}
+              onSetActiveEndpointId={persistActiveEndpointId}
+              onClearFinishedTasks={() => imageQueue.clearFinished()}
+              onRetryTask={(taskId) => imageQueue.retryTask(taskId)}
+            />
+          )}
+        </main>
+      )}
+
+      {/* Mobile Bottom Tab Bar: completely hidden while reading */}
+      {!inImmersiveReader && (
+        <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-[var(--bg-canvas)]/95 backdrop-blur-md border-t border-[var(--border-hairline)] pb-safe">
+          <div className="grid grid-cols-3 h-14 items-center">
             {navItems.map((item) => {
+              const Icon = item.icon;
               const active = tab === item.id;
               return (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => setTab(item.id)}
-                  className={`py-1 whitespace-nowrap shrink-0 transition-colors border-b-2 ${
-                    active
-                      ? 'border-[var(--accent)] text-[var(--text-primary)] font-medium'
-                      : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                    active ? 'text-[var(--accent)]' : 'text-[var(--text-secondary)]'
                   }`}
                 >
-                  {item.label}
-                  {item.id === 'config' && runningCount > 0 ? ` (${runningCount})` : ''}
+                  <Icon className="w-[20px] h-[20px]" />
+                  <span className="text-[11px] font-medium leading-none">
+                    {item.label}
+                    {item.id === 'config' && runningCount > 0 ? `·${runningCount}` : ''}
+                  </span>
                 </button>
               );
             })}
-          </nav>
-
-          <button
-            type="button"
-            onClick={() => setImportOpen(true)}
-            className="h-9 lg:h-10 px-3.5 lg:px-4 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs lg:text-sm font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-          >
-            <Plus className="w-4 h-4" />
-            <span>导入小说</span>
-          </button>
-        </div>
-      </header>
-
-      <main className="flex-1">
-        {!hydrated ? (
-          <div className="py-24 text-center text-sm text-[var(--text-muted)]">正在加载本地书库...</div>
-        ) : tab === 'shelf' ? (
-          <BookshelfView
-            books={books}
-            illustrations={illustrations}
-            onOpenBook={(book) => void openBook(book)}
-            onOpenGallery={(bookId) => {
-              setGalleryBookId(bookId);
-              setTab('gallery');
-            }}
-            onDeleteBook={(id) => void handleDeleteBook(id)}
-            onOpenImport={() => setImportOpen(true)}
-          />
-        ) : tab === 'reader' ? (
-          <ReaderView
-            book={activeBook}
-            chapters={activeChapters}
-            illustrations={illustrations}
-            replaceRules={replaceRules}
-            readerSettings={readerSettings}
-            schemes={schemes}
-            presets={presets}
-            queueTasks={queueTasks}
-            focusParagraphIndex={focusParagraphIndex}
-            onFocusHandled={() => setFocusParagraphIndex(null)}
-            onUpdateProgress={handleUpdateProgress}
-            onUpdateBook={(patch) => activeBookId && handleUpdateBook(activeBookId, patch)}
-            onUpdateReaderSettings={persistReaderSettings}
-            onOpenParagraphSheet={(chapter, paragraphIndex) => {
-              if (!activeBook) return;
-              setParagraphTarget({ book: activeBook, chapter, paragraphIndex });
-            }}
-            onOpenLightbox={(ill) => setLightboxIll(ill)}
-            onQuickAddReplaceRule={(pattern, bookId) =>
-              setQuickRuleModal({ pattern: pattern.slice(0, 60), replacement: '', bookId })
-            }
-            onOpenBookGallery={(bookId) => {
-              setGalleryBookId(bookId);
-              setTab('gallery');
-            }}
-            onRetryTask={(taskId) => imageQueue.retryTask(taskId)}
-            onGoToShelf={() => setTab('shelf')}
-          />
-        ) : tab === 'gallery' ? (
-          <GalleryView
-            books={books}
-            characters={characters}
-            illustrations={illustrations}
-            selectedBookId={galleryBookId}
-            onSelectBookId={setGalleryBookId}
-            onOpenLightbox={(ill) => setLightboxIll(ill)}
-          />
-        ) : (
-          <ConfigView
-            section={configSection}
-            onChangeSection={setConfigSection}
-            books={books}
-            activeBookId={activeBookId}
-            endpoints={endpoints}
-            openaiConfig={openaiConfig}
-            presets={presets}
-            schemes={schemes}
-            characters={characters}
-            replaceRules={replaceRules}
-            queueTasks={queueTasks}
-            activePresetId={activePresetId}
-            activeSchemeId={activeSchemeId}
-            activeEndpointId={activeEndpointId}
-            onSetEndpoints={persistEndpoints}
-            onSetOpenaiConfig={persistOpenaiConfig}
-            onSetPresets={persistPresets}
-            onSetSchemes={persistSchemes}
-            onSetCharacters={persistCharacters}
-            onSetReplaceRules={persistReplaceRules}
-            onSetActivePresetId={persistActivePresetId}
-            onSetActiveSchemeId={persistActiveSchemeId}
-            onSetActiveEndpointId={persistActiveEndpointId}
-            onClearFinishedTasks={() => imageQueue.clearFinished()}
-            onRetryTask={(taskId) => imageQueue.retryTask(taskId)}
-          />
-        )}
-      </main>
-
-      {/* Mobile Bottom Tab Bar (56px, combined with 52px top bar = 108px <= 15% cap on mobile) */}
-      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-[var(--bg-canvas)]/95 backdrop-blur-md border-t border-[var(--border-hairline)] pb-safe">
-        <div className="grid grid-cols-4 h-14 items-center">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setTab(item.id)}
-                className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
-                  active ? 'text-[var(--accent)]' : 'text-[var(--text-secondary)]'
-                }`}
-              >
-                <Icon className="w-[20px] h-[20px]" />
-                <span className="text-[11px] font-medium leading-none">
-                  {item.label}
-                  {item.id === 'config' && runningCount > 0 ? `·${runningCount}` : ''}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
+          </div>
+        </nav>
+      )}
 
       {/* Modals & Sheets */}
       <ImportModal
         open={importOpen}
         onClose={() => setImportOpen(false)}
-        onImported={(book, chs) => void handleImported(book, chs)}
+        onImported={(book, chs, assets) => void handleImported(book, chs, assets)}
       />
 
       <PromptActionSheet
@@ -518,6 +556,7 @@ export default function App() {
         }
         onJumpToConfig={() => {
           setConfigSection('endpoints');
+          setReaderOpen(false);
           setTab('config');
         }}
       />

@@ -1,5 +1,5 @@
 import JSZip from 'jszip';
-import type { Book, Chapter } from '../types';
+import type { Book, BookAsset, Chapter, ChapterBlock, ChapterImage, InlineSegment } from '../types';
 
 function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -238,35 +238,263 @@ function getZipEntry(zip: JSZip, targetPath: string): JSZip.JSZipObject | null {
   );
 }
 
-function extractParagraphsFromXhtml(xmlText: string): { title: string; paragraphs: string[] } {
+const MAX_EPUB_IMAGE_BYTES = 10 * 1024 * 1024;
+const ALLOWED_EPUB_IMAGE_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+]);
+
+function guessImageMime(pathName: string, manifestMime?: string): string | null {
+  const cleanManifest = (manifestMime || '').toLowerCase().trim();
+  if (ALLOWED_EPUB_IMAGE_MIMES.has(cleanManifest)) {
+    return cleanManifest === 'image/jpg' ? 'image/jpeg' : cleanManifest;
+  }
+  const lower = pathName.toLowerCase();
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.gif')) return 'image/gif';
+  if (lower.endsWith('.avif')) return 'image/avif';
+  return null;
+}
+
+function isSafeExternalHref(rawHref: string): string | null {
+  const trimmed = rawHref.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+interface DraftSegment {
+  type: 'text' | 'link';
+  text: string;
+  rawHref?: string;
+}
+
+interface DraftBlock {
+  text: string;
+  segments: DraftSegment[];
+  imageRefs: Array<{ zipPath: string; alt: string }>;
+  anchorIds: string[];
+  isHeading?: boolean;
+}
+
+function collectAnchors(el: Element): string[] {
+  const ids = new Set<string>();
+  const addId = (val: string | null) => {
+    const trimmed = val?.trim();
+    if (trimmed) ids.add(trimmed);
+  };
+  addId(el.getAttribute('id'));
+  addId(el.getAttribute('name'));
+  el.querySelectorAll('[id], [name]').forEach((node) => {
+    addId(node.getAttribute('id'));
+    addId(node.getAttribute('name'));
+  });
+  return Array.from(ids);
+}
+
+function getSvgImageHref(imgEl: Element): string {
+  return (
+    imgEl.getAttribute('xlink:href') ||
+    imgEl.getAttribute('href') ||
+    imgEl.getAttributeNS('http://www.w3.org/1999/xlink', 'href') ||
+    ''
+  ).trim();
+}
+
+function extractInlineFromNode(
+  node: Node,
+  currentFilePath: string,
+  segments: DraftSegment[],
+  imageRefs: Array<{ zipPath: string; alt: string }>
+) {
+  if (node.nodeType === Node.TEXT_NODE) {
+    const txt = (node.textContent || '').replace(/\u00a0/g, ' ');
+    if (txt) {
+      const last = segments[segments.length - 1];
+      if (last && last.type === 'text') last.text += txt;
+      else segments.push({ type: 'text', text: txt });
+    }
+    return;
+  }
+  if (node.nodeType !== Node.ELEMENT_NODE) return;
+  const el = node as Element;
+  const tag = el.tagName.toLowerCase();
+
+  if (tag === 'script' || tag === 'style' || tag === 'nav') return;
+
+  if (tag === 'br') {
+    const last = segments[segments.length - 1];
+    if (last && last.type === 'text') last.text += ' ';
+    else segments.push({ type: 'text', text: ' ' });
+    return;
+  }
+
+  if (tag === 'img') {
+    const src = (el.getAttribute('src') || '').trim();
+    if (src && !src.startsWith('data:') && !/^https?:/i.test(src)) {
+      const zipPath = resolveZipPath(currentFilePath, src);
+      imageRefs.push({ zipPath, alt: (el.getAttribute('alt') || '').trim() });
+    }
+    return;
+  }
+
+  if (tag === 'image') {
+    const href = getSvgImageHref(el);
+    if (href && !href.startsWith('data:') && !/^https?:/i.test(href)) {
+      const zipPath = resolveZipPath(currentFilePath, href);
+      imageRefs.push({ zipPath, alt: '' });
+    }
+    return;
+  }
+
+  if (tag === 'a') {
+    const rawHref = (el.getAttribute('href') || '').trim();
+    const linkText = (el.textContent || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+    // Collect any images nested inside <a>
+    el.querySelectorAll('img, image').forEach((img) => {
+      const src = img.tagName.toLowerCase() === 'img'
+        ? (img.getAttribute('src') || '').trim()
+        : getSvgImageHref(img);
+      if (src && !src.startsWith('data:') && !/^https?:/i.test(src)) {
+        imageRefs.push({
+          zipPath: resolveZipPath(currentFilePath, src),
+          alt: (img.getAttribute('alt') || '').trim(),
+        });
+      }
+    });
+    if (linkText) {
+      segments.push({ type: 'link', text: linkText, rawHref: rawHref || undefined });
+    }
+    return;
+  }
+
+  el.childNodes.forEach((child) => extractInlineFromNode(child, currentFilePath, segments, imageRefs));
+}
+
+function normalizeDraftSegments(segments: DraftSegment[]): { text: string; segments: DraftSegment[] } {
+  const cleaned: DraftSegment[] = [];
+  for (const seg of segments) {
+    if (!seg.text) continue;
+    const normalized = seg.text.replace(/[\r\n\t]+/g, ' ');
+    if (cleaned.length === 0) {
+      const trimmedStart = normalized.replace(/^[\u3000\s]+/, '');
+      if (trimmedStart) cleaned.push({ ...seg, text: trimmedStart });
+    } else {
+      cleaned.push({ ...seg, text: normalized });
+    }
+  }
+  while (cleaned.length > 0) {
+    const last = cleaned[cleaned.length - 1];
+    const trimmedEnd = last.text.replace(/\s+$/, '');
+    if (trimmedEnd) {
+      last.text = trimmedEnd;
+      break;
+    }
+    cleaned.pop();
+  }
+  const text = cleaned.map((s) => s.text).join('').trim();
+  return { text, segments: cleaned };
+}
+
+function extractDraftBlocksFromXhtml(
+  xmlText: string,
+  currentFilePath: string
+): { title: string; blocks: DraftBlock[]; bodyAnchorIds: string[] } {
   const parser = new DOMParser();
   const doc = parser.parseFromString(xmlText, 'text/html');
 
-  // Remove script/style safely in detached document
   doc.querySelectorAll('script, style, nav').forEach((el) => el.remove());
 
   const heading = doc.querySelector('h1, h2, h3, title')?.textContent?.trim() || '';
-  const blocks = doc.querySelectorAll('p, div.para, blockquote, li');
-  const paragraphs: string[] = [];
+  const bodyAnchorIds: string[] = [];
+  if (doc.body?.id) bodyAnchorIds.push(doc.body.id.trim());
 
-  if (blocks.length > 0) {
-    blocks.forEach((el) => {
-      // Skip containers that wrap other paragraph tags
-      if (el.querySelector('p')) return;
-      const text = (el.textContent || '').replace(/\u00a0/g, ' ').replace(/^[\u3000\s]+/, '').trim();
-      if (text.length > 0) paragraphs.push(text);
+  const blockSelector = 'h1, h2, h3, h4, p, div.para, blockquote, li, figure, svg';
+  const nodes = Array.from(doc.body?.querySelectorAll(blockSelector) || []);
+  const blocks: DraftBlock[] = [];
+  const seenImgPaths = new Set<string>();
+
+  const pushElement = (el: Element) => {
+    const tag = el.tagName.toLowerCase();
+    // Skip container elements that wrap other block nodes
+    if (el.querySelector('p, h1, h2, h3, h4, blockquote, li, figure')) return;
+    if (tag === 'svg' && !el.querySelector('image')) return;
+    if (tag === 'svg' && el.closest('figure, p')) return;
+
+    const rawSegments: DraftSegment[] = [];
+    const rawImageRefs: Array<{ zipPath: string; alt: string }> = [];
+    extractInlineFromNode(el, currentFilePath, rawSegments, rawImageRefs);
+
+    const uniqueImgRefs = rawImageRefs.filter((ref) => {
+      const key = `${el.tagName}:${ref.zipPath.toLowerCase()}`;
+      if (seenImgPaths.has(key) && tag === 'figure') return false;
+      seenImgPaths.add(key);
+      return true;
     });
+
+    const { text, segments } = normalizeDraftSegments(rawSegments);
+    if (!text && uniqueImgRefs.length === 0) return;
+
+    const anchorIds = collectAnchors(el);
+    blocks.push({
+      text,
+      segments,
+      imageRefs: uniqueImgRefs,
+      anchorIds,
+      isHeading: /^h[1-4]$/.test(tag),
+    });
+  };
+
+  if (nodes.length > 0) {
+    for (const el of nodes) pushElement(el);
   }
 
-  if (paragraphs.length === 0) {
-    const rawBody = (doc.body?.textContent || '').replace(/\u00a0/g, ' ');
-    paragraphs.push(...splitIntoParagraphs(rawBody));
+  // Fallback for books that wrap images or text directly in <div> or <body>
+  if (blocks.length === 0 && doc.body) {
+    const rawSegments: DraftSegment[] = [];
+    const rawImageRefs: Array<{ zipPath: string; alt: string }> = [];
+    extractInlineFromNode(doc.body, currentFilePath, rawSegments, rawImageRefs);
+
+    if (rawImageRefs.length > 0) {
+      blocks.push({
+        text: '',
+        segments: [],
+        imageRefs: rawImageRefs,
+        anchorIds: bodyAnchorIds,
+      });
+    }
+    const rawBody = (doc.body.textContent || '').replace(/\u00a0/g, ' ');
+    for (const para of splitIntoParagraphs(rawBody)) {
+      blocks.push({
+        text: para,
+        segments: [{ type: 'text', text: para }],
+        imageRefs: [],
+        anchorIds: [],
+      });
+    }
+  } else if (blocks.length > 0 && bodyAnchorIds.length > 0) {
+    blocks[0].anchorIds = Array.from(new Set([...bodyAnchorIds, ...blocks[0].anchorIds]));
   }
 
-  return { title: heading, paragraphs };
+  return { title: heading, blocks, bodyAnchorIds };
 }
 
-export async function parseEpubFile(file: File): Promise<{ book: Book; chapters: Chapter[] }> {
+export async function parseEpubFile(
+  file: File
+): Promise<{ book: Book; chapters: Chapter[]; assets: BookAsset[] }> {
   const buf = await file.arrayBuffer();
   const zip = await JSZip.loadAsync(buf);
 
@@ -297,14 +525,19 @@ export async function parseEpubFile(file: File): Promise<{ book: Book; chapters:
     opfDoc.querySelector('metadata > creator, dc\\:creator, creator')?.textContent?.trim() ||
     '未知作者';
 
-  // Manifest lookup
+  // Manifest lookup by id and by lowercased full zip path
   const manifest = new Map<string, { href: string; mediaType: string; properties: string }>();
+  const manifestMimeByPath = new Map<string, string>();
   opfDoc.querySelectorAll('manifest > item').forEach((item) => {
     const id = item.getAttribute('id') || '';
     const href = item.getAttribute('href') || '';
     const mediaType = item.getAttribute('media-type') || '';
     const properties = item.getAttribute('properties') || '';
-    if (id && href) manifest.set(id, { href, mediaType, properties });
+    if (id && href) {
+      manifest.set(id, { href, mediaType, properties });
+      const resolved = resolveZipPath(opfPath, href).toLowerCase();
+      manifestMimeByPath.set(resolved, mediaType);
+    }
   });
 
   // Extract cover image if available
@@ -333,10 +566,12 @@ export async function parseEpubFile(file: File): Promise<{ book: Book; chapters:
     }
   }
   if (coverItem) {
-    const coverEntry = getZipEntry(zip, resolveZipPath(opfPath, coverItem.href));
-    if (coverEntry) {
+    const coverPath = resolveZipPath(opfPath, coverItem.href);
+    const coverEntry = getZipEntry(zip, coverPath);
+    const coverMime = guessImageMime(coverPath, coverItem.mediaType);
+    if (coverEntry && coverMime) {
       const b64 = await coverEntry.async('base64');
-      coverDataUrl = `data:${coverItem.mediaType || 'image/jpeg'};base64,${b64}`;
+      coverDataUrl = `data:${coverMime};base64,${b64}`;
     }
   }
 
@@ -372,10 +607,19 @@ export async function parseEpubFile(file: File): Promise<{ book: Book; chapters:
     }
   }
 
-  // Parse spine items in reading order
+  // Pass 1: parse spine items into draft chapters and index file paths & anchor IDs
   const bookId = makeId('book');
-  const chapters: Chapter[] = [];
   const spineItems = Array.from(opfDoc.querySelectorAll('spine > itemref'));
+
+  interface DraftChapter {
+    filePath: string;
+    title: string;
+    blocks: DraftBlock[];
+  }
+
+  const draftChapters: DraftChapter[] = [];
+  const pathToChapterIndex = new Map<string, number>();
+  const anchorToTarget = new Map<string, { chapterIndex: number; paragraphIndex: number }>();
 
   for (const itemref of spineItems) {
     const idref = itemref.getAttribute('idref') || '';
@@ -392,26 +636,162 @@ export async function parseEpubFile(file: File): Promise<{ book: Book; chapters:
     if (!entry) continue;
 
     const xhtml = await entry.async('text');
-    const parsed = extractParagraphsFromXhtml(xhtml);
-    if (parsed.paragraphs.length === 0) continue;
+    const parsed = extractDraftBlocksFromXhtml(xhtml, fullPath);
+    if (parsed.blocks.length === 0) continue;
 
-    const tocTitle = tocLabels.get(fullPath.toLowerCase());
+    const chIdx = draftChapters.length;
+    const lowerPath = fullPath.toLowerCase();
+    pathToChapterIndex.set(lowerPath, chIdx);
+
+    parsed.blocks.forEach((blk, pIdx) => {
+      for (const anchorId of blk.anchorIds) {
+        anchorToTarget.set(`${lowerPath}#${anchorId.toLowerCase()}`, {
+          chapterIndex: chIdx,
+          paragraphIndex: pIdx,
+        });
+      }
+    });
+
+    const tocTitle = tocLabels.get(lowerPath);
     const finalTitle =
       tocTitle ||
       (parsed.title && parsed.title.length <= 45 ? parsed.title : '') ||
-      `第 ${chapters.length + 1} 章`;
+      `第 ${chIdx + 1} 章`;
 
-    chapters.push({
-      id: `${bookId}-ch-${chapters.length}`,
-      bookId,
-      index: chapters.length,
+    draftChapters.push({
+      filePath: fullPath,
       title: finalTitle,
-      paragraphs: parsed.paragraphs,
+      blocks: parsed.blocks,
     });
   }
 
-  if (chapters.length === 0) {
+  if (draftChapters.length === 0) {
     throw new Error('未能从 EPUB 中解析出有效章节内容');
+  }
+
+  // Pass 2: extract deduplicated raster images into BookAsset[] and resolve safe hyperlinks
+  const assetByZipPath = new Map<string, string>();
+  const assets: BookAsset[] = [];
+
+  const ensureAsset = async (zipPath: string): Promise<string | null> => {
+    const key = zipPath.toLowerCase();
+    if (assetByZipPath.has(key)) return assetByZipPath.get(key) || null;
+
+    const entry = getZipEntry(zip, zipPath);
+    if (!entry) {
+      assetByZipPath.set(key, '');
+      return null;
+    }
+    const mime = guessImageMime(zipPath, manifestMimeByPath.get(key));
+    if (!mime) {
+      assetByZipPath.set(key, '');
+      return null;
+    }
+    const bytes = await entry.async('uint8array');
+    if (bytes.byteLength === 0 || bytes.byteLength > MAX_EPUB_IMAGE_BYTES) {
+      assetByZipPath.set(key, '');
+      return null;
+    }
+    const b64 = await entry.async('base64');
+    const assetId = `${bookId}-img-${assets.length}`;
+    assets.push({
+      id: assetId,
+      bookId,
+      mime,
+      dataUrl: `data:${mime};base64,${b64}`,
+    });
+    assetByZipPath.set(key, assetId);
+    return assetId;
+  };
+
+  const chapters: Chapter[] = [];
+  for (let chIdx = 0; chIdx < draftChapters.length; chIdx += 1) {
+    const draft = draftChapters[chIdx];
+    const paragraphs: string[] = [];
+    const blocks: ChapterBlock[] = [];
+    let hasRichBlocks = false;
+
+    for (const blk of draft.blocks) {
+      const resolvedImages: ChapterImage[] = [];
+      for (const ref of blk.imageRefs) {
+        const assetId = await ensureAsset(ref.zipPath);
+        if (assetId) {
+          resolvedImages.push({ assetId, alt: ref.alt || undefined });
+        }
+      }
+
+      const resolvedSegments: InlineSegment[] = [];
+      let blockHasLinks = false;
+      for (const seg of blk.segments) {
+        if (seg.type !== 'link' || !seg.rawHref) {
+          resolvedSegments.push({ type: 'text', text: seg.text });
+          continue;
+        }
+        const rawHref = seg.rawHref.trim();
+        const ext = isSafeExternalHref(rawHref);
+        if (ext) {
+          blockHasLinks = true;
+          resolvedSegments.push({ type: 'link', text: seg.text, href: ext });
+          continue;
+        }
+        // Reject unsafe schemes (javascript:, data:, vbscript:, file:, mailto:, etc.)
+        if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(rawHref)) {
+          resolvedSegments.push({ type: 'text', text: seg.text });
+          continue;
+        }
+        const [rawPathPart, rawHashPart] = rawHref.split('#');
+        const targetPath = rawPathPart
+          ? resolveZipPath(draft.filePath, rawPathPart).toLowerCase()
+          : draft.filePath.toLowerCase();
+        const targetHash = rawHashPart ? decodeURIComponent(rawHashPart).trim().toLowerCase() : '';
+
+        const anchorHit = targetHash ? anchorToTarget.get(`${targetPath}#${targetHash}`) : undefined;
+        if (anchorHit) {
+          blockHasLinks = true;
+          resolvedSegments.push({
+            type: 'link',
+            text: seg.text,
+            targetChapterIndex: anchorHit.chapterIndex,
+            targetParagraphIndex: anchorHit.paragraphIndex,
+          });
+          continue;
+        }
+        const chapterHit = pathToChapterIndex.get(targetPath);
+        if (typeof chapterHit === 'number') {
+          blockHasLinks = true;
+          resolvedSegments.push({
+            type: 'link',
+            text: seg.text,
+            targetChapterIndex: chapterHit,
+            targetParagraphIndex: 0,
+          });
+          continue;
+        }
+        // Unresolved local href renders safely as plain text
+        resolvedSegments.push({ type: 'text', text: seg.text });
+      }
+
+      if (resolvedImages.length > 0 || blockHasLinks || blk.isHeading || blk.anchorIds.length > 0) {
+        hasRichBlocks = true;
+      }
+
+      paragraphs.push(blk.text);
+      blocks.push({
+        segments: blockHasLinks ? resolvedSegments : undefined,
+        images: resolvedImages.length > 0 ? resolvedImages : undefined,
+        anchorIds: blk.anchorIds.length > 0 ? blk.anchorIds : undefined,
+        isHeading: blk.isHeading || undefined,
+      });
+    }
+
+    chapters.push({
+      id: `${bookId}-ch-${chIdx}`,
+      bookId,
+      index: chIdx,
+      title: draft.title,
+      paragraphs,
+      blocks: hasRichBlocks ? blocks : undefined,
+    });
   }
 
   const totalChars = chapters.reduce(
@@ -436,5 +816,6 @@ export async function parseEpubFile(file: File): Promise<{ book: Book; chapters:
       encoding: 'EPUB',
     },
     chapters,
+    assets,
   };
 }

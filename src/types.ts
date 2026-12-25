@@ -1,6 +1,8 @@
-export type AppTab = 'shelf' | 'reader' | 'gallery' | 'config';
-export type ConfigSection = 'endpoints' | 'presets' | 'schemes' | 'characters' | 'rules';
+export type AppTab = 'shelf' | 'gallery' | 'config';
+export type ConfigSection = 'endpoints' | 'presets' | 'schemes' | 'characters' | 'rules' | 'system';
 export type ReaderTheme = 'paper' | 'parchment' | 'sage' | 'night';
+export type PageTurnMode = 'scroll' | 'slide' | 'cover';
+export type ReaderFontFamily = 'serif' | 'sans' | 'kai';
 export type ConversionMode = 'none' | 't2s' | 'tw2sp' | 's2t' | 's2twp';
 export type PromptMode = 'tags' | 'natural';
 export type AspectPreset = 'portrait' | 'landscape' | 'square' | 'auto';
@@ -28,12 +30,40 @@ export interface Book {
   encoding?: string;
 }
 
+export interface InlineSegment {
+  type: 'text' | 'link';
+  text: string;
+  href?: string;
+  targetChapterIndex?: number;
+  targetParagraphIndex?: number;
+}
+
+export interface ChapterImage {
+  assetId: string;
+  alt?: string;
+}
+
+export interface ChapterBlock {
+  segments?: InlineSegment[];
+  images?: ChapterImage[];
+  anchorIds?: string[];
+  isHeading?: boolean;
+}
+
+export interface BookAsset {
+  id: string;
+  bookId: string;
+  mime: string;
+  dataUrl: string;
+}
+
 export interface Chapter {
   id: string;
   bookId: string;
   index: number;
   title: string;
   paragraphs: string[];
+  blocks?: ChapterBlock[];
 }
 
 export interface IllustrationRecipe {
@@ -153,6 +183,9 @@ export interface ReaderSettings {
   maxWidth: number;
   uiDark: boolean;
   collapseImages: boolean;
+  pageTurnMode: PageTurnMode;
+  fontFamily: ReaderFontFamily;
+  horizontalPadding: number;
 }
 
 export interface QueueTask {
@@ -189,4 +222,21 @@ export interface QueueTask {
 export interface ExportPresetBundle {
   version: 1;
   presets: PromptPreset[];
+}
+
+export type ApiLogCategory = 'openai' | 'image';
+
+export interface ApiLogEntry {
+  id: string;
+  time: number;
+  category: ApiLogCategory;
+  action: 'chat' | 'models' | 'generate' | 'test';
+  method: string;
+  target: string;
+  status: number;
+  durationMs: number;
+  ok: boolean;
+  model?: string;
+  summary: string;
+  detail?: string;
 }

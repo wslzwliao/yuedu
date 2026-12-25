@@ -12,6 +12,7 @@ import {
 } from '../defaults';
 import type {
   Book,
+  BookAsset,
   Chapter,
   CharacterCard,
   Illustration,
@@ -33,6 +34,11 @@ interface InkReaderDB extends DBSchema {
     value: Chapter;
     indexes: { 'by-book': string };
   };
+  bookAssets: {
+    key: string;
+    value: BookAsset;
+    indexes: { 'by-book': string };
+  };
   illustrations: {
     key: string;
     value: Illustration;
@@ -48,7 +54,7 @@ let dbPromise: Promise<IDBPDatabase<InkReaderDB>> | null = null;
 
 function getDb() {
   if (!dbPromise) {
-    dbPromise = openDB<InkReaderDB>('inkframe-reader-v1', 1, {
+    dbPromise = openDB<InkReaderDB>('inkframe-reader-v1', 2, {
       upgrade(db) {
         if (!db.objectStoreNames.contains('books')) {
           db.createObjectStore('books', { keyPath: 'id' });
@@ -56,6 +62,10 @@ function getDb() {
         if (!db.objectStoreNames.contains('chapters')) {
           const chStore = db.createObjectStore('chapters', { keyPath: 'id' });
           chStore.createIndex('by-book', 'bookId');
+        }
+        if (!db.objectStoreNames.contains('bookAssets')) {
+          const assetStore = db.createObjectStore('bookAssets', { keyPath: 'id' });
+          assetStore.createIndex('by-book', 'bookId');
         }
         if (!db.objectStoreNames.contains('illustrations')) {
           const illStore = db.createObjectStore('illustrations', { keyPath: 'id' });
@@ -187,12 +197,19 @@ export async function saveKV<T>(key: string, value: T): Promise<void> {
   await db.put('kv', value, key);
 }
 
-export async function saveBookWithChapters(book: Book, chapters: Chapter[]): Promise<void> {
+export async function saveBookWithChapters(
+  book: Book,
+  chapters: Chapter[],
+  assets: BookAsset[] = []
+): Promise<void> {
   const db = await getDb();
-  const tx = db.transaction(['books', 'chapters'], 'readwrite');
+  const tx = db.transaction(['books', 'chapters', 'bookAssets'], 'readwrite');
   await tx.objectStore('books').put(book);
   for (const ch of chapters) {
     await tx.objectStore('chapters').put(ch);
+  }
+  for (const asset of assets) {
+    await tx.objectStore('bookAssets').put(asset);
   }
   await tx.done;
 }
@@ -208,12 +225,19 @@ export async function getChaptersByBook(bookId: string): Promise<Chapter[]> {
   return rows.sort((a, b) => a.index - b.index);
 }
 
+export async function getBookAssets(bookId: string): Promise<BookAsset[]> {
+  const db = await getDb();
+  return db.getAllFromIndex('bookAssets', 'by-book', bookId);
+}
+
 export async function deleteBookAndData(bookId: string): Promise<void> {
   const db = await getDb();
-  const tx = db.transaction(['books', 'chapters', 'illustrations'], 'readwrite');
+  const tx = db.transaction(['books', 'chapters', 'bookAssets', 'illustrations'], 'readwrite');
   await tx.objectStore('books').delete(bookId);
   const chKeys = await tx.objectStore('chapters').index('by-book').getAllKeys(bookId);
   for (const k of chKeys) await tx.objectStore('chapters').delete(k);
+  const assetKeys = await tx.objectStore('bookAssets').index('by-book').getAllKeys(bookId);
+  for (const k of assetKeys) await tx.objectStore('bookAssets').delete(k);
   const illKeys = await tx.objectStore('illustrations').index('by-book').getAllKeys(bookId);
   for (const k of illKeys) await tx.objectStore('illustrations').delete(k);
   await tx.done;
@@ -227,4 +251,14 @@ export async function saveIllustration(illustration: Illustration): Promise<void
 export async function deleteIllustration(id: string): Promise<void> {
   const db = await getDb();
   await db.delete('illustrations', id);
+}
+
+export async function deleteIllustrations(ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  const db = await getDb();
+  const tx = db.transaction('illustrations', 'readwrite');
+  for (const id of ids) {
+    await tx.store.delete(id);
+  }
+  await tx.done;
 }

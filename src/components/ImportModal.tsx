@@ -1,12 +1,12 @@
 import { useRef, useState } from 'react';
 import { FileText, Upload, X } from 'lucide-react';
 import { parseEpubFile, parsePastedText, parseTxtFile } from '../lib/parsers';
-import type { Book, Chapter } from '../types';
+import type { Book, BookAsset, Chapter } from '../types';
 
 interface ImportModalProps {
   open: boolean;
   onClose: () => void;
-  onImported: (book: Book, chapters: Chapter[]) => void;
+  onImported: (book: Book, chapters: Chapter[], assets?: BookAsset[]) => void;
 }
 
 export function ImportModal({ open, onClose, onImported }: ImportModalProps) {
@@ -30,10 +30,13 @@ export function ImportModal({ open, onClose, onImported }: ImportModalProps) {
     }
     setBusy(true);
     try {
-      const result = lower.endsWith('.epub')
-        ? await parseEpubFile(file)
-        : await parseTxtFile(file);
-      onImported(result.book, result.chapters);
+      if (lower.endsWith('.epub')) {
+        const result = await parseEpubFile(file);
+        onImported(result.book, result.chapters, result.assets);
+      } else {
+        const result = await parseTxtFile(file);
+        onImported(result.book, result.chapters);
+      }
       setTitle('');
       setAuthor('');
       setPasteText('');
@@ -146,7 +149,7 @@ export function ImportModal({ open, onClose, onImported }: ImportModalProps) {
                 {busy ? '正在解析文件...' : '点击选择或拖入 .txt / .epub 文件'}
               </p>
               <p className="text-xs text-[var(--text-muted)] mt-2">
-                自动识别 UTF-8、UTF-16、GB18030/GBK、Big5 编码并切分章节；EPUB 自动提取封面与目录
+                自动识别 UTF-8、UTF-16、GB18030/GBK、Big5 编码并切分章节；EPUB 自动提取封面、原书插图、目录与安全超链接
               </p>
               <input
                 ref={fileRef}

@@ -1,3 +1,4 @@
+import { execFile } from 'child_process';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
 import express from 'express';
@@ -750,10 +751,74 @@ async function runLatentAsyncGeneration(params: {
   };
 }
 
+interface ServerApiLogEntry {
+  id: string;
+  time: number;
+  category: 'openai' | 'image';
+  action: 'chat' | 'models' | 'generate' | 'test';
+  method: string;
+  target: string;
+  status: number;
+  durationMs: number;
+  ok: boolean;
+  model?: string;
+  summary: string;
+  detail?: string;
+}
+
+const MAX_API_LOGS = 100;
+const apiLogs: ServerApiLogEntry[] = [];
+
+function safeTargetUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    return rawUrl.trim().split('?')[0].slice(0, 140) || '(未填写地址)';
+  }
+}
+
+function recordApiLog(entry: Omit<ServerApiLogEntry, 'id' | 'time'>) {
+  apiLogs.unshift({
+    ...entry,
+    id: `log-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    time: Date.now(),
+    summary: entry.summary.slice(0, 300),
+    detail: entry.detail ? entry.detail.slice(0, 800) : undefined,
+  });
+  if (apiLogs.length > MAX_API_LOGS) {
+    apiLogs.length = MAX_API_LOGS;
+  }
+}
+
 const app = express();
 app.use(express.json({ limit: '15mb' }));
 
+app.get('/api/proxy/logs', (req: Request, res: Response) => {
+  const category = typeof req.query.category === 'string' ? req.query.category : 'all';
+  const filtered =
+    category === 'openai' || category === 'image'
+      ? apiLogs.filter((entry) => entry.category === category)
+      : apiLogs;
+  res.json({ logs: filtered });
+});
+
+app.delete('/api/proxy/logs', (req: Request, res: Response) => {
+  const category = typeof req.query.category === 'string' ? req.query.category : 'all';
+  if (category === 'openai' || category === 'image') {
+    for (let i = apiLogs.length - 1; i >= 0; i -= 1) {
+      if (apiLogs[i].category === category) apiLogs.splice(i, 1);
+    }
+  } else {
+    apiLogs.length = 0;
+  }
+  res.json({ ok: true });
+});
+
 app.post('/api/proxy/openai', async (req: Request, res: Response) => {
+  const startedAt = Date.now();
+  let logTarget = '(未填写地址)';
+  let logModel = '';
   try {
     const {
       baseUrl,
@@ -778,6 +843,8 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
     }
 
     const endpoint = normalizeOpenAiEndpoint(baseUrl);
+    logTarget = safeTargetUrl(endpoint);
+    logModel = model.trim();
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       ...createAuthHeaders(String(apiKey || ''), 'bearer'),
@@ -808,7 +875,7 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
         method: 'POST',
         headers,
         body: JSON.stringify({
-          model: model.trim(),
+          model: logModel,
           messages: safeMessages,
           temperature: Number.isFinite(Number(temperature)) ? Number(temperature) : 0.7,
           max_tokens: Number.isFinite(Number(maxTokens)) ? Math.min(Math.max(64, Number(maxTokens)), 8192) : 1200,
@@ -834,7 +901,20 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       } catch {
         // Keep truncated text
       }
-      res.status(upstream.status).json({ error: `OpenAI 接口报错 (${upstream.status}): ${detail}` });
+      const errMsg = `OpenAI 接口报错 (${upstream.status}): ${detail}`;
+      recordApiLog({
+        category: 'openai',
+        action: 'chat',
+        method: 'POST',
+        target: logTarget,
+        status: upstream.status,
+        durationMs: Date.now() - startedAt,
+        ok: false,
+        model: logModel,
+        summary: errMsg,
+        detail: `消息数: ${safeMessages.length} · 返回: ${detail}`,
+      });
+      res.status(upstream.status).json({ error: errMsg });
       return;
     }
 
@@ -845,6 +925,17 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
     try {
       data = JSON.parse(text);
     } catch {
+      recordApiLog({
+        category: 'openai',
+        action: 'chat',
+        method: 'POST',
+        target: logTarget,
+        status: 502,
+        durationMs: Date.now() - startedAt,
+        ok: false,
+        model: logModel,
+        summary: 'OpenAI 接口返回的不是有效 JSON',
+      });
       res.status(502).json({ error: 'OpenAI 接口返回的不是有效 JSON' });
       return;
     }
@@ -857,6 +948,23 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
           ? rawContent.map((part) => (typeof part.text === 'string' ? part.text : '')).join('')
           : '';
 
+    const totalTokens =
+      data.usage && typeof data.usage.total_tokens === 'number'
+        ? ` · Tokens ${data.usage.total_tokens}`
+        : '';
+    recordApiLog({
+      category: 'openai',
+      action: 'chat',
+      method: 'POST',
+      target: logTarget,
+      status: upstream.status,
+      durationMs: Date.now() - startedAt,
+      ok: true,
+      model: logModel,
+      summary: `提炼成功（输出 ${content.length} 字${totalTokens}）`,
+      detail: `消息数: ${safeMessages.length} · 模型: ${logModel}${totalTokens}`,
+    });
+
     res.json({
       content,
       usage: data.usage,
@@ -865,11 +973,26 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
   } catch (err) {
     const message = err instanceof Error ? err.message : '请求失败';
     const isAbort = err instanceof Error && err.name === 'AbortError';
-    res.status(isAbort ? 504 : 500).json({ error: isAbort ? 'OpenAI 接口请求超时' : message });
+    const status = isAbort ? 504 : 500;
+    const summary = isAbort ? 'OpenAI 接口请求超时' : message;
+    recordApiLog({
+      category: 'openai',
+      action: 'chat',
+      method: 'POST',
+      target: logTarget,
+      status,
+      durationMs: Date.now() - startedAt,
+      ok: false,
+      model: logModel || undefined,
+      summary,
+    });
+    res.status(status).json({ error: summary });
   }
 });
 
 app.post('/api/proxy/openai-models', async (req: Request, res: Response) => {
+  const startedAt = Date.now();
+  let logTarget = '(未填写地址)';
   try {
     const { baseUrl, apiKey = '' } = req.body ?? {};
     if (typeof baseUrl !== 'string' || !baseUrl.trim()) {
@@ -877,6 +1000,7 @@ app.post('/api/proxy/openai-models', async (req: Request, res: Response) => {
       return;
     }
     const endpoint = normalizeOpenAiModelsEndpoint(baseUrl);
+    logTarget = safeTargetUrl(endpoint);
     const upstream = await safeFetch(
       endpoint,
       {
@@ -888,7 +1012,18 @@ app.post('/api/proxy/openai-models', async (req: Request, res: Response) => {
     const buf = await readBufferWithLimit(upstream);
     const text = buf.toString('utf8');
     if (!upstream.ok) {
-      res.status(upstream.status).json({ error: `拉取模型列表失败 (${upstream.status}): ${text.slice(0, 200)}` });
+      const errMsg = `拉取模型列表失败 (${upstream.status}): ${text.slice(0, 200)}`;
+      recordApiLog({
+        category: 'openai',
+        action: 'models',
+        method: 'GET',
+        target: logTarget,
+        status: upstream.status,
+        durationMs: Date.now() - startedAt,
+        ok: false,
+        summary: errMsg,
+      });
+      res.status(upstream.status).json({ error: errMsg });
       return;
     }
     const parsed = JSON.parse(text) as { data?: Array<{ id?: string }> };
@@ -897,9 +1032,29 @@ app.post('/api/proxy/openai-models', async (req: Request, res: Response) => {
           .map((item) => (typeof item?.id === 'string' ? item.id : ''))
           .filter(Boolean)
       : [];
+    recordApiLog({
+      category: 'openai',
+      action: 'models',
+      method: 'GET',
+      target: logTarget,
+      status: upstream.status,
+      durationMs: Date.now() - startedAt,
+      ok: true,
+      summary: `已拉取 ${models.length} 个模型`,
+    });
     res.json({ models, endpoint });
   } catch (err) {
     const message = err instanceof Error ? err.message : '拉取模型列表失败';
+    recordApiLog({
+      category: 'openai',
+      action: 'models',
+      method: 'GET',
+      target: logTarget,
+      status: 500,
+      durationMs: Date.now() - startedAt,
+      ok: false,
+      summary: message,
+    });
     res.status(500).json({ error: message });
   }
 });
@@ -984,42 +1139,86 @@ app.post('/api/proxy/test-image', async (req: Request, res: Response) => {
         );
         const latencyMs = Date.now() - startedAt;
         if (authRes.status === 401 || authRes.status === 403) {
+          const hint = 'API 密钥无效或已撤销（请在 Latent 密钥页面重新创建 lat_sk_...）';
+          recordApiLog({
+            category: 'image',
+            action: 'test',
+            method: 'GET',
+            target: `${origin}/api/v1/artworks`,
+            status: authRes.status,
+            durationMs: latencyMs,
+            ok: false,
+            summary: hint,
+          });
           res.json({
             ok: false,
             status: authRes.status,
             probeMethod: 'GET',
             latencyMs,
-            hint: 'API 密钥无效或已撤销（请在 Latent 密钥页面重新创建 lat_sk_...）',
+            hint,
           });
           return;
         }
         if (!authRes.ok) {
           const errBuf = await readBufferWithLimit(authRes);
+          const hint = formatUpstreamError(authRes.status, errBuf, authRes.headers.get('retry-after'), 'latent');
+          recordApiLog({
+            category: 'image',
+            action: 'test',
+            method: 'GET',
+            target: `${origin}/api/v1/artworks`,
+            status: authRes.status,
+            durationMs: latencyMs,
+            ok: false,
+            summary: hint,
+          });
           res.json({
             ok: false,
             status: authRes.status,
             probeMethod: 'GET',
             latencyMs,
-            hint: formatUpstreamError(authRes.status, errBuf, authRes.headers.get('retry-after'), 'latent'),
+            hint,
           });
           return;
         }
 
         const extra = statusParts.length > 0 ? ` · ${statusParts.join(' · ')}` : '';
         const noWorkerWarn = workerOnline === 0 ? '（注意：当前无在线工作节点，提交后会排队等待）' : '';
+        const hint = `Bearer 密钥验证通过${extra}${noWorkerWarn}`;
+        recordApiLog({
+          category: 'image',
+          action: 'test',
+          method: 'GET',
+          target: `${origin}/api/v1/artworks`,
+          status: authRes.status,
+          durationMs: latencyMs,
+          ok: true,
+          summary: hint,
+        });
         res.json({
           ok: true,
           status: authRes.status,
           probeMethod: 'GET',
           latencyMs,
-          hint: `Bearer 密钥验证通过${extra}${noWorkerWarn}`,
+          hint,
         });
         return;
       } catch (err) {
         const msg = err instanceof Error ? err.message : '连接失败';
+        const latencyMs = Date.now() - startedAt;
+        recordApiLog({
+          category: 'image',
+          action: 'test',
+          method: 'GET',
+          target: `${origin}/api/v1/artworks`,
+          status: 0,
+          durationMs: latencyMs,
+          ok: false,
+          summary: msg,
+        });
         res.status(200).json({
           ok: false,
-          latencyMs: Date.now() - startedAt,
+          latencyMs,
           error: msg,
         });
         return;
@@ -1045,9 +1244,20 @@ app.post('/api/proxy/test-image', async (req: Request, res: Response) => {
     } catch (firstErr) {
       // Surface redirect loop or network failure directly
       const msg = firstErr instanceof Error ? firstErr.message : '连接失败';
+      const latencyMs = Date.now() - startedAt;
+      recordApiLog({
+        category: 'image',
+        action: 'test',
+        method: probeMethod,
+        target: safeTargetUrl(probeUrl),
+        status: 0,
+        durationMs: latencyMs,
+        ok: false,
+        summary: msg,
+      });
       res.status(200).json({
         ok: false,
-        latencyMs: Date.now() - startedAt,
+        latencyMs,
         error: msg,
       });
       return;
@@ -1071,8 +1281,20 @@ app.post('/api/proxy/test-image', async (req: Request, res: Response) => {
       hint = `地址可达，返回 HTTP ${status}`;
     }
 
+    const ok = status !== 401 && status !== 403 && status !== 404 && !(status >= 500);
+    recordApiLog({
+      category: 'image',
+      action: 'test',
+      method: probeMethod,
+      target: safeTargetUrl(probeUrl),
+      status,
+      durationMs: latencyMs,
+      ok,
+      summary: hint,
+    });
+
     res.json({
-      ok: status !== 401 && status !== 403 && status !== 404 && !(status >= 500),
+      ok,
       status,
       probeMethod,
       latencyMs,
@@ -1089,6 +1311,10 @@ app.post('/api/proxy/test-image', async (req: Request, res: Response) => {
 });
 
 app.post('/api/proxy/image', async (req: Request, res: Response) => {
+  const startedAt = Date.now();
+  let logTarget = '(未填写地址)';
+  let logModel = '';
+  let logDetail = '';
   try {
     const {
       endpointUrl,
@@ -1117,6 +1343,9 @@ app.post('/api/proxy/image', async (req: Request, res: Response) => {
       return;
     }
 
+    logModel = String(model);
+    logTarget = safeTargetUrl(endpointUrl);
+
     const safeWidth = Math.min(Math.max(256, Math.round(Number(width) || 832)), 2048);
     const safeHeight = Math.min(Math.max(256, Math.round(Number(height) || 1216)), 2048);
     const safeSteps = Math.min(Math.max(1, Math.round(Number(steps) || 28)), 50);
@@ -1126,8 +1355,11 @@ app.post('/api/proxy/image', async (req: Request, res: Response) => {
         ? Math.floor(seed)
         : Math.floor(Math.random() * 4294967295);
 
+    logDetail = `格式: ${payloadFormat} · 尺寸: ${safeWidth}×${safeHeight} · 步数: ${safeSteps}`;
+
     // Native Latent async queue mode: POST /api/generate -> poll -> GET /api/media/{id}
     if (payloadFormat === 'latent') {
+      logTarget = `${normalizeLatentOrigin(endpointUrl)}/api/generate`;
       const result = await runLatentAsyncGeneration({
         endpointUrl: endpointUrl.trim(),
         apiKey: String(apiKey || ''),
@@ -1137,6 +1369,18 @@ app.post('/api/proxy/image', async (req: Request, res: Response) => {
         height: safeHeight,
         steps: safeSteps,
         seed: typeof seed === 'number' && Number.isFinite(seed) && seed >= 0 ? Math.floor(seed) : undefined,
+      });
+      recordApiLog({
+        category: 'image',
+        action: 'generate',
+        method: 'POST',
+        target: logTarget,
+        status: 200,
+        durationMs: Date.now() - startedAt,
+        ok: true,
+        model: logModel,
+        summary: `生图成功（${result.mime} · seed ${result.seed}）`,
+        detail: `${logDetail} · 任务: ${result.jobId} · 作品: ${result.artworkId}`,
       });
       res.json({
         imageDataUrl: result.dataUrl,
@@ -1151,6 +1395,7 @@ app.post('/api/proxy/image', async (req: Request, res: Response) => {
     const isLatentTarget = isLatentHost(endpointUrl);
     const targetUrl =
       payloadFormat === 'novelai' ? normalizeNovelAiImageUrl(endpointUrl) : endpointUrl.trim();
+    logTarget = safeTargetUrl(targetUrl);
     const forceBearer = isLatentTarget || String(apiKey || '').trim().startsWith('lat_sk_');
 
     let requestBody: Record<string, unknown>;
@@ -1178,6 +1423,7 @@ app.post('/api/proxy/image', async (req: Request, res: Response) => {
       // Standard NovelAI / v4 / v4.5 / Latent NovelAI-compatible payload
       const isV4Plus = String(model).includes('nai-diffusion-4') || String(model).includes('nai-diffusion-5');
       const effectiveSteps = isLatentTarget ? clampLatentSteps(safeSteps) : safeSteps;
+      logDetail = `格式: ${payloadFormat} · 尺寸: ${safeWidth}×${safeHeight} · 步数: ${effectiveSteps}`;
       const parameters: Record<string, unknown> = {
         params_version: isV4Plus ? 3 : 1,
         width: safeWidth,
@@ -1253,22 +1499,46 @@ app.post('/api/proxy/image', async (req: Request, res: Response) => {
     const buf = await readBufferWithLimit(upstream);
 
     if (!upstream.ok) {
-      res.status(upstream.status).json({
-        error: formatUpstreamError(
-          upstream.status,
-          buf,
-          upstream.headers.get('retry-after'),
-          isLatentTarget ? 'latent' : 'novelai'
-        ),
+      const errMsg = formatUpstreamError(
+        upstream.status,
+        buf,
+        upstream.headers.get('retry-after'),
+        isLatentTarget ? 'latent' : 'novelai'
+      );
+      recordApiLog({
+        category: 'image',
+        action: 'generate',
+        method: 'POST',
+        target: logTarget,
+        status: upstream.status,
+        durationMs: Date.now() - startedAt,
+        ok: false,
+        model: logModel,
+        summary: errMsg,
+        detail: logDetail,
       });
+      res.status(upstream.status).json({ error: errMsg });
       return;
     }
 
     const extracted = await extractImageFromResponse(buf, contentType);
+    const outSeed = extracted.extractedSeed ?? finalSeed;
+    recordApiLog({
+      category: 'image',
+      action: 'generate',
+      method: 'POST',
+      target: logTarget,
+      status: upstream.status,
+      durationMs: Date.now() - startedAt,
+      ok: true,
+      model: logModel,
+      summary: `生图成功（${extracted.mime} · seed ${outSeed}）`,
+      detail: logDetail,
+    });
     res.json({
       imageDataUrl: extracted.dataUrl,
       mime: extracted.mime,
-      seed: extracted.extractedSeed ?? finalSeed,
+      seed: outSeed,
     });
   } catch (err) {
     const errWithStatus = err as Error & { statusCode?: number };
@@ -1279,7 +1549,243 @@ app.post('/api/proxy/image', async (req: Request, res: Response) => {
       : typeof errWithStatus.statusCode === 'number'
         ? errWithStatus.statusCode
         : 500;
-    res.status(statusCode).json({ error: isAbort ? '生图接口请求超时（150秒）' : message });
+    const summary = isAbort ? '生图接口请求超时（150秒）' : message;
+    recordApiLog({
+      category: 'image',
+      action: 'generate',
+      method: 'POST',
+      target: logTarget,
+      status: statusCode,
+      durationMs: Date.now() - startedAt,
+      ok: false,
+      model: logModel || undefined,
+      summary,
+      detail: logDetail || undefined,
+    });
+    res.status(statusCode).json({ error: summary });
+  }
+});
+
+// Local-only manual Git update endpoints (strict execFile, no shell, fixed args)
+let updateBusy = false;
+
+function runFixedCommand(
+  cmd: string,
+  args: string[],
+  timeoutMs = 60000
+): Promise<{ stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      cmd,
+      args,
+      {
+        cwd: __dirname,
+        timeout: timeoutMs,
+        maxBuffer: 2 * 1024 * 1024,
+        windowsHide: true,
+        env: {
+          ...process.env,
+          GIT_TERMINAL_PROMPT: '0',
+        },
+      },
+      (error, stdout, stderr) => {
+        if (error) {
+          const detail = String(stderr || stdout || error.message || '命令执行失败').trim();
+          reject(new Error(detail.slice(0, 600)));
+          return;
+        }
+        resolve({ stdout: String(stdout || ''), stderr: String(stderr || '') });
+      }
+    );
+  });
+}
+
+function isLoopbackRequest(req: Request): boolean {
+  const remote = (req.socket?.remoteAddress || '').toLowerCase();
+  const host = String(req.headers.host || '').split(':')[0].toLowerCase();
+  const remoteIsLocal =
+    remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1';
+  const hostIsLocal = host === '127.0.0.1' || host === 'localhost' || host === '::1';
+  return remoteIsLocal && hostIsLocal;
+}
+
+function hasSameOrigin(req: Request): boolean {
+  const origin = req.headers.origin;
+  if (!origin || typeof origin !== 'string') return true;
+  try {
+    const parsed = new URL(origin);
+    return parsed.host.toLowerCase() === String(req.headers.host || '').toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
+function redactGitUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    parsed.username = '';
+    parsed.password = '';
+    return parsed.toString();
+  } catch {
+    return trimmed.replace(/\/\/[^@/]+@/, '//');
+  }
+}
+
+function checkGitUpdateAvailability(req: Request): { allowed: boolean; reason?: string } {
+  const gitDir = path.join(__dirname, '.git');
+  if (!fs.existsSync(gitDir)) {
+    return {
+      allowed: false,
+      reason: '当前环境不是 Git 仓库（例如预览沙盒），无法在线拉取更新。',
+    };
+  }
+  if (!ALLOW_LOCAL_PROXY && !isLoopbackRequest(req)) {
+    return {
+      allowed: false,
+      reason: '当前为非本地访问模式；如需在本地或 Termux 使用在线更新，请在启动环境中设置 ALLOW_LOCAL_PROXY=true。',
+    };
+  }
+  return { allowed: true };
+}
+
+app.get('/api/system/update/status', async (req: Request, res: Response) => {
+  const availability = checkGitUpdateAvailability(req);
+  if (!availability.allowed) {
+    res.json({ available: false, reason: availability.reason });
+    return;
+  }
+
+  const doCheck = req.query.check === '1';
+  try {
+    const [branchOut, hashOut, subjectOut, statusOut, remoteOut] = await Promise.all([
+      runFixedCommand('git', ['rev-parse', '--abbrev-ref', 'HEAD'], 10000),
+      runFixedCommand('git', ['rev-parse', '--short', 'HEAD'], 10000),
+      runFixedCommand('git', ['log', '-1', '--pretty=%s'], 10000),
+      runFixedCommand('git', ['status', '--porcelain'], 10000),
+      runFixedCommand('git', ['remote', 'get-url', 'origin'], 10000).catch(() => ({ stdout: '', stderr: '' })),
+    ]);
+
+    const branch = branchOut.stdout.trim();
+    const commit = hashOut.stdout.trim();
+    const commitMessage = subjectOut.stdout.trim();
+    const dirty = statusOut.stdout.trim().length > 0;
+    const remoteUrl = redactGitUrl(remoteOut.stdout);
+
+    let behindCount = 0;
+    let aheadCount = 0;
+    let incomingCommits: string[] = [];
+    let checkedRemote = false;
+    let checkError: string | undefined;
+
+    if (doCheck) {
+      try {
+        await runFixedCommand('git', ['fetch', '--quiet'], 30000);
+        checkedRemote = true;
+        const countOut = await runFixedCommand(
+          'git',
+          ['rev-list', '--left-right', '--count', 'HEAD...@{u}'],
+          10000
+        );
+        const [aheadStr, behindStr] = countOut.stdout.trim().split(/\s+/);
+        aheadCount = Number(aheadStr) || 0;
+        behindCount = Number(behindStr) || 0;
+        if (behindCount > 0) {
+          const logOut = await runFixedCommand(
+            'git',
+            ['log', '-n', '6', '--oneline', 'HEAD..@{u}'],
+            10000
+          );
+          incomingCommits = logOut.stdout
+            .split('\n')
+            .map((line) => line.trim())
+            .filter(Boolean);
+        }
+      } catch (err) {
+        checkError = err instanceof Error ? err.message : '检查远程仓库失败';
+      }
+    }
+
+    res.json({
+      available: true,
+      branch,
+      commit,
+      commitMessage,
+      remoteUrl,
+      dirty,
+      checkedRemote,
+      behindCount,
+      aheadCount,
+      incomingCommits,
+      checkError,
+    });
+  } catch (err) {
+    res.status(500).json({
+      available: false,
+      reason: err instanceof Error ? err.message : '读取 Git 状态失败',
+    });
+  }
+});
+
+app.post('/api/system/update/pull', async (req: Request, res: Response) => {
+  if (!hasSameOrigin(req)) {
+    res.status(403).json({ ok: false, error: '请求来源校验未通过' });
+    return;
+  }
+  const availability = checkGitUpdateAvailability(req);
+  if (!availability.allowed) {
+    res.status(403).json({ ok: false, error: availability.reason });
+    return;
+  }
+  if (updateBusy) {
+    res.status(409).json({ ok: false, error: '已有更新任务正在执行，请稍候' });
+    return;
+  }
+
+  const shouldRebuild = Boolean(req.body?.rebuild);
+  updateBusy = true;
+  try {
+    const statusOut = await runFixedCommand('git', ['status', '--porcelain'], 10000);
+    if (statusOut.stdout.trim().length > 0) {
+      res.status(409).json({
+        ok: false,
+        error: '检测到本地有未提交的修改，为避免覆盖你的更改，请先在终端处理后再拉取更新。',
+      });
+      return;
+    }
+
+    const beforeHash = (await runFixedCommand('git', ['rev-parse', '--short', 'HEAD'], 10000)).stdout.trim();
+    const pullOut = await runFixedCommand('git', ['pull', '--ff-only'], 60000);
+    const afterHash = (await runFixedCommand('git', ['rev-parse', '--short', 'HEAD'], 10000)).stdout.trim();
+    const updated = beforeHash !== afterHash;
+
+    let built = false;
+    let buildLog = '';
+    if (shouldRebuild && updated) {
+      const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+      const buildOut = await runFixedCommand(npmBin, ['run', 'build'], 180000);
+      built = true;
+      buildLog = (buildOut.stdout || buildOut.stderr || '').trim().slice(-500);
+    }
+
+    res.json({
+      ok: true,
+      updated,
+      beforeHash,
+      afterHash,
+      pullOutput: (pullOut.stdout || pullOut.stderr || '').trim().slice(0, 600),
+      built,
+      buildLog,
+      restartRequired: updated,
+    });
+  } catch (err) {
+    res.status(500).json({
+      ok: false,
+      error: err instanceof Error ? err.message : '拉取更新失败',
+    });
+  } finally {
+    updateBusy = false;
   }
 });
 

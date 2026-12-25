@@ -18,6 +18,9 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   maxWidth: 720,
   uiDark: false,
   collapseImages: false,
+  pageTurnMode: 'scroll',
+  fontFamily: 'serif',
+  horizontalPadding: 22,
 };
 
 export const DEFAULT_OPENAI_CONFIG: OpenAiConfig = {
