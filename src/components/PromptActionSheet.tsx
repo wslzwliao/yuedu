@@ -332,9 +332,6 @@ export function PromptActionSheet({
       if (parsed.aspect && aspectOverride === 'scheme' && activeScheme?.aspect === 'auto') {
         setAspectOverride(parsed.aspect);
       }
-      if (openaiConfig.autoGenerateAfterPrompt && parsed.positive) {
-        enqueueNow(parsed.positive, mergedNeg, parsed.aspect);
-      }
     } catch (err) {
       setError(err instanceof Error ? err.message : '提炼提示词失败');
     } finally {
@@ -346,11 +343,9 @@ export function PromptActionSheet({
     openaiConfig.model,
     openaiConfig.temperature,
     openaiConfig.maxTokens,
-    openaiConfig.autoGenerateAfterPrompt,
     compiledMessages,
     activeScheme,
     aspectOverride,
-    enqueueNow,
   ]);
 
   // Automatically extract prompt immediately when opened from Reader's "生成配图" button

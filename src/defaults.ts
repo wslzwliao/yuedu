@@ -26,6 +26,7 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   autoGenChapterCount: 1,
   autoGenPageIntervalEnabled: false,
   autoGenPageInterval: 5,
+  autoGenPageLead: 2,
   autoGenFocus: 'female',
   autoGenCustomFocus: '',
   bgImageDataUrl: '',
@@ -42,7 +43,6 @@ export const DEFAULT_OPENAI_CONFIG: OpenAiConfig = {
   contextBefore: 2,
   contextAfter: 1,
   promptMode: 'tags',
-  autoGenerateAfterPrompt: false,
 };
 
 export const DEFAULT_ENDPOINTS: ImageEndpoint[] = [

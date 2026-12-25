@@ -127,7 +127,6 @@ export interface OpenAiConfig {
   contextBefore: number;
   contextAfter: number;
   promptMode: PromptMode;
-  autoGenerateAfterPrompt: boolean;
 }
 
 export interface PromptBlock {
@@ -201,6 +200,7 @@ export interface ReaderSettings {
   autoGenChapterCount: number;
   autoGenPageIntervalEnabled: boolean;
   autoGenPageInterval: number;
+  autoGenPageLead: number;
   autoGenFocus: AutoSceneFocus;
   autoGenCustomFocus: string;
   bgImageDataUrl?: string;
@@ -210,7 +210,7 @@ export interface ReaderSettings {
 
 export interface QueueTask {
   id: string;
-  status: 'queued' | 'running' | 'done' | 'error';
+  status: 'preparing' | 'queued' | 'running' | 'done' | 'error';
   bookId: string;
   chapterId: string;
   chapterIndex: number;

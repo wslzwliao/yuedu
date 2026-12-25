@@ -31,6 +31,7 @@ import {
   SCENE_FOCUS_OPTIONS,
   type AutoEnqueuePayload,
 } from '../lib/autoIllustrator';
+import type { ExtractedCharacterDraft } from '../lib/characterExtractor';
 import { compressBackgroundImageFile } from '../lib/imageCompress';
 import { CONVERSION_LABELS, transformNovelText } from '../lib/textEngine';
 import type {
@@ -73,13 +74,13 @@ interface ReaderViewProps {
   onUpdateProgress: (chapterIndex: number, paragraphIndex: number) => void;
   onUpdateBook: (patch: Partial<Book>) => void;
   onUpdateReaderSettings: (patch: Partial<ReaderSettings>) => void;
-  onOpenParagraphSheet: (
+  onEnqueueFromSelection: (
     chapter: Chapter,
     paragraphIndex: number,
-    initialSelectedText?: string,
-    autoExtract?: boolean
+    selectedText: string
   ) => void;
   onEnqueueImage: (payload: AutoEnqueuePayload) => void;
+  onCharacterUpdates: (bookId: string, drafts: ExtractedCharacterDraft[]) => string[];
   onOpenLightbox: (ill: Illustration) => void;
   onDeleteIllustration: (id: string) => void;
   onQuickAddReplaceRule: (pattern: string, bookId: string) => void;
@@ -286,8 +287,9 @@ export function ReaderView({
   onUpdateProgress,
   onUpdateBook,
   onUpdateReaderSettings,
-  onOpenParagraphSheet,
+  onEnqueueFromSelection,
   onEnqueueImage,
+  onCharacterUpdates,
   onOpenLightbox,
   onDeleteIllustration,
   onQuickAddReplaceRule,
@@ -600,6 +602,7 @@ export function ReaderView({
       replaceRules,
       focus: readerSettings.autoGenFocus,
       customFocus: readerSettings.autoGenCustomFocus,
+      onCharacterUpdates,
     })
       .then((payloads) => {
         if (payloads.length === 0) {
@@ -633,6 +636,7 @@ export function ReaderView({
     characters,
     replaceRules,
     onEnqueueImage,
+    onCharacterUpdates,
     showAutoToast,
   ]);
 
@@ -850,7 +854,7 @@ export function ReaderView({
     return () => window.cancelAnimationFrame(raf);
   }, [book, chapter, chapterIndex, currentRestoreKey, isPaginated, recomputePages]);
 
-  // Save current paragraph whenever pageIndex changes in paginated mode & handle page-interval auto-gen
+  // Save current paragraph whenever pageIndex changes in paginated mode & handle lookahead pre-generation
   useEffect(() => {
     if (!isPaginated || restoringRef.current || pageSize.width <= 0) return;
     const visiblePara = getFirstVisibleParagraphInPage(pageIndex);
@@ -862,24 +866,62 @@ export function ReaderView({
     if (!readerSettings.autoGenEnabled || !readerSettings.autoGenPageIntervalEnabled) return;
     if (autoInFlightRef.current) return;
 
-    // Pick first unillustrated, unqueued paragraph >= 18 chars starting from current page
-    let targetIdx: number | null = null;
-    for (let i = visiblePara; i < chapter.paragraphs.length; i += 1) {
-      if (chapterImagesByPara.has(i) || chapterTasksByPara.has(i)) continue;
-      if (autoTriggeredKeysRef.current.has(`p:${chapter.id}:${i}`)) continue;
-      const cleaned = transformNovelText(
-        chapter.paragraphs[i],
-        replaceRules,
-        book.conversionMode,
-        book.id,
-        true
-      ).trim();
-      if (cleaned.length >= 18) {
-        targetIdx = i;
-        break;
+    const leadPages = clampNumber(Math.round(readerSettings.autoGenPageLead ?? 2), 1, 6);
+    const rawTargetPage = pageIndex + leadPages;
+
+    const findCandidateInChapter = (targetCh: Chapter, startIdx: number): number | null => {
+      const imgs = bookImagesByChapter.get(targetCh.id);
+      const taskParas = new Set<number>();
+      for (const task of queueTasks) {
+        if (task.chapterId === targetCh.id && task.status !== 'done') {
+          taskParas.add(task.paragraphIndex);
+        }
+      }
+      for (let i = startIdx; i < targetCh.paragraphs.length; i += 1) {
+        if (imgs?.has(i) || taskParas.has(i)) continue;
+        if (autoTriggeredKeysRef.current.has(`p:${targetCh.id}:${i}`)) continue;
+        const cleaned = transformNovelText(
+          targetCh.paragraphs[i],
+          replaceRules,
+          book.conversionMode,
+          book.id,
+          true
+        ).trim();
+        if (cleaned.length >= 18) {
+          return i;
+        }
+      }
+      return null;
+    };
+
+    let targetChapter: Chapter | null = null;
+    let chosenIdx: number | null = null;
+    let isNextChapterTarget = false;
+
+    if (rawTargetPage < totalPages) {
+      const startPara = getFirstVisibleParagraphInPage(rawTargetPage);
+      const found = findCandidateInChapter(chapter, startPara);
+      if (found !== null) {
+        targetChapter = chapter;
+        chosenIdx = found;
+      } else if (nextChapter) {
+        const nextFound = findCandidateInChapter(nextChapter, 0);
+        if (nextFound !== null) {
+          targetChapter = nextChapter;
+          chosenIdx = nextFound;
+          isNextChapterTarget = true;
+        }
+      }
+    } else if (nextChapter) {
+      const nextFound = findCandidateInChapter(nextChapter, 0);
+      if (nextFound !== null) {
+        targetChapter = nextChapter;
+        chosenIdx = nextFound;
+        isNextChapterTarget = true;
       }
     }
-    if (targetIdx === null) return;
+
+    if (!targetChapter || chosenIdx === null) return;
 
     const resolved = resolveAutoConfig();
     if (!resolved) return;
@@ -888,15 +930,20 @@ export function ReaderView({
       return;
     }
 
-    const chosenIdx = targetIdx;
-    autoTriggeredKeysRef.current.add(`p:${chapter.id}:${chosenIdx}`);
+    const finalChapter = targetChapter;
+    const finalIdx = chosenIdx;
+    autoTriggeredKeysRef.current.add(`p:${finalChapter.id}:${finalIdx}`);
     autoInFlightRef.current = true;
-    showAutoToast(`翻页自动提炼第 ${chosenIdx + 1} 段配图...`);
+    showAutoToast(
+      isNextChapterTarget
+        ? `已触发预生成：下一章第 ${finalIdx + 1} 段...`
+        : `已触发预生成：第 ${rawTargetPage + 1} 页（第 ${finalIdx + 1} 段）...`
+    );
 
     void generateAutoParagraphPayload({
       book,
-      chapter,
-      paragraphIndex: chosenIdx,
+      chapter: finalChapter,
+      paragraphIndex: finalIdx,
       openaiConfig,
       preset: resolved.preset,
       scheme: resolved.scheme,
@@ -905,13 +952,18 @@ export function ReaderView({
       replaceRules,
       focus: readerSettings.autoGenFocus,
       customFocus: readerSettings.autoGenCustomFocus,
+      onCharacterUpdates,
     })
       .then((payload) => {
         onEnqueueImage(payload);
-        showAutoToast(`已自动排队第 ${chosenIdx + 1} 段配图`);
+        showAutoToast(
+          isNextChapterTarget
+            ? `已预排队下一章第 ${finalIdx + 1} 段配图`
+            : `已预排队第 ${rawTargetPage + 1} 页（第 ${finalIdx + 1} 段）配图`
+        );
       })
       .catch((err: unknown) => {
-        showAutoToast(err instanceof Error ? `翻页自动生图失败：${err.message}` : '翻页自动生图失败', true);
+        showAutoToast(err instanceof Error ? `翻页预生成失败：${err.message}` : '翻页预生成失败', true);
       })
       .finally(() => {
         autoInFlightRef.current = false;
@@ -919,23 +971,27 @@ export function ReaderView({
   }, [
     isPaginated,
     pageIndex,
+    totalPages,
     pageSize.width,
     chapterIndex,
+    nextChapter,
     getFirstVisibleParagraphInPage,
     scheduleProgressSave,
     book,
     chapter,
     readerSettings.autoGenEnabled,
     readerSettings.autoGenPageIntervalEnabled,
+    readerSettings.autoGenPageLead,
     readerSettings.autoGenFocus,
     readerSettings.autoGenCustomFocus,
-    chapterImagesByPara,
-    chapterTasksByPara,
+    bookImagesByChapter,
+    queueTasks,
     replaceRules,
     resolveAutoConfig,
     openaiConfig,
     characters,
     onEnqueueImage,
+    onCharacterUpdates,
     showAutoToast,
   ]);
 
@@ -1520,7 +1576,9 @@ export function ReaderView({
     openParagraphPanel(idx, osSel);
   };
 
-  const activeJobsCount = queueTasks.filter((t) => t.status === 'queued' || t.status === 'running').length;
+  const activeJobsCount = queueTasks.filter(
+    (t) => t.status === 'preparing' || t.status === 'queued' || t.status === 'running'
+  ).length;
   const pageStride = pageSize.width + PAGE_GAP;
   const contentHorizontalPad = Math.max(10, Math.min(56, readerSettings.horizontalPadding || 22));
 
@@ -1767,15 +1825,19 @@ export function ReaderView({
                       className="flex items-center justify-between gap-3 px-3 py-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] text-xs"
                     >
                       <span className="flex items-center gap-2 min-w-0">
-                        {(task.status === 'running' || task.status === 'queued') && (
+                        {(task.status === 'preparing' ||
+                          task.status === 'running' ||
+                          task.status === 'queued') && (
                           <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent)] shrink-0" />
                         )}
                         <span className="truncate">
-                          {task.status === 'queued'
-                            ? `排队等待中 · ${task.endpointName}`
-                            : task.status === 'running'
-                              ? `正在生图 · ${task.endpointName}`
-                              : `生图失败：${task.error || '未知错误'}`}
+                          {task.status === 'preparing'
+                            ? '后台准备中'
+                            : task.status === 'queued'
+                              ? '排队中'
+                              : task.status === 'running'
+                                ? '生成中'
+                                : `生成失败：${task.error || '未知错误'}`}
                         </span>
                       </span>
                       {task.status === 'error' && (
@@ -2642,7 +2704,7 @@ export function ReaderView({
                         />
                       </div>
 
-                      <div className="space-y-1">
+                      <div className="space-y-2">
                         <div className="flex items-center justify-between gap-2">
                           <label className="flex items-center gap-2 text-xs cursor-pointer min-h-[40px]">
                             <input
@@ -2671,8 +2733,32 @@ export function ReaderView({
                             }
                           />
                         </div>
+                        <div className="flex items-center justify-between gap-2 pl-6">
+                          <span
+                            className={`text-xs ${
+                              readerSettings.autoGenPageIntervalEnabled
+                                ? 'text-[var(--text-secondary)]'
+                                : 'text-[var(--text-muted)]'
+                            }`}
+                          >
+                            提前几页生成
+                          </span>
+                          <NumericStepper
+                            label="提前页数"
+                            value={readerSettings.autoGenPageLead ?? 2}
+                            min={1}
+                            max={6}
+                            step={1}
+                            unit="页"
+                            compact
+                            disabled={!readerSettings.autoGenPageIntervalEnabled}
+                            onChange={(next) =>
+                              onUpdateReaderSettings({ autoGenPageLead: next })
+                            }
+                          />
+                        </div>
                         <p className="text-[11px] text-[var(--text-muted)]">
-                          在“左右平移”模式下按向后翻页次数计数
+                          在“左右平移”模式下每向后翻页达到间隔时，从后方目标页开始在后台预生成
                         </p>
                       </div>
 
@@ -3020,7 +3106,8 @@ export function ReaderView({
                   disabled={!chosenText}
                   onClick={() => {
                     closeSelectionModal();
-                    onOpenParagraphSheet(chapter, anchorParaIdx, chosenText, true);
+                    onEnqueueFromSelection(chapter, anchorParaIdx, chosenText);
+                    showAutoToast('已转入后台自动生成');
                   }}
                   className="flex-1 min-w-[140px] h-11 px-4 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-medium flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40"
                 >

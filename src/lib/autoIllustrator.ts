@@ -1,4 +1,9 @@
 import {
+  buildCharacterSyncInstruction,
+  parseCharacterUpdatesFromRaw,
+  type ExtractedCharacterDraft,
+} from './characterExtractor';
+import {
   combineFullPrompt,
   compilePresetMessages,
   matchCharactersInText,
@@ -211,6 +216,7 @@ export async function generateAutoParagraphPayload(params: {
   replaceRules: ReplaceRule[];
   focus: AutoSceneFocus;
   customFocus?: string;
+  onCharacterUpdates?: (bookId: string, drafts: ExtractedCharacterDraft[]) => string[];
 }): Promise<AutoEnqueuePayload> {
   const {
     book,
@@ -224,6 +230,7 @@ export async function generateAutoParagraphPayload(params: {
     replaceRules,
     focus,
     customFocus,
+    onCharacterUpdates,
   } = params;
 
   const rawSelection = transformNovelText(
@@ -255,10 +262,15 @@ export async function generateAutoParagraphPayload(params: {
     scheme,
   });
 
+  const scopedChars = characters.filter((c) => !c.bookId || c.bookId === book.id);
   const focusNote = getFocusInstruction(focus, customFocus);
   compiled.push({
     role: 'system',
     content: `自动配图画面偏好：${focusNote}`,
+  });
+  compiled.push({
+    role: 'system',
+    content: buildCharacterSyncInstruction(scopedChars, promptMode),
   });
 
   const content = await callOpenAiProxy(openaiConfig, compiled);
@@ -266,6 +278,13 @@ export async function generateAutoParagraphPayload(params: {
   if (!parsed.positive) {
     throw new Error('未能提炼出有效的正面提示词');
   }
+
+  const charDrafts = parseCharacterUpdatesFromRaw(content, scopedChars);
+  const syncedCharIds =
+    charDrafts.length > 0 && onCharacterUpdates ? onCharacterUpdates(book.id, charDrafts) : [];
+  const finalCharIds = Array.from(
+    new Set([...matchedChars.map((c) => c.id), ...syncedCharIds])
+  );
 
   const finalPositive = combineFullPrompt(parsed.positive, scheme);
   const finalNegative = [scheme.negativePrompt, parsed.negative]
@@ -282,7 +301,7 @@ export async function generateAutoParagraphPayload(params: {
     paragraphIndex,
     endpointId: endpoint.id,
     endpointName: endpoint.name,
-    characterIds: matchedChars.map((c) => c.id),
+    characterIds: finalCharIds,
     positivePrompt: finalPositive,
     negativePrompt: finalNegative,
     schemeName: scheme.name,
@@ -313,6 +332,7 @@ export async function generateAutoChapterPayloads(params: {
   replaceRules: ReplaceRule[];
   focus: AutoSceneFocus;
   customFocus?: string;
+  onCharacterUpdates?: (bookId: string, drafts: ExtractedCharacterDraft[]) => string[];
 }): Promise<AutoEnqueuePayload[]> {
   const {
     book,
@@ -327,6 +347,7 @@ export async function generateAutoChapterPayloads(params: {
     replaceRules,
     focus,
     customFocus,
+    onCharacterUpdates,
   } = params;
 
   const targetCount = Math.max(1, Math.min(3, Math.round(count)));
@@ -367,7 +388,7 @@ export async function generateAutoChapterPayloads(params: {
   const messages: CompiledMessage[] = [
     {
       role: 'system',
-      content: `你是轻小说视觉导演。请从下方带编号的章节段落中，选出最适合配图的 ${targetCount} 个段落，并直接为每个段落生成英文绘图提示词。\n剧情/画面偏好：${focusNote}\n输出规范：${formatInstruction}\n请严格返回如下 JSON，不要附带额外解释：\n{\n  "picks": [\n    { "index": 段落编号整数, "positive": "正面提示词", "negative": "可选负面词", "aspect": "portrait 或 landscape 或 square" }\n  ]\n}`,
+      content: `你是轻小说视觉导演。请从下方带编号的章节段落中，选出最适合配图的 ${targetCount} 个段落，并直接为每个段落生成英文绘图提示词。\n剧情/画面偏好：${focusNote}\n输出规范：${formatInstruction}\n${buildCharacterSyncInstruction(availableChars, promptMode)}\n请严格返回如下 JSON，不要附带额外解释：\n{\n  "picks": [\n    { "index": 段落编号整数, "positive": "正面提示词", "negative": "可选负面词", "aspect": "portrait 或 landscape 或 square" }\n  ],\n  "characters": [\n    { "name": "新增或外貌有变化的角色全名", "aliases": ["简称"], "appearanceTags": "最新完整英文外貌", "note": "简短中文说明" }\n  ]\n}`,
     },
     {
       role: 'user',
@@ -381,6 +402,9 @@ export async function generateAutoChapterPayloads(params: {
   ];
 
   const rawOutput = await callOpenAiProxy(openaiConfig, messages);
+  const charDrafts = parseCharacterUpdatesFromRaw(rawOutput, availableChars);
+  const syncedCharIds =
+    charDrafts.length > 0 && onCharacterUpdates ? onCharacterUpdates(book.id, charDrafts) : [];
   const picks = parseChapterPicks(rawOutput, validIndices, targetCount);
 
   if (picks.length > 0) {
@@ -396,6 +420,9 @@ export async function generateAutoChapterPayloads(params: {
       }
       const contextSnippet = ctxLines.join('\n');
       const matched = matchCharactersInText(`${rawSelection}\n${contextSnippet}`, characters, book.id);
+      const finalCharIds = Array.from(
+        new Set([...matched.map((c) => c.id), ...syncedCharIds])
+      );
       const dims = resolveDimensions(scheme, pick.aspect);
 
       return {
@@ -406,7 +433,7 @@ export async function generateAutoChapterPayloads(params: {
         paragraphIndex: pick.index,
         endpointId: endpoint.id,
         endpointName: endpoint.name,
-        characterIds: matched.map((c) => c.id),
+        characterIds: finalCharIds,
         positivePrompt: combineFullPrompt(pick.positive, scheme),
         negativePrompt: [scheme.negativePrompt, pick.negative].map((s) => s.trim()).filter(Boolean).join(', '),
         schemeName: scheme.name,
@@ -440,6 +467,7 @@ export async function generateAutoChapterPayloads(params: {
     replaceRules,
     focus,
     customFocus,
+    onCharacterUpdates,
   });
   return [single];
 }

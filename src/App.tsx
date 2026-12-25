@@ -17,6 +17,10 @@ import {
   DEFAULT_SCHEMES,
 } from './defaults';
 import {
+  mergeCharacterDrafts,
+  type ExtractedCharacterDraft,
+} from './lib/characterExtractor';
+import {
   deleteBookAndData,
   deleteIllustration,
   deleteIllustrations,
@@ -85,6 +89,10 @@ export default function App() {
 
   const endpointsRef = useRef(endpoints);
   endpointsRef.current = endpoints;
+  const openaiConfigRef = useRef(openaiConfig);
+  openaiConfigRef.current = openaiConfig;
+  const charactersRef = useRef(characters);
+  charactersRef.current = characters;
 
   // Sync Tailwind v4 dark variant class with readerSettings.uiDark
   useEffect(() => {
@@ -129,9 +137,26 @@ export default function App() {
     };
   }, []);
 
+  // Persistent character card updater shared by background manual & auto-illustration flows
+  const handleApplyCharacterUpdates = useCallback(
+    (bookId: string, drafts: ExtractedCharacterDraft[]): string[] => {
+      const merged = mergeCharacterDrafts(charactersRef.current, drafts, bookId);
+      if (merged.added > 0 || merged.updated > 0) {
+        charactersRef.current = merged.next;
+        setCharacters(merged.next);
+        void saveKV('characters', merged.next);
+      }
+      return merged.matchedIds;
+    },
+    []
+  );
+
   // Wire image queue manager
   useEffect(() => {
     imageQueue.setEndpointsProvider(() => endpointsRef.current);
+    imageQueue.setOpenAiConfigProvider(() => openaiConfigRef.current);
+    imageQueue.setCharactersProvider(() => charactersRef.current);
+    imageQueue.setCharacterUpdatesHandler(handleApplyCharacterUpdates);
     const unsub = imageQueue.subscribe((tasks, newIll) => {
       setQueueTasks(tasks);
       if (newIll) {
@@ -139,7 +164,7 @@ export default function App() {
       }
     });
     return unsub;
-  }, []);
+  }, [handleApplyCharacterUpdates]);
 
   const activeBook = books.find((b) => b.id === activeBookId) || null;
 
@@ -347,7 +372,9 @@ export default function App() {
     setQuickRuleModal(null);
   };
 
-  const runningCount = queueTasks.filter((t) => t.status === 'running' || t.status === 'queued').length;
+  const runningCount = queueTasks.filter(
+    (t) => t.status === 'preparing' || t.status === 'running' || t.status === 'queued'
+  ).length;
 
   const navItems: Array<{ id: AppTab; label: string; icon: typeof Library }> = [
     { id: 'shelf', label: '书架', icon: Library },
@@ -430,19 +457,36 @@ export default function App() {
           onUpdateProgress={handleUpdateProgress}
           onUpdateBook={(patch) => activeBookId && handleUpdateBook(activeBookId, patch)}
           onUpdateReaderSettings={persistReaderSettings}
-          onOpenParagraphSheet={(chapter, paragraphIndex, initialSelectedText, autoExtract) => {
+          onEnqueueFromSelection={(chapter, paragraphIndex, selectedText) => {
             if (!activeBook) return;
-            setParagraphTarget({
+            const preset =
+              presets.find((p) => p.id === (activeBook.defaultPresetId || activePresetId)) ||
+              presets[0];
+            const scheme =
+              schemes.find((s) => s.id === (activeBook.defaultSchemeId || activeSchemeId)) ||
+              schemes[0];
+            const endpoint =
+              endpoints.find(
+                (e) => e.id === (scheme?.endpointId || activeEndpointId) && e.enabled
+              ) ||
+              endpoints.find((e) => e.enabled) ||
+              endpoints[0];
+            imageQueue.enqueueFromSelection({
               book: activeBook,
               chapter,
               paragraphIndex,
-              initialSelectedText,
-              autoExtract,
+              selectedText,
+              preset,
+              scheme,
+              endpoint,
+              characters,
+              replaceRules,
             });
           }}
           onEnqueueImage={(payload) => {
             imageQueue.enqueue(payload);
           }}
+          onCharacterUpdates={handleApplyCharacterUpdates}
           onOpenLightbox={(ill) => setLightboxIll(ill)}
           onDeleteIllustration={(id) => void handleDeleteIllustration(id)}
           onQuickAddReplaceRule={(pattern, bookId) =>

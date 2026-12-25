@@ -81,6 +81,62 @@ function getDb() {
   return dbPromise;
 }
 
+const LS_OPENAI_BACKUP_KEY = 'inkframe-backup:openaiConfig';
+const LS_ENDPOINTS_BACKUP_KEY = 'inkframe-backup:endpoints';
+
+function writeLocalBackup(key: string, value: unknown): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    if (key === 'openaiConfig') {
+      window.localStorage.setItem(LS_OPENAI_BACKUP_KEY, JSON.stringify(value));
+    } else if (key === 'endpoints') {
+      window.localStorage.setItem(LS_ENDPOINTS_BACKUP_KEY, JSON.stringify(value));
+    }
+  } catch {
+    // Ignore storage quota or private mode failures
+  }
+}
+
+function readOpenAiBackup(): Partial<OpenAiConfig> | null {
+  if (typeof window === 'undefined' || !window.localStorage) return null;
+  try {
+    const raw = window.localStorage.getItem(LS_OPENAI_BACKUP_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Partial<OpenAiConfig>) : null;
+  } catch {
+    return null;
+  }
+}
+
+function readEndpointsBackup(): ImageEndpoint[] | null {
+  if (typeof window === 'undefined' || !window.localStorage) return null;
+  try {
+    const raw = window.localStorage.getItem(LS_ENDPOINTS_BACKUP_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length > 0 ? (parsed as ImageEndpoint[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function requestPersistentStorage(): Promise<boolean> {
+  if (typeof navigator === 'undefined' || !navigator.storage) return false;
+  try {
+    if (typeof navigator.storage.persisted === 'function') {
+      const already = await navigator.storage.persisted();
+      if (already) return true;
+    }
+    if (typeof navigator.storage.persist === 'function') {
+      return await navigator.storage.persist();
+    }
+  } catch {
+    // Ignore unsupported browser errors
+  }
+  return false;
+}
+
 export interface HydratedState {
   books: Book[];
   illustrations: Illustration[];
@@ -97,10 +153,21 @@ export interface HydratedState {
 }
 
 export async function hydrateDatabase(): Promise<HydratedState> {
+  // Ask the browser to keep IndexedDB/localStorage across updates and disk pressure
+  void requestPersistentStorage();
+
+  const openaiBackup = readOpenAiBackup();
+  const endpointsBackup = readEndpointsBackup();
+
   const db = await getDb();
   const initialized = await db.get('kv', 'initialized');
 
   if (!initialized) {
+    const initialEndpoints = endpointsBackup || DEFAULT_ENDPOINTS;
+    const initialOpenAi: OpenAiConfig = {
+      ...DEFAULT_OPENAI_CONFIG,
+      ...(openaiBackup || {}),
+    };
     const tx = db.transaction(['books', 'chapters', 'kv'], 'readwrite');
     for (const book of SAMPLE_BOOKS) {
       await tx.objectStore('books').put(book);
@@ -108,8 +175,8 @@ export async function hydrateDatabase(): Promise<HydratedState> {
     for (const ch of SAMPLE_CHAPTERS) {
       await tx.objectStore('chapters').put(ch);
     }
-    await tx.objectStore('kv').put(DEFAULT_ENDPOINTS, 'endpoints');
-    await tx.objectStore('kv').put(DEFAULT_OPENAI_CONFIG, 'openaiConfig');
+    await tx.objectStore('kv').put(initialEndpoints, 'endpoints');
+    await tx.objectStore('kv').put(initialOpenAi, 'openaiConfig');
     await tx.objectStore('kv').put(DEFAULT_PRESETS, 'presets');
     await tx.objectStore('kv').put(DEFAULT_SCHEMES, 'schemes');
     await tx.objectStore('kv').put(DEFAULT_CHARACTERS, 'characters');
@@ -117,7 +184,7 @@ export async function hydrateDatabase(): Promise<HydratedState> {
     await tx.objectStore('kv').put(DEFAULT_READER_SETTINGS, 'readerSettings');
     await tx.objectStore('kv').put(DEFAULT_PRESETS[0].id, 'activePresetId');
     await tx.objectStore('kv').put(DEFAULT_SCHEMES[0].id, 'activeSchemeId');
-    await tx.objectStore('kv').put(DEFAULT_ENDPOINTS[0].id, 'activeEndpointId');
+    await tx.objectStore('kv').put(initialEndpoints[0]?.id || DEFAULT_ENDPOINTS[0].id, 'activeEndpointId');
     await tx.objectStore('kv').put(true, 'initialized');
     await tx.done;
   }
@@ -153,19 +220,56 @@ export async function hydrateDatabase(): Promise<HydratedState> {
   const sortedBooks = [...books].sort((a, b) => b.lastReadAt - a.lastReadAt);
   const sortedIllustrations = [...illustrations].sort((a, b) => b.createdAt - a.createdAt);
 
-  const rawEndpoints = ((endpoints as ImageEndpoint[]) || DEFAULT_ENDPOINTS).map((ep) => {
+  // Merge OpenAI config with localStorage backup if IndexedDB lost a saved key
+  const idbOpenAi = (openaiConfig as Partial<OpenAiConfig>) || {};
+  const mergedOpenAi: OpenAiConfig = { ...DEFAULT_OPENAI_CONFIG, ...idbOpenAi };
+  let restoredOpenAi = false;
+  if (!mergedOpenAi.apiKey && openaiBackup?.apiKey) {
+    mergedOpenAi.apiKey = openaiBackup.apiKey;
+    restoredOpenAi = true;
+  }
+  if (!idbOpenAi.baseUrl && openaiBackup?.baseUrl) {
+    mergedOpenAi.baseUrl = openaiBackup.baseUrl;
+    restoredOpenAi = true;
+  }
+  if (!idbOpenAi.model && openaiBackup?.model) {
+    mergedOpenAi.model = openaiBackup.model;
+    restoredOpenAi = true;
+  }
+  if (restoredOpenAi) {
+    await db.put('kv', mergedOpenAi, 'openaiConfig');
+  }
+  writeLocalBackup('openaiConfig', mergedOpenAi);
+
+  // Merge Image endpoints with localStorage backup if IndexedDB lost saved keys
+  const baseEndpoints =
+    Array.isArray(endpoints) && endpoints.length > 0
+      ? (endpoints as ImageEndpoint[])
+      : endpointsBackup || DEFAULT_ENDPOINTS;
+  let restoredEndpoints = !Array.isArray(endpoints) || endpoints.length === 0;
+  const rawEndpoints = baseEndpoints.map((ep) => {
+    let nextEp = ep;
+    if (!ep.apiKey && endpointsBackup) {
+      const backupMatch =
+        endpointsBackup.find((b) => b.id === ep.id && b.apiKey) ||
+        endpointsBackup.find((b) => b.url === ep.url && b.apiKey);
+      if (backupMatch) {
+        nextEp = { ...nextEp, apiKey: backupMatch.apiKey };
+        restoredEndpoints = true;
+      }
+    }
     try {
-      const parsed = new URL(ep.url.trim());
+      const parsed = new URL(nextEp.url.trim());
       if (parsed.hostname === 'latent.moe' || parsed.hostname.endsWith('.latent.moe')) {
         const cleanPath = parsed.pathname.replace(/\/+$/, '');
         const nextUrl =
           cleanPath === '/api/novelai'
             ? `${parsed.origin}/api/novelai/ai/generate-image`
-            : ep.payloadFormat === 'latent' && (!cleanPath || cleanPath === '/api')
+            : nextEp.payloadFormat === 'latent' && (!cleanPath || cleanPath === '/api')
               ? `${parsed.origin}/api/generate`
               : `${parsed.origin}${cleanPath}${parsed.search}`;
         return {
-          ...ep,
+          ...nextEp,
           url: nextUrl,
           authHeaderMode: 'bearer' as const,
         };
@@ -173,14 +277,18 @@ export async function hydrateDatabase(): Promise<HydratedState> {
     } catch {
       // Leave invalid URLs untouched so user can edit them
     }
-    return ep;
+    return nextEp;
   });
+  if (restoredEndpoints) {
+    await db.put('kv', rawEndpoints, 'endpoints');
+  }
+  writeLocalBackup('endpoints', rawEndpoints);
 
   return {
     books: sortedBooks,
     illustrations: sortedIllustrations,
     endpoints: rawEndpoints,
-    openaiConfig: { ...DEFAULT_OPENAI_CONFIG, ...((openaiConfig as OpenAiConfig) || {}) },
+    openaiConfig: mergedOpenAi,
     presets: (presets as PromptPreset[])?.length ? (presets as PromptPreset[]) : DEFAULT_PRESETS,
     schemes: (schemes as ImageScheme[])?.length ? (schemes as ImageScheme[]) : DEFAULT_SCHEMES,
     characters: (characters as CharacterCard[]) || DEFAULT_CHARACTERS,
@@ -190,6 +298,8 @@ export async function hydrateDatabase(): Promise<HydratedState> {
       if ((merged.pageTurnMode as string) !== 'scroll' && (merged.pageTurnMode as string) !== 'slide') {
         merged.pageTurnMode = 'slide';
       }
+      const lead = Number(merged.autoGenPageLead);
+      merged.autoGenPageLead = Number.isFinite(lead) ? Math.min(6, Math.max(1, Math.round(lead))) : 2;
       return merged;
     })(),
     activePresetId: (activePresetId as string) || DEFAULT_PRESETS[0].id,
@@ -199,6 +309,8 @@ export async function hydrateDatabase(): Promise<HydratedState> {
 }
 
 export async function saveKV<T>(key: string, value: T): Promise<void> {
+  // Synchronously mirror API configs to localStorage before async IndexedDB put
+  writeLocalBackup(key, value);
   const db = await getDb();
   await db.put('kv', value, key);
 }

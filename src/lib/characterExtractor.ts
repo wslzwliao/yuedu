@@ -101,3 +101,170 @@ export function parseExtractedCharacters(
 
   return results;
 }
+
+export function buildCharacterSyncInstruction(
+  existingCharacters: CharacterCard[],
+  promptMode: PromptMode
+): string {
+  const formatHint =
+    promptMode === 'natural'
+      ? '英文自然语言短语（外貌、发型发色、瞳色、年龄感与当前服饰）'
+      : '英文 Danbooru 标签（逗号分隔，如 1girl, silver hair, blue eyes, navy cape）';
+  const summary =
+    existingCharacters.length > 0
+      ? existingCharacters
+          .slice(0, 30)
+          .map(
+            (c) =>
+              `- ${c.name}${c.aliases.length > 0 ? `（别名：${c.aliases.join('/')}）` : ''}：${c.appearanceTags}`
+          )
+          .join('\n')
+      : '（当前暂无已录入角色）';
+
+  return [
+    '【角色卡自动同步（附加可选字段）】',
+    '请在返回 JSON 对象时额外包含可选字段 "characters"（数组，若无新角色且已有角色外貌无变化则省略或返回 []）：',
+    `1. 若正文出现尚未录入且有明确视觉描写的命名角色（忽略路人），新增一条；appearanceTags 使用${formatHint}。`,
+    '2. 若已有角色在本次正文中出现新的外貌、发型、服饰等变化，请结合原特征输出**最新且完整**的 appearanceTags（保留未变的发色/瞳色等固有特征，以最新描写替换已变化部分）。',
+    '3. 若已有角色外貌无变化，请勿重复输出。',
+    '格式示例："characters": [{"name":"角色全名","aliases":["简称"],"appearanceTags":"最新完整英文外貌","note":"简短中文说明"}]',
+    `已有角色档案参考：\n${summary}`,
+  ].join('\n');
+}
+
+export function parseCharacterUpdatesFromRaw(
+  raw: string,
+  existingCharacters: CharacterCard[]
+): ExtractedCharacterDraft[] {
+  const stripped = raw
+    .trim()
+    .replace(/<thinking>[\s\S]*?<\/thinking>/gi, '')
+    .trim();
+  const fenceMatch = stripped.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+  const candidate = fenceMatch ? fenceMatch[1].trim() : stripped;
+  const start = candidate.indexOf('{');
+  const end = candidate.lastIndexOf('}');
+  if (start === -1 || end <= start) return [];
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(candidate.slice(start, end + 1));
+  } catch {
+    return [];
+  }
+  if (!parsed || typeof parsed !== 'object') return [];
+  const list = (parsed as { characters?: unknown }).characters;
+  if (!Array.isArray(list) || list.length === 0) return [];
+
+  const results: ExtractedCharacterDraft[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const name = typeof rec.name === 'string' ? rec.name.trim() : '';
+    const appearanceTags = typeof rec.appearanceTags === 'string' ? rec.appearanceTags.trim() : '';
+    if (!name || !appearanceTags) continue;
+    const aliases = Array.isArray(rec.aliases)
+      ? rec.aliases.map((a) => (typeof a === 'string' ? a.trim() : '')).filter(Boolean)
+      : [];
+    const note = typeof rec.note === 'string' ? rec.note.trim() : '';
+
+    const nameLower = name.toLowerCase();
+    const aliasLowers = aliases.map((a) => a.toLowerCase());
+    const matched = existingCharacters.find((c) => {
+      const cName = c.name.trim().toLowerCase();
+      const cAliases = c.aliases.map((a) => a.trim().toLowerCase());
+      return (
+        cName === nameLower ||
+        cAliases.includes(nameLower) ||
+        aliasLowers.some((a) => a === cName || cAliases.includes(a))
+      );
+    });
+
+    results.push({
+      name,
+      aliases: Array.from(new Set(aliases.filter((a) => a !== name))),
+      appearanceTags,
+      note,
+      matchedExistingId: matched?.id,
+    });
+  }
+
+  return results;
+}
+
+export function mergeCharacterDrafts(
+  existing: CharacterCard[],
+  drafts: ExtractedCharacterDraft[],
+  bookId: string
+): {
+  next: CharacterCard[];
+  added: number;
+  updated: number;
+  matchedIds: string[];
+} {
+  if (drafts.length === 0) {
+    return { next: existing, added: 0, updated: 0, matchedIds: [] };
+  }
+
+  let next = [...existing];
+  let added = 0;
+  let updated = 0;
+  const matchedIds: string[] = [];
+
+  for (const draft of drafts) {
+    const scopeChars = next.filter((c) => !c.bookId || c.bookId === bookId);
+    const nameLower = draft.name.trim().toLowerCase();
+    const aliasLowers = draft.aliases.map((a) => a.toLowerCase());
+    const match =
+      (draft.matchedExistingId
+        ? scopeChars.find((c) => c.id === draft.matchedExistingId)
+        : undefined) ||
+      scopeChars.find((c) => {
+        const cName = c.name.trim().toLowerCase();
+        const cAliases = c.aliases.map((a) => a.trim().toLowerCase());
+        return (
+          cName === nameLower ||
+          cAliases.includes(nameLower) ||
+          aliasLowers.some((a) => a === cName || cAliases.includes(a))
+        );
+      });
+
+    if (match) {
+      const mergedAliases = Array.from(new Set([...match.aliases, ...draft.aliases])).filter(
+        (a) => a !== match.name
+      );
+      const tagsChanged = draft.appearanceTags.trim() !== match.appearanceTags.trim();
+      const aliasesChanged = mergedAliases.length !== match.aliases.length;
+      const noteChanged = Boolean(draft.note) && draft.note !== match.note;
+
+      matchedIds.push(match.id);
+      if (tagsChanged || aliasesChanged || noteChanged) {
+        next = next.map((c) =>
+          c.id === match.id
+            ? {
+                ...c,
+                aliases: mergedAliases,
+                appearanceTags: draft.appearanceTags.trim() || c.appearanceTags,
+                note: draft.note || c.note,
+              }
+            : c
+        );
+        updated += 1;
+      }
+    } else {
+      const newId = `char-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      next.unshift({
+        id: newId,
+        name: draft.name,
+        aliases: draft.aliases,
+        appearanceTags: draft.appearanceTags,
+        note: draft.note || undefined,
+        bookId,
+      });
+      matchedIds.push(newId);
+      added += 1;
+    }
+  }
+
+  return { next, added, updated, matchedIds };
+}

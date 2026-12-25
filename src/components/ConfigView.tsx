@@ -2,15 +2,20 @@ import { useRef, useState } from 'react';
 import {
   Activity,
   ArrowDown,
+  ArrowLeft,
   ArrowUp,
+  BookOpen,
   Check,
+  ChevronRight,
   Copy,
   Download,
+  Globe,
   Plus,
   RefreshCw,
   Sparkles,
   Trash2,
   Upload,
+  Users,
 } from 'lucide-react';
 import { IMAGE_MODEL_PRESETS, isNaturalLanguageModel } from '../defaults';
 import {
@@ -132,7 +137,8 @@ export function ConfigView(props: ConfigViewProps) {
     Record<string, { loading: boolean; ok?: boolean; text?: string }>
   >({});
 
-  // AI character extraction state
+  // AI character extraction & novel-grouped view state
+  const [charSelectedBookId, setCharSelectedBookId] = useState<string | null>(null);
   const [extractBookId, setExtractBookId] = useState(activeBookId || books[0]?.id || '');
   const [extractScope, setExtractScope] = useState<'current' | 'first3' | 'all'>('first3');
   const [extractLoading, setExtractLoading] = useState(false);
@@ -237,7 +243,11 @@ export function ConfigView(props: ConfigViewProps) {
       setExtractError('请先在“接口与队列”中配置 OpenAI Base URL 和模型名称');
       return;
     }
-    const targetBook = books.find((b) => b.id === (extractBookId || books[0]?.id));
+    const selectedRealBook =
+      charSelectedBookId && charSelectedBookId !== '__global__' && charSelectedBookId !== '__orphan__'
+        ? charSelectedBookId
+        : null;
+    const targetBook = books.find((b) => b.id === (selectedRealBook || extractBookId || books[0]?.id));
     if (!targetBook) {
       setExtractError('请先在书架导入或选择一本小说');
       return;
@@ -301,7 +311,11 @@ export function ConfigView(props: ConfigViewProps) {
   };
 
   const handleApplyExtractedCharacters = () => {
-    const targetBookId = extractBookId || books[0]?.id;
+    const selectedRealBook =
+      charSelectedBookId && charSelectedBookId !== '__global__' && charSelectedBookId !== '__orphan__'
+        ? charSelectedBookId
+        : null;
+    const targetBookId = selectedRealBook || extractBookId || books[0]?.id;
     const chosen = extractDrafts.filter((d) => d.selected);
     if (chosen.length === 0) return;
 
@@ -400,7 +414,7 @@ export function ConfigView(props: ConfigViewProps) {
             配置中心
           </h1>
           <p className="text-sm text-[var(--text-secondary)] mt-1">
-            所有 API Key、预设、角色卡与替换规则仅保存在当前浏览器本地
+            所有 API Key、预设、角色卡与替换规则仅保存在当前浏览器本地（IndexedDB + localStorage 双重备份并已申请持久化存储，更新或重启服务不会丢失，且不会写入日志）
           </p>
         </div>
         {statusMessage && (
@@ -565,17 +579,6 @@ export function ConfigView(props: ConfigViewProps) {
                 </label>
               </div>
 
-              <label className="sm:col-span-2 flex items-center justify-between min-h-[44px] cursor-pointer pt-2 border-t border-[var(--border-hairline)]">
-                <span className="text-sm">AI 提炼完成后直接自动加入生图队列</span>
-                <input
-                  type="checkbox"
-                  checked={openaiConfig.autoGenerateAfterPrompt}
-                  onChange={(e) =>
-                    onSetOpenaiConfig({ ...openaiConfig, autoGenerateAfterPrompt: e.target.checked })
-                  }
-                  className="w-5 h-5 accent-[var(--accent)]"
-                />
-              </label>
             </div>
           </section>
 
@@ -802,13 +805,15 @@ export function ConfigView(props: ConfigViewProps) {
                         {task.chapterTitle} · P{task.paragraphIndex + 1} · {task.endpointName}
                       </p>
                       <p className="text-[var(--text-muted)] truncate mt-0.5">
-                        {task.status === 'queued'
-                          ? '排队中'
-                          : task.status === 'running'
-                            ? '正在生成'
-                            : task.status === 'done'
-                              ? '已完成并归档'
-                              : `失败：${task.error}`}
+                        {task.status === 'preparing'
+                          ? '后台准备中'
+                          : task.status === 'queued'
+                            ? '排队中'
+                            : task.status === 'running'
+                              ? '生成中'
+                              : task.status === 'done'
+                                ? '已完成并归档'
+                                : `失败：${task.error}`}
                       </p>
                     </div>
                     {task.status === 'error' && (
@@ -1382,216 +1387,415 @@ export function ConfigView(props: ConfigViewProps) {
         </div>
       )}
 
-      {/* 4. Character Cards */}
-      {section === 'characters' && (
-        <div className="space-y-4 pt-6">
-          <div className="flex items-center justify-between gap-4">
-            <p className="text-sm text-[var(--text-secondary)]">
-              设定角色外貌与服装标签后，选段时自动匹配注入，减少多张插画间“换脸”，同时用于图库按角色筛选
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                onSetCharacters([
-                  {
-                    id: makeId('char'),
-                    name: '新角色',
-                    aliases: [],
-                    appearanceTags: '1girl, ',
-                    bookId: books[0]?.id,
-                  },
-                  ...characters,
-                ]);
-              }}
-              className="h-10 px-3 rounded-lg bg-[var(--accent)] text-white text-xs font-medium flex items-center gap-1 whitespace-nowrap shrink-0"
+      {/* 4. Character Cards — Grouped by Novel */}
+      {section === 'characters' && (() => {
+        const bookIdSet = new Set(books.map((b) => b.id));
+        const globalChars = characters.filter((c) => !c.bookId);
+        const orphanChars = characters.filter((c) => c.bookId && !bookIdSet.has(c.bookId));
+        const activeCharBook =
+          charSelectedBookId && charSelectedBookId !== '__global__' && charSelectedBookId !== '__orphan__'
+            ? books.find((b) => b.id === charSelectedBookId) || null
+            : null;
+        const resolvedViewId =
+          charSelectedBookId === '__global__'
+            ? '__global__'
+            : charSelectedBookId === '__orphan__' && orphanChars.length > 0
+              ? '__orphan__'
+              : activeCharBook
+                ? activeCharBook.id
+                : null;
+
+        const openCharGroup = (groupId: string) => {
+          setCharSelectedBookId(groupId);
+          setExtractDrafts([]);
+          setExtractError('');
+          if (groupId !== '__global__' && groupId !== '__orphan__') {
+            setExtractBookId(groupId);
+          }
+        };
+
+        const renderCharacterCard = (char: CharacterCard) => {
+          const updateChar = (patch: Partial<CharacterCard>) => {
+            onSetCharacters(characters.map((c) => (c.id === char.id ? { ...c, ...patch } : c)));
+          };
+          return (
+            <div
+              key={char.id}
+              className="p-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-3"
             >
-              <Plus className="w-4 h-4" />
-              <span>新增角色</span>
-            </button>
-          </div>
-
-          {/* AI Auto-Extract / Update Characters */}
-          <div className="p-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-semibold">AI 自动提取 / 更新角色卡</h3>
-                <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                  扫描小说正文并合并到已有角色档案，预览确认后才会保存
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  value={extractBookId || books[0]?.id || ''}
-                  onChange={(e) => setExtractBookId(e.target.value)}
-                  className="h-9 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
-                >
-                  {books.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.title}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={extractScope}
-                  onChange={(e) => setExtractScope(e.target.value as 'current' | 'first3' | 'all')}
-                  className="h-9 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
-                >
-                  <option value="current">当前阅读章</option>
-                  <option value="first3">前 3 章</option>
-                  <option value="all">全书（前 1.2 万字）</option>
-                </select>
-                <button
-                  type="button"
-                  onClick={() => void handleExtractCharacters()}
-                  disabled={extractLoading || books.length === 0}
-                  className="h-9 px-3 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-medium flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>{extractLoading ? '正在扫描...' : '开始提取'}</span>
-                </button>
-              </div>
-            </div>
-
-            {extractError && (
-              <p className="text-xs text-[var(--danger)]">{extractError}</p>
-            )}
-
-            {extractDrafts.length > 0 && (
-              <div className="space-y-2.5 pt-2 border-t border-[var(--border-hairline)]">
-                {extractDrafts.map((draft, idx) => (
-                  <label
-                    key={`${draft.name}-${idx}`}
-                    className="flex items-start gap-2.5 p-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] cursor-pointer text-xs"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={draft.selected}
-                      onChange={(e) =>
-                        setExtractDrafts((prev) =>
-                          prev.map((item, i) => (i === idx ? { ...item, selected: e.target.checked } : item))
-                        )
-                      }
-                      className="mt-0.5 w-4 h-4 accent-[var(--accent)] shrink-0"
-                    />
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <p className="font-medium text-[var(--text-primary)]">
-                        {draft.name}
-                        <span className="ml-2 font-normal text-[var(--accent)]">
-                          {draft.matchedExistingId ? '合并更新已有角色' : '新增角色'}
-                        </span>
-                        {draft.aliases.length > 0 && (
-                          <span className="ml-2 font-normal text-[var(--text-muted)]">
-                            别名：{draft.aliases.join(' / ')}
-                          </span>
-                        )}
-                      </p>
-                      <p className="font-mono-tabular text-[var(--text-secondary)] break-words">
-                        {draft.appearanceTags}
-                      </p>
-                      {draft.note && (
-                        <p className="text-[var(--text-muted)]">{draft.note}</p>
-                      )}
-                    </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <label className="block">
+                  <span className="text-xs text-[var(--text-muted)] block mb-1">角色名</span>
+                  <input
+                    type="text"
+                    value={char.name}
+                    onChange={(e) => updateChar({ name: e.target.value })}
+                    className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-medium"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-xs text-[var(--text-muted)] block mb-1">别名（逗号分隔）</span>
+                  <input
+                    type="text"
+                    value={char.aliases.join(', ')}
+                    onChange={(e) =>
+                      updateChar({
+                        aliases: e.target.value
+                          .split(/[,，]/)
+                          .map((s) => s.trim())
+                          .filter(Boolean),
+                      })
+                    }
+                    className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
+                  />
+                </label>
+                <div className="flex items-end gap-2">
+                  <label className="block flex-1">
+                    <span className="text-xs text-[var(--text-muted)] block mb-1">所属小说</span>
+                    <select
+                      value={char.bookId || ''}
+                      onChange={(e) => updateChar({ bookId: e.target.value || undefined })}
+                      className="w-full h-10 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
+                    >
+                      <option value="">全局通用</option>
+                      {books.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.title}
+                        </option>
+                      ))}
+                    </select>
                   </label>
-                ))}
-                <div className="flex items-center justify-end gap-2 pt-1">
                   <button
                     type="button"
-                    onClick={() => setExtractDrafts([])}
-                    className="h-9 px-3 rounded-lg border border-[var(--border-hairline)] text-xs text-[var(--text-secondary)]"
+                    onClick={() => onSetCharacters(characters.filter((c) => c.id !== char.id))}
+                    aria-label="删除角色"
+                    className="h-10 w-10 flex items-center justify-center rounded-lg border border-[var(--border-hairline)] text-[var(--text-muted)] hover:text-[var(--danger)]"
                   >
-                    取消
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleApplyExtractedCharacters}
-                    className="h-9 px-4 rounded-lg bg-[var(--accent)] text-white text-xs font-medium flex items-center gap-1"
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                    <span>应用所选（{extractDrafts.filter((d) => d.selected).length}）</span>
+                    <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
               </div>
-            )}
-          </div>
+              <label className="block">
+                <span className="text-xs text-[var(--text-muted)] block mb-1">固定外貌与服饰标签</span>
+                <textarea
+                  rows={2}
+                  value={char.appearanceTags}
+                  onChange={(e) => updateChar({ appearanceTags: e.target.value })}
+                  className="w-full p-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular"
+                />
+              </label>
+            </div>
+          );
+        };
 
-          <div className="space-y-3">
-            {characters.map((char) => {
-              const updateChar = (patch: Partial<CharacterCard>) => {
-                onSetCharacters(characters.map((c) => (c.id === char.id ? { ...c, ...patch } : c)));
-              };
-              return (
-                <div
-                  key={char.id}
-                  className="p-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-3"
+        // Summary overview screen grouped by novel
+        if (resolvedViewId === null) {
+          return (
+            <div className="space-y-5 pt-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm text-[var(--text-secondary)]">
+                    角色卡已按小说分类汇总。点击任意小说进入独立管理与 AI 自动提取界面；生图提炼时也会自动同步更新对应小说的角色外貌与新角色。
+                  </p>
+                </div>
+                <span className="text-xs text-[var(--text-muted)] tabular-nums shrink-0">
+                  共 {books.length} 本小说 · {characters.length} 位角色
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {books.map((book) => {
+                  const list = characters.filter((c) => c.bookId === book.id);
+                  const previewNames = list.slice(0, 4).map((c) => c.name).join('、');
+                  return (
+                    <button
+                      key={book.id}
+                      type="button"
+                      onClick={() => openCharGroup(book.id)}
+                      className="text-left p-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] transition-colors flex flex-col justify-between gap-3 group"
+                    >
+                      <div className="flex items-start gap-3">
+                        {book.coverDataUrl ? (
+                          <img
+                            src={book.coverDataUrl}
+                            alt={book.title}
+                            className="w-12 h-16 rounded-md object-cover shrink-0 border border-[var(--border-hairline)]"
+                          />
+                        ) : (
+                          <div className="w-12 h-16 rounded-md bg-[var(--bg-subtle)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-muted)] shrink-0">
+                            <BookOpen className="w-5 h-5" />
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <h3 className="text-sm font-semibold text-[var(--text-primary)] truncate group-hover:text-[var(--accent)] transition-colors">
+                            {book.title}
+                          </h3>
+                          {book.author && (
+                            <p className="text-xs text-[var(--text-muted)] truncate mt-0.5">{book.author}</p>
+                          )}
+                          <p className="text-xs font-medium text-[var(--accent)] mt-2 tabular-nums flex items-center gap-1">
+                            <Users className="w-3.5 h-3.5" />
+                            <span>{list.length} 位角色</span>
+                          </p>
+                        </div>
+                        <ChevronRight className="w-4 h-4 text-[var(--text-muted)] group-hover:text-[var(--accent)] shrink-0 mt-1" />
+                      </div>
+                      <p className="text-xs text-[var(--text-muted)] truncate border-t border-[var(--border-hairline)] pt-2.5">
+                        {list.length > 0
+                          ? `${previewNames}${list.length > 4 ? ` 等 ${list.length} 人` : ''}`
+                          : '暂无专属角色卡，点击添加或自动提取'}
+                      </p>
+                    </button>
+                  );
+                })}
+
+                {/* Global shared character bucket */}
+                <button
+                  type="button"
+                  onClick={() => openCharGroup('__global__')}
+                  className="text-left p-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] transition-colors flex flex-col justify-between gap-3 group"
                 >
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <label className="block">
-                      <span className="text-xs text-[var(--text-muted)] block mb-1">角色名</span>
-                      <input
-                        type="text"
-                        value={char.name}
-                        onChange={(e) => updateChar({ name: e.target.value })}
-                        className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-medium"
-                      />
-                    </label>
-                    <label className="block">
-                      <span className="text-xs text-[var(--text-muted)] block mb-1">别名（逗号分隔）</span>
-                      <input
-                        type="text"
-                        value={char.aliases.join(', ')}
-                        onChange={(e) =>
-                          updateChar({
-                            aliases: e.target.value
-                              .split(/[,，]/)
-                              .map((s) => s.trim())
-                              .filter(Boolean),
-                          })
-                        }
-                        className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
-                      />
-                    </label>
-                    <div className="flex items-end gap-2">
-                      <label className="block flex-1">
-                        <span className="text-xs text-[var(--text-muted)] block mb-1">所属小说</span>
-                        <select
-                          value={char.bookId || ''}
-                          onChange={(e) => updateChar({ bookId: e.target.value || undefined })}
-                          className="w-full h-10 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
-                        >
-                          <option value="">全局通用</option>
-                          {books.map((b) => (
-                            <option key={b.id} value={b.id}>
-                              {b.title}
-                            </option>
-                          ))}
-                        </select>
+                  <div className="flex items-start gap-3">
+                    <div className="w-12 h-16 rounded-md bg-[var(--accent-soft)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--accent)] shrink-0">
+                      <Globe className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <h3 className="text-sm font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
+                        全局通用角色
+                      </h3>
+                      <p className="text-xs text-[var(--text-muted)] mt-0.5">跨小说生效</p>
+                      <p className="text-xs font-medium text-[var(--accent)] mt-2 tabular-nums flex items-center gap-1">
+                        <Users className="w-3.5 h-3.5" />
+                        <span>{globalChars.length} 位角色</span>
+                      </p>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-[var(--text-muted)] group-hover:text-[var(--accent)] shrink-0 mt-1" />
+                  </div>
+                  <p className="text-xs text-[var(--text-muted)] truncate border-t border-[var(--border-hairline)] pt-2.5">
+                    {globalChars.length > 0
+                      ? `${globalChars.slice(0, 4).map((c) => c.name).join('、')}${globalChars.length > 4 ? ` 等 ${globalChars.length} 人` : ''}`
+                      : '暂无全局通用角色'}
+                  </p>
+                </button>
+
+                {/* Orphaned characters bucket, shown only if any exist */}
+                {orphanChars.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => openCharGroup('__orphan__')}
+                    className="text-left p-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] transition-colors flex flex-col justify-between gap-3 group"
+                  >
+                    <div className="flex items-start gap-3">
+                      <div className="w-12 h-16 rounded-md bg-[var(--bg-subtle)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-muted)] shrink-0">
+                        <Users className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <h3 className="text-sm font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
+                          未关联书籍角色
+                        </h3>
+                        <p className="text-xs text-[var(--text-muted)] mt-0.5">原书籍已移除</p>
+                        <p className="text-xs font-medium text-[var(--accent)] mt-2 tabular-nums flex items-center gap-1">
+                          <Users className="w-3.5 h-3.5" />
+                          <span>{orphanChars.length} 位角色</span>
+                        </p>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-[var(--text-muted)] group-hover:text-[var(--accent)] shrink-0 mt-1" />
+                    </div>
+                    <p className="text-xs text-[var(--text-muted)] truncate border-t border-[var(--border-hairline)] pt-2.5">
+                      {orphanChars.slice(0, 4).map((c) => c.name).join('、')}
+                      {orphanChars.length > 4 ? ` 等 ${orphanChars.length} 人` : ''}
+                    </p>
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        }
+
+        // Single novel / group detail view
+        const scopedChars =
+          resolvedViewId === '__global__'
+            ? globalChars
+            : resolvedViewId === '__orphan__'
+              ? orphanChars
+              : characters.filter((c) => c.bookId === resolvedViewId);
+
+        const groupTitle =
+          resolvedViewId === '__global__'
+            ? '全局通用角色'
+            : resolvedViewId === '__orphan__'
+              ? '未关联书籍角色'
+              : activeCharBook?.title || '';
+
+        const groupSubtitle =
+          resolvedViewId === '__global__'
+            ? '适用于所有小说的通用角色档案'
+            : resolvedViewId === '__orphan__'
+              ? '原关联小说已不在书架中，可重新指定所属小说或删除'
+              : `${activeCharBook?.author ? `${activeCharBook.author} · ` : ''}专属角色档案`;
+
+        return (
+          <div className="space-y-4 pt-6">
+            {/* Back bar + group header */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCharSelectedBookId(null);
+                    setExtractDrafts([]);
+                    setExtractError('');
+                  }}
+                  className="h-9 px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-xs font-medium flex items-center gap-1.5 shrink-0"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>返回汇总</span>
+                </button>
+                <div className="min-w-0">
+                  <h2 className="text-base font-semibold text-[var(--text-primary)] truncate">
+                    {groupTitle}
+                    <span className="ml-2 text-xs font-normal text-[var(--text-muted)] tabular-nums">
+                      （{scopedChars.length} 位角色）
+                    </span>
+                  </h2>
+                  <p className="text-xs text-[var(--text-muted)] truncate">{groupSubtitle}</p>
+                </div>
+              </div>
+              {resolvedViewId !== '__orphan__' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSetCharacters([
+                      {
+                        id: makeId('char'),
+                        name: '新角色',
+                        aliases: [],
+                        appearanceTags: '1girl, ',
+                        bookId: resolvedViewId === '__global__' ? undefined : resolvedViewId,
+                      },
+                      ...characters,
+                    ]);
+                  }}
+                  className="h-10 px-3 rounded-lg bg-[var(--accent)] text-white text-xs font-medium flex items-center gap-1 whitespace-nowrap shrink-0"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>新增角色</span>
+                </button>
+              )}
+            </div>
+
+            {/* AI Auto-Extract / Update Characters scoped to current novel */}
+            {activeCharBook && (
+              <div className="p-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold">AI 自动提取 / 更新本书角色卡</h3>
+                    <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                      扫描《{activeCharBook.title}》正文并合并到已有角色档案，预览确认后保存
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={extractScope}
+                      onChange={(e) => setExtractScope(e.target.value as 'current' | 'first3' | 'all')}
+                      className="h-9 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
+                    >
+                      <option value="current">当前阅读章</option>
+                      <option value="first3">前 3 章</option>
+                      <option value="all">全书（前 1.2 万字）</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => void handleExtractCharacters()}
+                      disabled={extractLoading}
+                      className="h-9 px-3 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-medium flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>{extractLoading ? '正在扫描...' : '开始提取'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {extractError && (
+                  <p className="text-xs text-[var(--danger)]">{extractError}</p>
+                )}
+
+                {extractDrafts.length > 0 && (
+                  <div className="space-y-2.5 pt-2 border-t border-[var(--border-hairline)]">
+                    {extractDrafts.map((draft, idx) => (
+                      <label
+                        key={`${draft.name}-${idx}`}
+                        className="flex items-start gap-2.5 p-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] cursor-pointer text-xs"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={draft.selected}
+                          onChange={(e) =>
+                            setExtractDrafts((prev) =>
+                              prev.map((item, i) => (i === idx ? { ...item, selected: e.target.checked } : item))
+                            )
+                          }
+                          className="mt-0.5 w-4 h-4 accent-[var(--accent)] shrink-0"
+                        />
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <p className="font-medium text-[var(--text-primary)]">
+                            {draft.name}
+                            <span className="ml-2 font-normal text-[var(--accent)]">
+                              {draft.matchedExistingId ? '合并更新已有角色' : '新增角色'}
+                            </span>
+                            {draft.aliases.length > 0 && (
+                              <span className="ml-2 font-normal text-[var(--text-muted)]">
+                                别名：{draft.aliases.join(' / ')}
+                              </span>
+                            )}
+                          </p>
+                          <p className="font-mono-tabular text-[var(--text-secondary)] break-words">
+                            {draft.appearanceTags}
+                          </p>
+                          {draft.note && (
+                            <p className="text-[var(--text-muted)]">{draft.note}</p>
+                          )}
+                        </div>
                       </label>
+                    ))}
+                    <div className="flex items-center justify-end gap-2 pt-1">
                       <button
                         type="button"
-                        onClick={() => onSetCharacters(characters.filter((c) => c.id !== char.id))}
-                        aria-label="删除角色"
-                        className="h-10 w-10 flex items-center justify-center rounded-lg border border-[var(--border-hairline)] text-[var(--text-muted)] hover:text-[var(--danger)]"
+                        onClick={() => setExtractDrafts([])}
+                        className="h-9 px-3 rounded-lg border border-[var(--border-hairline)] text-xs text-[var(--text-secondary)]"
                       >
-                        <Trash2 className="w-4 h-4" />
+                        取消
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleApplyExtractedCharacters}
+                        className="h-9 px-4 rounded-lg bg-[var(--accent)] text-white text-xs font-medium flex items-center gap-1"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>应用所选（{extractDrafts.filter((d) => d.selected).length}）</span>
                       </button>
                     </div>
                   </div>
-                  <label className="block">
-                    <span className="text-xs text-[var(--text-muted)] block mb-1">固定外貌与服饰标签</span>
-                    <textarea
-                      rows={2}
-                      value={char.appearanceTags}
-                      onChange={(e) => updateChar({ appearanceTags: e.target.value })}
-                      className="w-full p-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular"
-                    />
-                  </label>
-                </div>
-              );
-            })}
+                )}
+              </div>
+            )}
+
+            {/* Scoped character cards list */}
+            {scopedChars.length === 0 ? (
+              <div className="p-8 rounded-xl bg-[var(--bg-surface)] border border-dashed border-[var(--border-hairline)] text-center space-y-2">
+                <p className="text-sm text-[var(--text-secondary)]">暂无角色卡</p>
+                <p className="text-xs text-[var(--text-muted)]">
+                  {activeCharBook
+                    ? '可点击右上角「新增角色」手动添加，或使用上方 AI 自动提取'
+                    : '可点击右上角「新增角色」添加全局通用角色'}
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">{scopedChars.map(renderCharacterCard)}</div>
+            )}
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* 5. Replace & Purify Rules */}
       {section === 'rules' && (
