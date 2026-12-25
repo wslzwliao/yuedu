@@ -1,0 +1,6 @@
+{
+  "name": "墨绘阅读",
+  "description": "面向手机与电脑的轻小说网页阅读器，支持 TXT/EPUB 导入、替换净化、繁简转换、书架与专属图库、可编排提示词预设，以及自定义生图与 OpenAI 接口。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

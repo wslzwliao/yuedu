@@ -1,0 +1,611 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { BookOpen, Image as ImageIcon, Library, Plus, SlidersHorizontal, X } from 'lucide-react';
+import { BookshelfView } from './components/BookshelfView';
+import { ConfigView } from './components/ConfigView';
+import { GalleryView } from './components/GalleryView';
+import { ImportModal } from './components/ImportModal';
+import { ImageLightbox } from './components/ImageLightbox';
+import { PromptActionSheet, type ParagraphTarget } from './components/PromptActionSheet';
+import { ReaderView } from './components/ReaderView';
+import {
+  DEFAULT_CHARACTERS,
+  DEFAULT_ENDPOINTS,
+  DEFAULT_OPENAI_CONFIG,
+  DEFAULT_PRESETS,
+  DEFAULT_READER_SETTINGS,
+  DEFAULT_RULES,
+  DEFAULT_SCHEMES,
+} from './defaults';
+import {
+  deleteBookAndData,
+  deleteIllustration,
+  getChaptersByBook,
+  hydrateDatabase,
+  saveBookWithChapters,
+  saveKV,
+  updateBook,
+} from './lib/db';
+import { imageQueue } from './lib/queueManager';
+import type {
+  AppTab,
+  Book,
+  Chapter,
+  CharacterCard,
+  ConfigSection,
+  Illustration,
+  ImageEndpoint,
+  ImageScheme,
+  OpenAiConfig,
+  PromptPreset,
+  QueueTask,
+  ReaderSettings,
+  ReplaceRule,
+} from './types';
+
+export default function App() {
+  const [hydrated, setHydrated] = useState(false);
+  const [tab, setTab] = useState<AppTab>('shelf');
+  const [configSection, setConfigSection] = useState<ConfigSection>('endpoints');
+
+  const [books, setBooks] = useState<Book[]>([]);
+  const [activeBookId, setActiveBookId] = useState<string | null>(null);
+  const [activeChapters, setActiveChapters] = useState<Chapter[]>([]);
+  const [illustrations, setIllustrations] = useState<Illustration[]>([]);
+  const [galleryBookId, setGalleryBookId] = useState<string>('all');
+
+  const [endpoints, setEndpoints] = useState<ImageEndpoint[]>(DEFAULT_ENDPOINTS);
+  const [openaiConfig, setOpenaiConfig] = useState<OpenAiConfig>(DEFAULT_OPENAI_CONFIG);
+  const [presets, setPresets] = useState<PromptPreset[]>(DEFAULT_PRESETS);
+  const [schemes, setSchemes] = useState<ImageScheme[]>(DEFAULT_SCHEMES);
+  const [characters, setCharacters] = useState<CharacterCard[]>(DEFAULT_CHARACTERS);
+  const [replaceRules, setReplaceRules] = useState<ReplaceRule[]>(DEFAULT_RULES);
+  const [readerSettings, setReaderSettings] = useState<ReaderSettings>(DEFAULT_READER_SETTINGS);
+
+  const [activePresetId, setActivePresetId] = useState<string>(DEFAULT_PRESETS[0].id);
+  const [activeSchemeId, setActiveSchemeId] = useState<string>(DEFAULT_SCHEMES[0].id);
+  const [activeEndpointId, setActiveEndpointId] = useState<string>(DEFAULT_ENDPOINTS[0].id);
+
+  const [queueTasks, setQueueTasks] = useState<QueueTask[]>([]);
+  const [importOpen, setImportOpen] = useState(false);
+  const [paragraphTarget, setParagraphTarget] = useState<ParagraphTarget | null>(null);
+  const [lightboxIll, setLightboxIll] = useState<Illustration | null>(null);
+  const [focusParagraphIndex, setFocusParagraphIndex] = useState<number | null>(null);
+
+  // Quick replace rule dialog from reading view
+  const [quickRuleModal, setQuickRuleModal] = useState<{
+    pattern: string;
+    replacement: string;
+    bookId: string;
+  } | null>(null);
+
+  const endpointsRef = useRef(endpoints);
+  endpointsRef.current = endpoints;
+
+  // Sync Tailwind v4 dark variant class with readerSettings.uiDark
+  useEffect(() => {
+    const root = document.documentElement;
+    if (readerSettings.uiDark) root.classList.add('dark');
+    else root.classList.remove('dark');
+  }, [readerSettings.uiDark]);
+
+  // Initial IndexedDB hydration
+  useEffect(() => {
+    let alive = true;
+    hydrateDatabase().then(async (state) => {
+      if (!alive) return;
+      setBooks(state.books);
+      setIllustrations(state.illustrations);
+      setEndpoints(state.endpoints);
+      setOpenaiConfig(state.openaiConfig);
+      setPresets(state.presets);
+      setSchemes(state.schemes);
+      setCharacters(state.characters);
+      setReplaceRules(state.replaceRules);
+      setReaderSettings(state.readerSettings);
+      setActivePresetId(state.activePresetId);
+      setActiveSchemeId(state.activeSchemeId);
+      setActiveEndpointId(state.activeEndpointId);
+      if (state.books.length > 0) {
+        const latest = state.books[0];
+        setActiveBookId(latest.id);
+        const chs = await getChaptersByBook(latest.id);
+        if (alive) setActiveChapters(chs);
+      }
+      setHydrated(true);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // Wire image queue manager
+  useEffect(() => {
+    imageQueue.setEndpointsProvider(() => endpointsRef.current);
+    const unsub = imageQueue.subscribe((tasks, newIll) => {
+      setQueueTasks(tasks);
+      if (newIll) {
+        setIllustrations((prev) => [newIll, ...prev.filter((i) => i.id !== newIll.id)]);
+      }
+    });
+    return unsub;
+  }, []);
+
+  const activeBook = books.find((b) => b.id === activeBookId) || null;
+
+  const openBook = useCallback(async (book: Book, jumpChapterIndex?: number, jumpParagraphIndex?: number) => {
+    const now = Date.now();
+    const updated: Book = {
+      ...book,
+      lastReadAt: now,
+      progress:
+        typeof jumpChapterIndex === 'number'
+          ? {
+              chapterIndex: jumpChapterIndex,
+              paragraphIndex: typeof jumpParagraphIndex === 'number' ? jumpParagraphIndex : 0,
+            }
+          : book.progress,
+    };
+    const chs = await getChaptersByBook(book.id);
+    setActiveBookId(updated.id);
+    setActiveChapters(chs);
+    setBooks((prev) =>
+      prev
+        .map((b) => (b.id === updated.id ? updated : b))
+        .sort((a, b) => b.lastReadAt - a.lastReadAt)
+    );
+    await updateBook(updated);
+    if (typeof jumpParagraphIndex === 'number') {
+      setFocusParagraphIndex(jumpParagraphIndex);
+    }
+    setTab('reader');
+  }, []);
+
+  const handleImported = async (book: Book, chapters: Chapter[]) => {
+    await saveBookWithChapters(book, chapters);
+    setBooks((prev) => [book, ...prev]);
+    setActiveBookId(book.id);
+    setActiveChapters(chapters);
+    setTab('reader');
+  };
+
+  const handleDeleteBook = async (bookId: string) => {
+    await deleteBookAndData(bookId);
+    setBooks((prev) => prev.filter((b) => b.id !== bookId));
+    setIllustrations((prev) => prev.filter((i) => i.bookId !== bookId));
+    if (activeBookId === bookId) {
+      setActiveBookId(null);
+      setActiveChapters([]);
+    }
+    if (galleryBookId === bookId) {
+      setGalleryBookId('all');
+    }
+  };
+
+  const handleUpdateBook = (bookId: string, patch: Partial<Book>) => {
+    setBooks((prev) =>
+      prev.map((b) => {
+        if (b.id !== bookId) return b;
+        const next = { ...b, ...patch };
+        void updateBook(next);
+        return next;
+      })
+    );
+  };
+
+  const handleUpdateProgress = (chapterIndex: number, paragraphIndex: number) => {
+    if (!activeBookId) return;
+    handleUpdateBook(activeBookId, {
+      lastReadAt: Date.now(),
+      progress: { chapterIndex, paragraphIndex },
+    });
+  };
+
+  // Persistent config setters
+  const persistEndpoints = (next: ImageEndpoint[]) => {
+    setEndpoints(next);
+    void saveKV('endpoints', next);
+  };
+  const persistOpenaiConfig = (next: OpenAiConfig) => {
+    setOpenaiConfig(next);
+    void saveKV('openaiConfig', next);
+  };
+  const persistPresets = (next: PromptPreset[]) => {
+    setPresets(next);
+    void saveKV('presets', next);
+  };
+  const persistSchemes = (next: ImageScheme[]) => {
+    setSchemes(next);
+    void saveKV('schemes', next);
+  };
+  const persistCharacters = (next: CharacterCard[]) => {
+    setCharacters(next);
+    void saveKV('characters', next);
+  };
+  const persistReplaceRules = (next: ReplaceRule[]) => {
+    setReplaceRules(next);
+    void saveKV('replaceRules', next);
+  };
+  const persistReaderSettings = (patch: Partial<ReaderSettings>) => {
+    setReaderSettings((prev) => {
+      const next = { ...prev, ...patch };
+      void saveKV('readerSettings', next);
+      return next;
+    });
+  };
+  const persistActivePresetId = (id: string) => {
+    setActivePresetId(id);
+    void saveKV('activePresetId', id);
+  };
+  const persistActiveSchemeId = (id: string) => {
+    setActiveSchemeId(id);
+    void saveKV('activeSchemeId', id);
+  };
+  const persistActiveEndpointId = (id: string) => {
+    setActiveEndpointId(id);
+    void saveKV('activeEndpointId', id);
+  };
+
+  const handleRegenerateSame = (ill: Illustration) => {
+    const scheme = schemes.find((s) => s.name === ill.recipe.schemeName) || schemes[0];
+    const ep =
+      endpoints.find((e) => e.name === ill.recipe.endpointName && e.enabled) ||
+      endpoints.find((e) => e.id === activeEndpointId && e.enabled) ||
+      endpoints[0];
+    if (!ep) return;
+    imageQueue.enqueue({
+      bookId: ill.bookId,
+      chapterId: ill.chapterId,
+      chapterIndex: ill.chapterIndex,
+      chapterTitle: ill.chapterTitle,
+      paragraphIndex: ill.paragraphIndex,
+      endpointId: ep.id,
+      endpointName: ep.name,
+      characterIds: ill.characterIds,
+      positivePrompt: ill.recipe.positivePrompt,
+      negativePrompt: ill.recipe.negativePrompt,
+      schemeName: ill.recipe.schemeName,
+      model: ill.recipe.model,
+      sampler: ill.recipe.sampler,
+      steps: ill.recipe.steps,
+      scale: ill.recipe.scale,
+      width: ill.recipe.width,
+      height: ill.recipe.height,
+      noiseSchedule: scheme?.noiseSchedule || 'karras',
+      rawSelection: ill.recipe.rawSelection,
+      contextSnippet: ill.recipe.contextSnippet,
+      promptMode: ill.recipe.promptMode,
+      presetName: ill.recipe.presetName,
+    });
+  };
+
+  const handleRewriteFromLightbox = async (ill: Illustration) => {
+    const book = books.find((b) => b.id === ill.bookId);
+    if (!book) return;
+    const chs = book.id === activeBookId ? activeChapters : await getChaptersByBook(book.id);
+    const ch = chs.find((c) => c.id === ill.chapterId);
+    if (!ch) return;
+    setParagraphTarget({
+      book,
+      chapter: ch,
+      paragraphIndex: ill.paragraphIndex,
+      initialPositivePrompt: ill.recipe.positivePrompt,
+      initialNegativePrompt: ill.recipe.negativePrompt,
+      initialCharacterIds: ill.characterIds,
+      initialSeed: ill.recipe.seed,
+    });
+  };
+
+  const handleJumpFromLightbox = async (ill: Illustration) => {
+    const book = books.find((b) => b.id === ill.bookId);
+    if (!book) return;
+    await openBook(book, ill.chapterIndex, ill.paragraphIndex);
+  };
+
+  const handleDeleteIllustration = async (id: string) => {
+    await deleteIllustration(id);
+    setIllustrations((prev) => prev.filter((i) => i.id !== id));
+  };
+
+  const handleSaveQuickRule = () => {
+    if (!quickRuleModal || !quickRuleModal.pattern.trim()) return;
+    const newRule: ReplaceRule = {
+      id: `rule-${Date.now().toString(36)}`,
+      name: `快捷替换：${quickRuleModal.pattern.slice(0, 12)}`,
+      pattern: quickRuleModal.pattern,
+      replacement: quickRuleModal.replacement,
+      isRegex: false,
+      enabled: true,
+      bookId: quickRuleModal.bookId || undefined,
+      applyToPrompt: true,
+    };
+    persistReplaceRules([newRule, ...replaceRules]);
+    setQuickRuleModal(null);
+  };
+
+  const runningCount = queueTasks.filter((t) => t.status === 'running' || t.status === 'queued').length;
+
+  const navItems: Array<{ id: AppTab; label: string; icon: typeof Library }> = [
+    { id: 'shelf', label: '书架', icon: Library },
+    { id: 'reader', label: '阅读', icon: BookOpen },
+    { id: 'gallery', label: '图库', icon: ImageIcon },
+    { id: 'config', label: '配置', icon: SlidersHorizontal },
+  ];
+
+  const lightboxBookTitle = lightboxIll
+    ? books.find((b) => b.id === lightboxIll.bookId)?.title
+    : undefined;
+
+  return (
+    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col">
+      {/* Clean 3-zone Desktop Top Bar / Compact 52px Mobile Top Bar */}
+      <header className="sticky top-0 z-30 h-[52px] lg:h-[60px] bg-[var(--bg-canvas)]/90 backdrop-blur-md border-b border-[var(--border-hairline)]">
+        <div className="h-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-8">
+          <button
+            type="button"
+            onClick={() => setTab('shelf')}
+            className="font-serif-editorial text-lg font-semibold tracking-tight whitespace-nowrap shrink-0"
+          >
+            墨绘阅读
+          </button>
+
+          <nav className="hidden lg:flex items-center gap-7 text-sm">
+            {navItems.map((item) => {
+              const active = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setTab(item.id)}
+                  className={`py-1 whitespace-nowrap shrink-0 transition-colors border-b-2 ${
+                    active
+                      ? 'border-[var(--accent)] text-[var(--text-primary)] font-medium'
+                      : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {item.label}
+                  {item.id === 'config' && runningCount > 0 ? ` (${runningCount})` : ''}
+                </button>
+              );
+            })}
+          </nav>
+
+          <button
+            type="button"
+            onClick={() => setImportOpen(true)}
+            className="h-9 lg:h-10 px-3.5 lg:px-4 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs lg:text-sm font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+          >
+            <Plus className="w-4 h-4" />
+            <span>导入小说</span>
+          </button>
+        </div>
+      </header>
+
+      <main className="flex-1">
+        {!hydrated ? (
+          <div className="py-24 text-center text-sm text-[var(--text-muted)]">正在加载本地书库...</div>
+        ) : tab === 'shelf' ? (
+          <BookshelfView
+            books={books}
+            illustrations={illustrations}
+            onOpenBook={(book) => void openBook(book)}
+            onOpenGallery={(bookId) => {
+              setGalleryBookId(bookId);
+              setTab('gallery');
+            }}
+            onDeleteBook={(id) => void handleDeleteBook(id)}
+            onOpenImport={() => setImportOpen(true)}
+          />
+        ) : tab === 'reader' ? (
+          <ReaderView
+            book={activeBook}
+            chapters={activeChapters}
+            illustrations={illustrations}
+            replaceRules={replaceRules}
+            readerSettings={readerSettings}
+            schemes={schemes}
+            presets={presets}
+            queueTasks={queueTasks}
+            focusParagraphIndex={focusParagraphIndex}
+            onFocusHandled={() => setFocusParagraphIndex(null)}
+            onUpdateProgress={handleUpdateProgress}
+            onUpdateBook={(patch) => activeBookId && handleUpdateBook(activeBookId, patch)}
+            onUpdateReaderSettings={persistReaderSettings}
+            onOpenParagraphSheet={(chapter, paragraphIndex) => {
+              if (!activeBook) return;
+              setParagraphTarget({ book: activeBook, chapter, paragraphIndex });
+            }}
+            onOpenLightbox={(ill) => setLightboxIll(ill)}
+            onQuickAddReplaceRule={(pattern, bookId) =>
+              setQuickRuleModal({ pattern: pattern.slice(0, 60), replacement: '', bookId })
+            }
+            onOpenBookGallery={(bookId) => {
+              setGalleryBookId(bookId);
+              setTab('gallery');
+            }}
+            onRetryTask={(taskId) => imageQueue.retryTask(taskId)}
+            onGoToShelf={() => setTab('shelf')}
+          />
+        ) : tab === 'gallery' ? (
+          <GalleryView
+            books={books}
+            characters={characters}
+            illustrations={illustrations}
+            selectedBookId={galleryBookId}
+            onSelectBookId={setGalleryBookId}
+            onOpenLightbox={(ill) => setLightboxIll(ill)}
+          />
+        ) : (
+          <ConfigView
+            section={configSection}
+            onChangeSection={setConfigSection}
+            books={books}
+            activeBookId={activeBookId}
+            endpoints={endpoints}
+            openaiConfig={openaiConfig}
+            presets={presets}
+            schemes={schemes}
+            characters={characters}
+            replaceRules={replaceRules}
+            queueTasks={queueTasks}
+            activePresetId={activePresetId}
+            activeSchemeId={activeSchemeId}
+            activeEndpointId={activeEndpointId}
+            onSetEndpoints={persistEndpoints}
+            onSetOpenaiConfig={persistOpenaiConfig}
+            onSetPresets={persistPresets}
+            onSetSchemes={persistSchemes}
+            onSetCharacters={persistCharacters}
+            onSetReplaceRules={persistReplaceRules}
+            onSetActivePresetId={persistActivePresetId}
+            onSetActiveSchemeId={persistActiveSchemeId}
+            onSetActiveEndpointId={persistActiveEndpointId}
+            onClearFinishedTasks={() => imageQueue.clearFinished()}
+            onRetryTask={(taskId) => imageQueue.retryTask(taskId)}
+          />
+        )}
+      </main>
+
+      {/* Mobile Bottom Tab Bar (56px, combined with 52px top bar = 108px <= 15% cap on mobile) */}
+      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-[var(--bg-canvas)]/95 backdrop-blur-md border-t border-[var(--border-hairline)] pb-safe">
+        <div className="grid grid-cols-4 h-14 items-center">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTab(item.id)}
+                className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                  active ? 'text-[var(--accent)]' : 'text-[var(--text-secondary)]'
+                }`}
+              >
+                <Icon className="w-[20px] h-[20px]" />
+                <span className="text-[11px] font-medium leading-none">
+                  {item.label}
+                  {item.id === 'config' && runningCount > 0 ? `·${runningCount}` : ''}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Modals & Sheets */}
+      <ImportModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onImported={(book, chs) => void handleImported(book, chs)}
+      />
+
+      <PromptActionSheet
+        target={paragraphTarget}
+        endpoints={endpoints}
+        openaiConfig={openaiConfig}
+        presets={presets}
+        schemes={schemes}
+        characters={characters}
+        replaceRules={replaceRules}
+        defaultPresetId={activePresetId}
+        defaultSchemeId={activeSchemeId}
+        defaultEndpointId={activeEndpointId}
+        onClose={() => setParagraphTarget(null)}
+        onEnqueueImage={(payload) => {
+          imageQueue.enqueue(payload);
+        }}
+        onQuickAddReplaceRule={(pattern, bookId) =>
+          setQuickRuleModal({ pattern: pattern.slice(0, 60), replacement: '', bookId })
+        }
+        onJumpToConfig={() => {
+          setConfigSection('endpoints');
+          setTab('config');
+        }}
+      />
+
+      <ImageLightbox
+        illustration={lightboxIll}
+        characters={characters}
+        bookTitle={lightboxBookTitle}
+        onClose={() => setLightboxIll(null)}
+        onRegenerateSame={handleRegenerateSame}
+        onRewritePrompt={(ill) => void handleRewriteFromLightbox(ill)}
+        onJumpToParagraph={(ill) => void handleJumpFromLightbox(ill)}
+        onSetAsCover={(ill) => handleUpdateBook(ill.bookId, { coverDataUrl: ill.imageDataUrl })}
+        onDelete={(id) => void handleDeleteIllustration(id)}
+      />
+
+      {/* Quick Replace Rule Modal */}
+      {quickRuleModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs p-0 sm:p-4"
+          onClick={() => setQuickRuleModal(null)}
+        >
+          <div
+            className="animate-sheet-up w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-hairline)] overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-[var(--border-hairline)]">
+              <h2 className="text-base font-semibold">快捷加入替换净化规则</h2>
+              <button
+                type="button"
+                onClick={() => setQuickRuleModal(null)}
+                aria-label="关闭"
+                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg hover:bg-[var(--bg-subtle)]"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-5 pb-safe space-y-3">
+              <label className="block">
+                <span className="text-xs text-[var(--text-muted)] block mb-1">
+                  查找内容（可精简为需要替换的错字或广告词）
+                </span>
+                <input
+                  type="text"
+                  value={quickRuleModal.pattern}
+                  onChange={(e) =>
+                    setQuickRuleModal({ ...quickRuleModal, pattern: e.target.value })
+                  }
+                  className="w-full h-11 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
+                />
+              </label>
+              <label className="block">
+                <span className="text-xs text-[var(--text-muted)] block mb-1">
+                  替换为（留空则删除该文本）
+                </span>
+                <input
+                  type="text"
+                  value={quickRuleModal.replacement}
+                  onChange={(e) =>
+                    setQuickRuleModal({ ...quickRuleModal, replacement: e.target.value })
+                  }
+                  className="w-full h-11 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
+                />
+              </label>
+              <label className="block">
+                <span className="text-xs text-[var(--text-muted)] block mb-1">生效范围</span>
+                <select
+                  value={quickRuleModal.bookId}
+                  onChange={(e) =>
+                    setQuickRuleModal({ ...quickRuleModal, bookId: e.target.value })
+                  }
+                  className="w-full h-11 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
+                >
+                  {activeBook && <option value={activeBook.id}>仅当前小说《{activeBook.title}》</option>}
+                  <option value="">全局全部小说</option>
+                </select>
+              </label>
+              <button
+                type="button"
+                onClick={handleSaveQuickRule}
+                className="w-full h-11 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-medium mt-1"
+              >
+                保存并立即生效
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

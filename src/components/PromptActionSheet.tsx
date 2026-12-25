@@ -1,0 +1,596 @@
+import { useEffect, useMemo, useState } from 'react';
+import { ChevronDown, ChevronUp, Replace, Sparkles, X } from 'lucide-react';
+import {
+  combineFullPrompt,
+  compilePresetMessages,
+  matchCharactersInText,
+  parseLlmPromptOutput,
+  resolveDimensions,
+} from '../lib/promptBuilder';
+import type {
+  AspectPreset,
+  Book,
+  Chapter,
+  CharacterCard,
+  ImageEndpoint,
+  ImageScheme,
+  OpenAiConfig,
+  PromptMode,
+  PromptPreset,
+  ReplaceRule,
+} from '../types';
+import { transformNovelText } from '../lib/textEngine';
+import { isNaturalLanguageModel } from '../defaults';
+
+export interface ParagraphTarget {
+  book: Book;
+  chapter: Chapter;
+  paragraphIndex: number;
+  initialPositivePrompt?: string;
+  initialNegativePrompt?: string;
+  initialCharacterIds?: string[];
+  initialSeed?: number;
+}
+
+interface PromptActionSheetProps {
+  target: ParagraphTarget | null;
+  endpoints: ImageEndpoint[];
+  openaiConfig: OpenAiConfig;
+  presets: PromptPreset[];
+  schemes: ImageScheme[];
+  characters: CharacterCard[];
+  replaceRules: ReplaceRule[];
+  defaultPresetId: string;
+  defaultSchemeId: string;
+  defaultEndpointId: string;
+  onClose: () => void;
+  onEnqueueImage: (payload: {
+    bookId: string;
+    chapterId: string;
+    chapterIndex: number;
+    chapterTitle: string;
+    paragraphIndex: number;
+    endpointId: string;
+    endpointName: string;
+    characterIds: string[];
+    positivePrompt: string;
+    negativePrompt: string;
+    schemeName: string;
+    model: string;
+    sampler: string;
+    steps: number;
+    scale: number;
+    width: number;
+    height: number;
+    noiseSchedule: string;
+    seed?: number;
+    rawSelection: string;
+    contextSnippet: string;
+    promptMode: PromptMode;
+    presetName?: string;
+  }) => void;
+  onQuickAddReplaceRule: (pattern: string, bookId: string) => void;
+  onJumpToConfig: () => void;
+}
+
+export function PromptActionSheet({
+  target,
+  endpoints,
+  openaiConfig,
+  presets,
+  schemes,
+  characters,
+  replaceRules,
+  defaultPresetId,
+  defaultSchemeId,
+  defaultEndpointId,
+  onClose,
+  onEnqueueImage,
+  onQuickAddReplaceRule,
+  onJumpToConfig,
+}: PromptActionSheetProps) {
+  const [presetId, setPresetId] = useState(defaultPresetId);
+  const [schemeId, setSchemeId] = useState(defaultSchemeId);
+  const [endpointId, setEndpointId] = useState(defaultEndpointId);
+  const [promptMode, setPromptMode] = useState<PromptMode>(openaiConfig.promptMode);
+  const [selectedCharIds, setSelectedCharIds] = useState<string[]>([]);
+  const [positivePrompt, setPositivePrompt] = useState('');
+  const [negativePrompt, setNegativePrompt] = useState('');
+  const [aspectOverride, setAspectOverride] = useState<AspectPreset | 'scheme'>('scheme');
+  const [seedInput, setSeedInput] = useState('');
+  const [thinking, setThinking] = useState('');
+  const [showMessagesPreview, setShowMessagesPreview] = useState(false);
+  const [llmLoading, setLlmLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  const availableCharacters = useMemo(() => {
+    if (!target) return [];
+    return characters.filter((c) => !c.bookId || c.bookId === target.book.id);
+  }, [characters, target]);
+
+  const rawSelection = target
+    ? transformNovelText(
+        target.chapter.paragraphs[target.paragraphIndex] || '',
+        replaceRules,
+        target.book.conversionMode,
+        target.book.id,
+        true
+      )
+    : '';
+
+  const contextSnippet = useMemo(() => {
+    if (!target) return '';
+    const start = Math.max(0, target.paragraphIndex - openaiConfig.contextBefore);
+    const end = Math.min(
+      target.chapter.paragraphs.length - 1,
+      target.paragraphIndex + openaiConfig.contextAfter
+    );
+    const lines: string[] = [];
+    for (let i = start; i <= end; i += 1) {
+      if (i === target.paragraphIndex) continue;
+      const t = transformNovelText(
+        target.chapter.paragraphs[i],
+        replaceRules,
+        target.book.conversionMode,
+        target.book.id,
+        true
+      );
+      lines.push(t);
+    }
+    return lines.join('\n');
+  }, [target, openaiConfig.contextBefore, openaiConfig.contextAfter, replaceRules]);
+
+  useEffect(() => {
+    if (!target) return;
+    setPresetId(target.book.defaultPresetId || defaultPresetId || presets[0]?.id || '');
+    const initialSchemeId = target.book.defaultSchemeId || defaultSchemeId || schemes[0]?.id || '';
+    setSchemeId(initialSchemeId);
+    const matchedScheme = schemes.find((s) => s.id === initialSchemeId);
+    setEndpointId(
+      matchedScheme?.endpointId || defaultEndpointId || endpoints[0]?.id || ''
+    );
+    setPromptMode(
+      matchedScheme?.preferredPromptMode ||
+        (matchedScheme && isNaturalLanguageModel(matchedScheme.model)
+          ? 'natural'
+          : openaiConfig.promptMode)
+    );
+    setPositivePrompt(target.initialPositivePrompt || '');
+    setNegativePrompt(target.initialNegativePrompt || matchedScheme?.negativePrompt || '');
+    setAspectOverride('scheme');
+    setSeedInput(typeof target.initialSeed === 'number' ? String(target.initialSeed) : '');
+    setThinking('');
+    setError('');
+    setShowMessagesPreview(false);
+
+    if (target.initialCharacterIds) {
+      setSelectedCharIds(target.initialCharacterIds);
+    } else {
+      const matched = matchCharactersInText(
+        `${rawSelection}\n${contextSnippet}`,
+        characters,
+        target.book.id
+      );
+      setSelectedCharIds(matched.map((c) => c.id));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [target?.book.id, target?.chapter.id, target?.paragraphIndex, target?.initialPositivePrompt]);
+
+  if (!target) return null;
+
+  const activePreset = presets.find((p) => p.id === presetId) || presets[0];
+  const activeScheme = schemes.find((s) => s.id === schemeId) || schemes[0];
+  const activeEndpoint =
+    endpoints.find((e) => e.id === endpointId && e.enabled) ||
+    endpoints.find((e) => e.enabled) ||
+    endpoints[0];
+
+  const chosenCharacters = availableCharacters.filter((c) => selectedCharIds.includes(c.id));
+
+  const compiledMessages =
+    activePreset && activeScheme
+      ? compilePresetMessages({
+          preset: activePreset,
+          promptMode,
+          selection: rawSelection,
+          context: contextSnippet,
+          matchedCharacters: chosenCharacters,
+          scheme: activeScheme,
+        })
+      : [];
+
+  const toggleCharacter = (id: string) => {
+    setSelectedCharIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const enqueueNow = (posText: string, negText: string, suggestedAspect?: AspectPreset) => {
+    if (!activeScheme || !activeEndpoint) {
+      setError('请先在配置中设置生图接入点和画风方案');
+      return;
+    }
+    const basePrompt = posText.trim();
+    if (!basePrompt) {
+      setError('请先提炼或填写正面提示词');
+      return;
+    }
+
+    // If user didn't already include the scheme suffix (e.g. rewriting an existing full prompt), combine cleanly
+    const finalPositive = target.initialPositivePrompt && posText === target.initialPositivePrompt
+      ? basePrompt
+      : combineFullPrompt(basePrompt, activeScheme);
+
+    const finalNegative = negText.trim() || activeScheme.negativePrompt;
+    const effectiveScheme =
+      aspectOverride !== 'scheme'
+        ? { ...activeScheme, aspect: aspectOverride }
+        : activeScheme;
+    const dims = resolveDimensions(effectiveScheme, suggestedAspect);
+    const parsedSeed = seedInput.trim() === '' ? undefined : Number(seedInput.trim());
+
+    onEnqueueImage({
+      bookId: target.book.id,
+      chapterId: target.chapter.id,
+      chapterIndex: target.chapter.index,
+      chapterTitle: target.chapter.title,
+      paragraphIndex: target.paragraphIndex,
+      endpointId: activeEndpoint.id,
+      endpointName: activeEndpoint.name,
+      characterIds: selectedCharIds,
+      positivePrompt: finalPositive,
+      negativePrompt: finalNegative,
+      schemeName: activeScheme.name,
+      model: activeScheme.model,
+      sampler: activeScheme.sampler,
+      steps: activeScheme.steps,
+      scale: activeScheme.scale,
+      width: dims.width,
+      height: dims.height,
+      noiseSchedule: activeScheme.noiseSchedule,
+      seed: parsedSeed !== undefined && Number.isFinite(parsedSeed) ? parsedSeed : undefined,
+      rawSelection,
+      contextSnippet,
+      promptMode,
+      presetName: activePreset?.name,
+    });
+    onClose();
+  };
+
+  const handleExtractPrompt = async () => {
+    setError('');
+    if (!openaiConfig.baseUrl.trim() || !openaiConfig.model.trim()) {
+      setError('请先在“配置”中填写 OpenAI 接口 Base URL 和模型名称');
+      return;
+    }
+    setLlmLoading(true);
+    try {
+      const res = await fetch('/api/proxy/openai', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          baseUrl: openaiConfig.baseUrl,
+          apiKey: openaiConfig.apiKey,
+          model: openaiConfig.model,
+          messages: compiledMessages,
+          temperature: openaiConfig.temperature,
+          maxTokens: openaiConfig.maxTokens,
+        }),
+      });
+      const data = (await res.json()) as { content?: string; error?: string };
+      if (!res.ok) {
+        throw new Error(data.error || `提炼失败 (${res.status})`);
+      }
+      const parsed = parseLlmPromptOutput(data.content || '');
+      setPositivePrompt(parsed.positive);
+      const mergedNeg = [activeScheme?.negativePrompt || '', parsed.negative]
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .join(', ');
+      setNegativePrompt(mergedNeg);
+      setThinking(parsed.thinking || '');
+      if (parsed.aspect && aspectOverride === 'scheme' && activeScheme?.aspect === 'auto') {
+        setAspectOverride(parsed.aspect);
+      }
+      if (openaiConfig.autoGenerateAfterPrompt && parsed.positive) {
+        enqueueNow(parsed.positive, mergedNeg, parsed.aspect);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '提炼提示词失败');
+    } finally {
+      setLlmLoading(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end lg:items-center justify-center bg-black/55 backdrop-blur-xs p-0 lg:p-4"
+      onClick={onClose}
+    >
+      <div
+        className="animate-sheet-up w-full lg:max-w-2xl max-h-[92vh] rounded-t-3xl lg:rounded-2xl bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-hairline)] flex flex-col overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="lg:hidden w-10 h-1 bg-[var(--text-muted)]/30 rounded-full mx-auto mt-3 shrink-0" />
+
+        <div className="flex items-center justify-between px-5 pt-3 pb-3 border-b border-[var(--border-hairline)] shrink-0">
+          <div className="min-w-0">
+            <h2 className="text-base font-semibold truncate">段落配图</h2>
+            <p className="text-xs text-[var(--text-muted)] truncate mt-0.5">
+              {target.chapter.title} · 第 {target.paragraphIndex + 1} 段
+            </p>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                onQuickAddReplaceRule(rawSelection, target.book.id);
+                onClose();
+              }}
+              className="min-h-[40px] px-2.5 rounded-lg text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] flex items-center gap-1 whitespace-nowrap"
+            >
+              <Replace className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">替换净化</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="关闭"
+              className="min-w-[40px] min-h-[40px] rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          {/* Source paragraph */}
+          <p className="text-sm font-serif-editorial leading-relaxed text-[var(--text-secondary)] bg-[var(--bg-canvas)] p-3.5 rounded-xl border border-[var(--border-hairline)] line-clamp-4">
+            {rawSelection}
+          </p>
+
+          {/* Selectors grid */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <label className="block">
+              <span className="text-xs text-[var(--text-muted)] block mb-1">LLM 提示词预设</span>
+              <select
+                value={presetId}
+                onChange={(e) => setPresetId(e.target.value)}
+                className="w-full h-11 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm focus:outline-none focus:border-[var(--accent)]"
+              >
+                {presets.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="block">
+              <span className="text-xs text-[var(--text-muted)] block mb-1">画风方案</span>
+              <select
+                value={schemeId}
+                onChange={(e) => {
+                  setSchemeId(e.target.value);
+                  const found = schemes.find((s) => s.id === e.target.value);
+                  if (found?.endpointId) setEndpointId(found.endpointId);
+                  if (found) {
+                    setNegativePrompt(found.negativePrompt);
+                    setPromptMode(
+                      found.preferredPromptMode ||
+                        (isNaturalLanguageModel(found.model) ? 'natural' : openaiConfig.promptMode)
+                    );
+                  }
+                }}
+                className="w-full h-11 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm focus:outline-none focus:border-[var(--accent)]"
+              >
+                {schemes.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="block">
+              <span className="text-xs text-[var(--text-muted)] block mb-1">生图接入点</span>
+              <select
+                value={endpointId}
+                onChange={(e) => setEndpointId(e.target.value)}
+                className="w-full h-11 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm focus:outline-none focus:border-[var(--accent)]"
+              >
+                {endpoints.map((ep) => (
+                  <option key={ep.id} value={ep.id}>
+                    {ep.name} (并发 {ep.concurrency})
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          {/* Prompt mode & aspect */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex p-1 rounded-lg bg-[var(--bg-subtle)]">
+              <button
+                type="button"
+                onClick={() => setPromptMode('tags')}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  promptMode === 'tags'
+                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                    : 'text-[var(--text-secondary)]'
+                }`}
+              >
+                Tag 标签模式
+              </button>
+              <button
+                type="button"
+                onClick={() => setPromptMode('natural')}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  promptMode === 'natural'
+                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                    : 'text-[var(--text-secondary)]'
+                }`}
+              >
+                自然语言模式
+              </button>
+            </div>
+
+            <div className="inline-flex items-center gap-2">
+              <select
+                value={aspectOverride}
+                onChange={(e) => setAspectOverride(e.target.value as AspectPreset | 'scheme')}
+                className="h-9 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
+              >
+                <option value="scheme">跟随方案画幅</option>
+                <option value="portrait">竖屏 832×1216</option>
+                <option value="landscape">横屏 1216×832</option>
+                <option value="square">方图 1024×1024</option>
+              </select>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={seedInput}
+                onChange={(e) => setSeedInput(e.target.value.replace(/[^0-9]/g, ''))}
+                placeholder="随机 Seed"
+                className="w-28 h-9 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular"
+              />
+            </div>
+          </div>
+
+          {/* Character matching toggles */}
+          {availableCharacters.length > 0 && (
+            <div>
+              <span className="text-xs text-[var(--text-muted)] block mb-1.5">
+                注入角色外观卡（自动匹配本段提到的角色）
+              </span>
+              <div className="flex flex-wrap gap-2">
+                {availableCharacters.map((char) => {
+                  const active = selectedCharIds.includes(char.id);
+                  return (
+                    <button
+                      key={char.id}
+                      type="button"
+                      onClick={() => toggleCharacter(char.id)}
+                      className={`min-h-[36px] px-3 text-xs font-medium rounded-lg border transition-colors ${
+                        active
+                          ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
+                          : 'bg-[var(--bg-canvas)] border-[var(--border-hairline)] text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      {char.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* LLM Extract button + Preview toggle */}
+          <div className="flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={handleExtractPrompt}
+              disabled={llmLoading}
+              className="h-11 px-4 rounded-lg border border-[var(--accent)] text-[var(--accent)] hover:bg-[var(--accent-soft)] text-sm font-medium flex items-center gap-2 transition-colors whitespace-nowrap"
+            >
+              <Sparkles className="w-4 h-4" />
+              <span>{llmLoading ? '正在提炼...' : 'AI 提炼提示词'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowMessagesPreview((v) => !v)}
+              className="min-h-[40px] px-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1 whitespace-nowrap"
+            >
+              <span>预览预设消息 ({compiledMessages.length})</span>
+              {showMessagesPreview ? (
+                <ChevronUp className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5" />
+              )}
+            </button>
+          </div>
+
+          {showMessagesPreview && (
+            <div className="space-y-2 p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] max-h-52 overflow-y-auto">
+              {compiledMessages.map((msg, i) => (
+                <div key={i} className="text-xs border-b last:border-b-0 border-[var(--border-hairline)] pb-2 last:pb-0">
+                  <span className="font-mono-tabular font-medium text-[var(--accent)]">
+                    {msg.role}
+                  </span>
+                  <p className="text-[var(--text-secondary)] whitespace-pre-wrap mt-1 leading-relaxed">
+                    {msg.content}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {thinking && (
+            <details className="text-xs bg-[var(--bg-canvas)] rounded-lg border border-[var(--border-hairline)] p-3">
+              <summary className="cursor-pointer text-[var(--text-secondary)] font-medium">
+                查看思维链分析
+              </summary>
+              <p className="mt-2 whitespace-pre-wrap text-[var(--text-secondary)] leading-relaxed">
+                {thinking}
+              </p>
+            </details>
+          )}
+
+          {/* Positive & Negative prompt editors */}
+          <div className="space-y-3">
+            <label className="block">
+              <span className="text-xs text-[var(--text-muted)] block mb-1">
+                正面提示词（可手动修改；提交时自动拼接画风方案前后缀）
+              </span>
+              <textarea
+                rows={4}
+                value={positivePrompt}
+                onChange={(e) => setPositivePrompt(e.target.value)}
+                placeholder="点“AI 提炼提示词”，或直接输入英文提示词 / Danbooru 标签..."
+                className="w-full p-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular leading-relaxed focus:outline-none focus:border-[var(--accent)]"
+              />
+            </label>
+
+            <label className="block">
+              <span className="text-xs text-[var(--text-muted)] block mb-1">负面提示词</span>
+              <textarea
+                rows={2}
+                value={negativePrompt}
+                onChange={(e) => setNegativePrompt(e.target.value)}
+                placeholder="可选负面词..."
+                className="w-full p-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular leading-relaxed focus:outline-none focus:border-[var(--accent)]"
+              />
+            </label>
+          </div>
+
+          {error && (
+            <div className="flex items-start justify-between gap-2 text-xs text-[var(--danger)]">
+              <span>{error}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onJumpToConfig();
+                }}
+                className="underline whitespace-nowrap shrink-0"
+              >
+                去配置
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="p-4 pb-safe border-t border-[var(--border-hairline)] bg-[var(--bg-canvas)] flex items-center gap-3 shrink-0">
+          <button
+            type="button"
+            onClick={() => enqueueNow(positivePrompt, negativePrompt)}
+            className="flex-1 h-12 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-medium transition-colors"
+          >
+            加入队列生图
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

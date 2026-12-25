@@ -1,0 +1,1763 @@
+import { useRef, useState } from 'react';
+import {
+  Activity,
+  ArrowDown,
+  ArrowUp,
+  Check,
+  Copy,
+  Download,
+  Plus,
+  RefreshCw,
+  Sparkles,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import { IMAGE_MODEL_PRESETS, isNaturalLanguageModel } from '../defaults';
+import {
+  buildCharacterExtractionMessages,
+  parseExtractedCharacters,
+  type ExtractedCharacterDraft,
+} from '../lib/characterExtractor';
+import { getChaptersByBook } from '../lib/db';
+import { applyReplaceRules, transformNovelText } from '../lib/textEngine';
+import type {
+  AspectPreset,
+  AuthHeaderMode,
+  Book,
+  CharacterCard,
+  ConfigSection,
+  ImageEndpoint,
+  ImageScheme,
+  OpenAiConfig,
+  PayloadFormat,
+  PromptBlock,
+  PromptMode,
+  PromptPreset,
+  PromptRole,
+  QueueTask,
+  ReplaceRule,
+} from '../types';
+
+interface ConfigViewProps {
+  section: ConfigSection;
+  onChangeSection: (section: ConfigSection) => void;
+  books: Book[];
+  activeBookId: string | null;
+  endpoints: ImageEndpoint[];
+  openaiConfig: OpenAiConfig;
+  presets: PromptPreset[];
+  schemes: ImageScheme[];
+  characters: CharacterCard[];
+  replaceRules: ReplaceRule[];
+  queueTasks: QueueTask[];
+  activePresetId: string;
+  activeSchemeId: string;
+  activeEndpointId: string;
+  onSetEndpoints: (next: ImageEndpoint[]) => void;
+  onSetOpenaiConfig: (next: OpenAiConfig) => void;
+  onSetPresets: (next: PromptPreset[]) => void;
+  onSetSchemes: (next: ImageScheme[]) => void;
+  onSetCharacters: (next: CharacterCard[]) => void;
+  onSetReplaceRules: (next: ReplaceRule[]) => void;
+  onSetActivePresetId: (id: string) => void;
+  onSetActiveSchemeId: (id: string) => void;
+  onSetActiveEndpointId: (id: string) => void;
+  onClearFinishedTasks: () => void;
+  onRetryTask: (taskId: string) => void;
+}
+
+function makeId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function downloadJson(filename: string, data: unknown) {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+const SECTION_TABS: Array<{ id: ConfigSection; label: string }> = [
+  { id: 'endpoints', label: '接口与队列' },
+  { id: 'presets', label: '提示词预设' },
+  { id: 'schemes', label: '画风方案' },
+  { id: 'characters', label: '角色卡' },
+  { id: 'rules', label: '替换净化' },
+];
+
+export function ConfigView(props: ConfigViewProps) {
+  const {
+    section,
+    onChangeSection,
+    books,
+    activeBookId,
+    endpoints,
+    openaiConfig,
+    presets,
+    schemes,
+    characters,
+    replaceRules,
+    queueTasks,
+    activePresetId,
+    activeSchemeId,
+    activeEndpointId,
+    onSetEndpoints,
+    onSetOpenaiConfig,
+    onSetPresets,
+    onSetSchemes,
+    onSetCharacters,
+    onSetReplaceRules,
+    onSetActivePresetId,
+    onSetActiveSchemeId,
+    onSetActiveEndpointId,
+    onClearFinishedTasks,
+    onRetryTask,
+  } = props;
+
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [fetchedModels, setFetchedModels] = useState<string[]>([]);
+  const [statusMessage, setStatusMessage] = useState('');
+  const [editingPresetId, setEditingPresetId] = useState(activePresetId || presets[0]?.id || '');
+  const [ruleTestInput, setRuleTestInput] = useState('这是一个【广告示例】静静地站著的测试句子。');
+  const [ruleTestBookId, setRuleTestBookId] = useState('');
+
+  // Endpoint test probe state
+  const [endpointTests, setEndpointTests] = useState<
+    Record<string, { loading: boolean; ok?: boolean; text?: string }>
+  >({});
+
+  // AI character extraction state
+  const [extractBookId, setExtractBookId] = useState(activeBookId || books[0]?.id || '');
+  const [extractScope, setExtractScope] = useState<'current' | 'first3' | 'all'>('first3');
+  const [extractLoading, setExtractLoading] = useState(false);
+  const [extractError, setExtractError] = useState('');
+  const [extractDrafts, setExtractDrafts] = useState<Array<ExtractedCharacterDraft & { selected: boolean }>>([]);
+
+  const presetImportRef = useRef<HTMLInputElement>(null);
+  const rulesImportRef = useRef<HTMLInputElement>(null);
+
+  const notify = (msg: string) => {
+    setStatusMessage(msg);
+    setTimeout(() => setStatusMessage(''), 3500);
+  };
+
+  const handleFetchModels = async () => {
+    if (!openaiConfig.baseUrl.trim()) {
+      notify('请先填写 OpenAI Base URL');
+      return;
+    }
+    setModelsLoading(true);
+    try {
+      const res = await fetch('/api/proxy/openai-models', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          baseUrl: openaiConfig.baseUrl,
+          apiKey: openaiConfig.apiKey,
+        }),
+      });
+      const data = (await res.json()) as { models?: string[]; error?: string };
+      if (!res.ok) throw new Error(data.error || '拉取失败');
+      const list = Array.from(new Set(data.models || [])).sort();
+      setFetchedModels(list);
+
+      if (list.length > 0 && !list.includes(openaiConfig.model.trim())) {
+        const nextModel = list[0];
+        onSetOpenaiConfig({ ...openaiConfig, model: nextModel });
+        notify(`已拉取 ${list.length} 个模型，并自动选用 ${nextModel}`);
+      } else {
+        notify(`已拉取 ${list.length} 个模型，可在下拉框中直接切换`);
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '拉取模型列表失败');
+    } finally {
+      setModelsLoading(false);
+    }
+  };
+
+  const handleTestEndpoint = async (ep: ImageEndpoint) => {
+    setEndpointTests((prev) => ({ ...prev, [ep.id]: { loading: true } }));
+    try {
+      const res = await fetch('/api/proxy/test-image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          endpointUrl: ep.url,
+          apiKey: ep.apiKey,
+          authHeaderMode: ep.authHeaderMode,
+          payloadFormat: ep.payloadFormat,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        status?: number;
+        latencyMs?: number;
+        hint?: string;
+        error?: string;
+      };
+      if (data.error) {
+        setEndpointTests((prev) => ({
+          ...prev,
+          [ep.id]: { loading: false, ok: false, text: data.error },
+        }));
+      } else {
+        const prefix = data.status ? `HTTP ${data.status} · ` : '';
+        const time = typeof data.latencyMs === 'number' ? ` (${data.latencyMs}ms)` : '';
+        setEndpointTests((prev) => ({
+          ...prev,
+          [ep.id]: {
+            loading: false,
+            ok: Boolean(data.ok),
+            text: `${prefix}${data.hint || '检测完成'}${time}`,
+          },
+        }));
+      }
+    } catch (err) {
+      setEndpointTests((prev) => ({
+        ...prev,
+        [ep.id]: {
+          loading: false,
+          ok: false,
+          text: err instanceof Error ? err.message : '连接测试失败',
+        },
+      }));
+    }
+  };
+
+  const handleExtractCharacters = async () => {
+    setExtractError('');
+    setExtractDrafts([]);
+    if (!openaiConfig.baseUrl.trim() || !openaiConfig.model.trim()) {
+      setExtractError('请先在“接口与队列”中配置 OpenAI Base URL 和模型名称');
+      return;
+    }
+    const targetBook = books.find((b) => b.id === (extractBookId || books[0]?.id));
+    if (!targetBook) {
+      setExtractError('请先在书架导入或选择一本小说');
+      return;
+    }
+    setExtractLoading(true);
+    try {
+      const chapters = await getChaptersByBook(targetBook.id);
+      if (chapters.length === 0) throw new Error('该小说没有可读取的章节');
+
+      let slice = chapters;
+      if (extractScope === 'current') {
+        const idx = Math.min(Math.max(0, targetBook.progress.chapterIndex), chapters.length - 1);
+        slice = [chapters[idx]];
+      } else if (extractScope === 'first3') {
+        slice = chapters.slice(0, 3);
+      }
+
+      const rawText = slice
+        .map((ch) => `【${ch.title}】\n${ch.paragraphs.join('\n')}`)
+        .join('\n\n');
+      const cleaned = transformNovelText(
+        rawText,
+        replaceRules,
+        targetBook.conversionMode,
+        targetBook.id,
+        true
+      );
+
+      const existingForBook = characters.filter((c) => !c.bookId || c.bookId === targetBook.id);
+      const messages = buildCharacterExtractionMessages({
+        text: cleaned,
+        existingCharacters: existingForBook,
+        promptMode: openaiConfig.promptMode,
+      });
+
+      const res = await fetch('/api/proxy/openai', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          baseUrl: openaiConfig.baseUrl,
+          apiKey: openaiConfig.apiKey,
+          model: openaiConfig.model,
+          messages,
+          temperature: 0.4,
+          maxTokens: 1600,
+        }),
+      });
+      const data = (await res.json()) as { content?: string; error?: string };
+      if (!res.ok) throw new Error(data.error || `提取失败 (${res.status})`);
+      const drafts = parseExtractedCharacters(data.content || '', existingForBook);
+      if (drafts.length === 0) {
+        setExtractError('未在所选章节中发现新的重要角色外观更新');
+      } else {
+        setExtractDrafts(drafts.map((d) => ({ ...d, selected: true })));
+      }
+    } catch (err) {
+      setExtractError(err instanceof Error ? err.message : '自动提取角色失败');
+    } finally {
+      setExtractLoading(false);
+    }
+  };
+
+  const handleApplyExtractedCharacters = () => {
+    const targetBookId = extractBookId || books[0]?.id;
+    const chosen = extractDrafts.filter((d) => d.selected);
+    if (chosen.length === 0) return;
+
+    let nextChars = [...characters];
+    let added = 0;
+    let updated = 0;
+
+    for (const draft of chosen) {
+      if (draft.matchedExistingId) {
+        nextChars = nextChars.map((c) => {
+          if (c.id !== draft.matchedExistingId) return c;
+          const mergedAliases = Array.from(new Set([...c.aliases, ...draft.aliases])).filter(
+            (a) => a !== c.name
+          );
+          return {
+            ...c,
+            aliases: mergedAliases,
+            appearanceTags: draft.appearanceTags,
+            note: draft.note || c.note,
+          };
+        });
+        updated += 1;
+      } else {
+        nextChars.unshift({
+          id: makeId('char'),
+          name: draft.name,
+          aliases: draft.aliases,
+          appearanceTags: draft.appearanceTags,
+          note: draft.note,
+          bookId: targetBookId,
+        });
+        added += 1;
+      }
+    }
+
+    onSetCharacters(nextChars);
+    setExtractDrafts([]);
+    notify(`角色卡已更新：新增 ${added} 位，合并更新 ${updated} 位`);
+  };
+
+  // Preset helpers
+  const activePreset = presets.find((p) => p.id === editingPresetId) || presets[0];
+
+  const updatePreset = (presetId: string, updater: (p: PromptPreset) => PromptPreset) => {
+    onSetPresets(presets.map((p) => (p.id === presetId ? updater(p) : p)));
+  };
+
+  const handleImportPresets = async (file: File) => {
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as { presets?: PromptPreset[] } | PromptPreset[] | PromptPreset;
+      const incoming = Array.isArray(parsed)
+        ? parsed
+        : 'presets' in parsed && Array.isArray(parsed.presets)
+          ? parsed.presets
+          : 'blocks' in parsed && Array.isArray(parsed.blocks)
+            ? [parsed]
+            : [];
+      if (incoming.length === 0) throw new Error('JSON 中未找到有效预设');
+      const normalized = incoming.map((p) => ({
+        ...p,
+        id: makeId('preset'),
+        blocks: p.blocks.map((b) => ({ ...b, id: makeId('blk') })),
+      }));
+      onSetPresets([...presets, ...normalized]);
+      setEditingPresetId(normalized[0].id);
+      notify(`已导入 ${normalized.length} 套提示词预设`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '导入预设失败');
+    }
+  };
+
+  const handleImportRules = async (file: File) => {
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as { rules?: ReplaceRule[] } | ReplaceRule[];
+      const incoming = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(parsed.rules)
+          ? parsed.rules
+          : [];
+      if (incoming.length === 0) throw new Error('JSON 中未找到有效规则');
+      const normalized = incoming.map((r) => ({ ...r, id: makeId('rule') }));
+      onSetReplaceRules([...replaceRules, ...normalized]);
+      notify(`已导入 ${normalized.length} 条替换规则`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '导入规则失败');
+    }
+  };
+
+  return (
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-28 lg:pb-16">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-5 border-b border-[var(--border-hairline)]">
+        <div>
+          <h1 className="font-serif-editorial text-2xl sm:text-3xl font-semibold tracking-tight">
+            配置中心
+          </h1>
+          <p className="text-sm text-[var(--text-secondary)] mt-1">
+            所有 API Key、预设、角色卡与替换规则仅保存在当前浏览器本地
+          </p>
+        </div>
+        {statusMessage && (
+          <p className="text-xs font-medium text-[var(--accent)]">{statusMessage}</p>
+        )}
+      </div>
+
+      {/* Section tabs */}
+      <div className="flex gap-1 overflow-x-auto py-4 border-b border-[var(--border-hairline)]">
+        {SECTION_TABS.map((tab) => {
+          const active = section === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => onChangeSection(tab.id)}
+              className={`min-h-[40px] px-4 rounded-lg text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                active
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* 1. Endpoints & OpenAI */}
+      {section === 'endpoints' && (
+        <div className="space-y-10 pt-6">
+          {/* OpenAI Base URL config */}
+          <section className="space-y-4">
+            <div>
+              <h2 className="text-base font-semibold">OpenAI 兼容接口（用于提炼提示词）</h2>
+              <p className="text-xs text-[var(--text-secondary)] mt-1">
+                填入你的 Base URL 后，后端代理会自动转发到 /v1/chat/completions，避免浏览器跨域拦截
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)]">
+              <label className="block sm:col-span-2">
+                <span className="text-xs text-[var(--text-muted)] block mb-1">Base URL</span>
+                <input
+                  type="url"
+                  value={openaiConfig.baseUrl}
+                  onChange={(e) => onSetOpenaiConfig({ ...openaiConfig, baseUrl: e.target.value })}
+                  placeholder="https://api.openai.com/v1"
+                  className="w-full h-11 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular focus:outline-none focus:border-[var(--accent)]"
+                />
+              </label>
+
+              <label className="block sm:col-span-2">
+                <span className="text-xs text-[var(--text-muted)] block mb-1">API Key</span>
+                <input
+                  type="password"
+                  value={openaiConfig.apiKey}
+                  onChange={(e) => onSetOpenaiConfig({ ...openaiConfig, apiKey: e.target.value })}
+                  placeholder="sk-..."
+                  autoComplete="off"
+                  className="w-full h-11 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular focus:outline-none focus:border-[var(--accent)]"
+                />
+              </label>
+
+              <div className="space-y-2">
+                <label className="block">
+                  <span className="text-xs text-[var(--text-muted)] block mb-1">模型名称</span>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={openaiConfig.model}
+                      onChange={(e) => onSetOpenaiConfig({ ...openaiConfig, model: e.target.value })}
+                      placeholder="gpt-4o-mini"
+                      className="flex-1 min-w-0 h-11 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular focus:outline-none focus:border-[var(--accent)]"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleFetchModels}
+                      disabled={modelsLoading}
+                      className="h-11 px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-xs font-medium hover:bg-[var(--bg-subtle)] whitespace-nowrap shrink-0 flex items-center gap-1"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${modelsLoading ? 'animate-spin' : ''}`} />
+                      <span>拉取</span>
+                    </button>
+                  </div>
+                </label>
+                {fetchedModels.length > 0 && (
+                  <select
+                    value={fetchedModels.includes(openaiConfig.model) ? openaiConfig.model : ''}
+                    onChange={(e) => {
+                      if (e.target.value) {
+                        onSetOpenaiConfig({ ...openaiConfig, model: e.target.value });
+                      }
+                    }}
+                    className="w-full h-10 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular"
+                  >
+                    <option value="">从已拉取的 {fetchedModels.length} 个模型中选择...</option>
+                    {fetchedModels.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              <label className="block">
+                <span className="text-xs text-[var(--text-muted)] block mb-1">默认提示词模式</span>
+                <select
+                  value={openaiConfig.promptMode}
+                  onChange={(e) =>
+                    onSetOpenaiConfig({ ...openaiConfig, promptMode: e.target.value as PromptMode })
+                  }
+                  className="w-full h-11 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
+                >
+                  <option value="tags">Danbooru 标签模式</option>
+                  <option value="natural">自然语言描述模式</option>
+                </select>
+              </label>
+
+              <label className="block">
+                <span className="text-xs text-[var(--text-muted)] block mb-1">温度 (Temperature)</span>
+                <input
+                  type="number"
+                  step="0.1"
+                  min={0}
+                  max={2}
+                  value={openaiConfig.temperature}
+                  onChange={(e) =>
+                    onSetOpenaiConfig({ ...openaiConfig, temperature: Number(e.target.value) })
+                  }
+                  className="w-full h-11 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular"
+                />
+              </label>
+
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block">
+                  <span className="text-xs text-[var(--text-muted)] block mb-1">上文段数</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={10}
+                    value={openaiConfig.contextBefore}
+                    onChange={(e) =>
+                      onSetOpenaiConfig({ ...openaiConfig, contextBefore: Number(e.target.value) })
+                    }
+                    className="w-full h-11 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-xs text-[var(--text-muted)] block mb-1">下文段数</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={10}
+                    value={openaiConfig.contextAfter}
+                    onChange={(e) =>
+                      onSetOpenaiConfig({ ...openaiConfig, contextAfter: Number(e.target.value) })
+                    }
+                    className="w-full h-11 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular"
+                  />
+                </label>
+              </div>
+
+              <label className="sm:col-span-2 flex items-center justify-between min-h-[44px] cursor-pointer pt-2 border-t border-[var(--border-hairline)]">
+                <span className="text-sm">AI 提炼完成后直接自动加入生图队列</span>
+                <input
+                  type="checkbox"
+                  checked={openaiConfig.autoGenerateAfterPrompt}
+                  onChange={(e) =>
+                    onSetOpenaiConfig({ ...openaiConfig, autoGenerateAfterPrompt: e.target.checked })
+                  }
+                  className="w-5 h-5 accent-[var(--accent)]"
+                />
+              </label>
+            </div>
+          </section>
+
+          {/* Image endpoints */}
+          <section className="space-y-4">
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <h2 className="text-base font-semibold">生图接入点（支持多站点与独立并发）</h2>
+                <p className="text-xs text-[var(--text-secondary)] mt-1">
+                  自动兼容 ZIP 压缩流、PNG/WebP/JPEG 直出及 Base64 JSON 返回格式
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const created: ImageEndpoint = {
+                    id: makeId('ep'),
+                    name: '新接入点',
+                    url: 'https://latent.moe/api/novelai/ai/generate-image',
+                    apiKey: '',
+                    authHeaderMode: 'bearer',
+                    payloadFormat: 'novelai',
+                    concurrency: 1,
+                    enabled: true,
+                  };
+                  onSetEndpoints([...endpoints, created]);
+                }}
+                className="h-10 px-3 rounded-lg bg-[var(--accent)] text-white text-xs font-medium flex items-center gap-1 whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+                <span>新增</span>
+              </button>
+            </div>
+
+            <div className="space-y-4">
+              {endpoints.map((ep) => {
+                const isDefault = activeEndpointId === ep.id;
+                const updateEp = (patch: Partial<ImageEndpoint>) => {
+                  onSetEndpoints(endpoints.map((item) => (item.id === ep.id ? { ...item, ...patch } : item)));
+                };
+                return (
+                  <div
+                    key={ep.id}
+                    className="p-5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-4"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 flex-1 min-w-[200px]">
+                        <input
+                          type="checkbox"
+                          checked={ep.enabled}
+                          onChange={(e) => updateEp({ enabled: e.target.checked })}
+                          className="w-4 h-4 accent-[var(--accent)]"
+                          aria-label="启用接入点"
+                        />
+                        <input
+                          type="text"
+                          value={ep.name}
+                          onChange={(e) => updateEp({ name: e.target.value })}
+                          className="flex-1 min-w-0 h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-medium"
+                        />
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => onSetActiveEndpointId(ep.id)}
+                          className={`min-h-[36px] px-3 rounded-lg text-xs font-medium border ${
+                            isDefault
+                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                              : 'border-[var(--border-hairline)] text-[var(--text-secondary)]'
+                          }`}
+                        >
+                          {isDefault ? '默认接入点' : '设为默认'}
+                        </button>
+                        {endpoints.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => onSetEndpoints(endpoints.filter((x) => x.id !== ep.id))}
+                            aria-label="删除接入点"
+                            className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--danger)]"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <label className="block sm:col-span-2">
+                        <span className="text-xs text-[var(--text-muted)] block mb-1">接口地址 (Endpoint URL)</span>
+                        <input
+                          type="url"
+                          value={ep.url}
+                          onChange={(e) => updateEp({ url: e.target.value })}
+                          placeholder="https://latent.moe/api/novelai/ai/generate-image"
+                          className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular"
+                        />
+                      </label>
+
+                      <label className="block sm:col-span-2">
+                        <span className="text-xs text-[var(--text-muted)] block mb-1">API Key / Persistent Token</span>
+                        <input
+                          type="password"
+                          value={ep.apiKey}
+                          onChange={(e) => updateEp({ apiKey: e.target.value })}
+                          placeholder="lat_sk_...（Latent）或 pst-...（NovelAI 官方）"
+                          autoComplete="off"
+                          className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular"
+                        />
+                      </label>
+
+                      <label className="block">
+                        <span className="text-xs text-[var(--text-muted)] block mb-1">请求体格式</span>
+                        <select
+                          value={ep.payloadFormat}
+                          onChange={(e) => {
+                            const nextFormat = e.target.value as PayloadFormat;
+                            const patch: Partial<ImageEndpoint> = { payloadFormat: nextFormat };
+                            if (ep.url.includes('latent.moe')) {
+                              patch.authHeaderMode = 'bearer';
+                              if (nextFormat === 'latent') {
+                                patch.url = 'https://latent.moe/api/generate';
+                                patch.concurrency = 1;
+                              } else if (nextFormat === 'novelai') {
+                                patch.url = 'https://latent.moe/api/novelai/ai/generate-image';
+                              }
+                            }
+                            updateEp(patch);
+                          }}
+                          className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
+                        >
+                          <option value="novelai">NovelAI 兼容格式 (/api/novelai/ai/generate-image)</option>
+                          <option value="latent">Latent 原生异步接口 (POST /api/generate)</option>
+                          <option value="simple">精简字段格式 (prompt / negative_prompt)</option>
+                          <option value="openai-images">OpenAI Images 兼容格式</option>
+                        </select>
+                      </label>
+
+                      <div className="grid grid-cols-2 gap-3">
+                        <label className="block">
+                          <span className="text-xs text-[var(--text-muted)] block mb-1">鉴权头</span>
+                          <select
+                            value={ep.url.includes('latent.moe') ? 'bearer' : ep.authHeaderMode}
+                            disabled={ep.url.includes('latent.moe')}
+                            onChange={(e) => updateEp({ authHeaderMode: e.target.value as AuthHeaderMode })}
+                            className="w-full h-10 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm disabled:opacity-70"
+                          >
+                            <option value="bearer">Bearer</option>
+                            <option value="x-api-key">x-api-key</option>
+                            <option value="raw">原始值</option>
+                          </select>
+                        </label>
+
+                        <label className="block">
+                          <span className="text-xs text-[var(--text-muted)] block mb-1">最大并发</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={6}
+                            value={ep.concurrency}
+                            onChange={(e) => updateEp({ concurrency: Number(e.target.value) || 1 })}
+                            className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular"
+                          />
+                        </label>
+                      </div>
+
+                      {ep.url.includes('latent.moe') && (
+                        <p className="sm:col-span-2 text-xs text-[var(--text-muted)] leading-relaxed bg-[var(--bg-canvas)] border border-[var(--border-hairline)] rounded-lg px-3 py-2">
+                          Latent 需在密钥页面创建 <span className="font-mono-tabular">lat_sk_...</span> 并固定使用 Bearer 认证；同时仅限 1 个任务，步数会自动调整为 4–8，尺寸映射为 928×1536 / 1536×928 / 1024×1024（CFG 固定为 1）。
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="pt-3 border-t border-[var(--border-hairline)] flex flex-wrap items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => void handleTestEndpoint(ep)}
+                        disabled={endpointTests[ep.id]?.loading}
+                        className="h-9 px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-xs font-medium hover:bg-[var(--bg-subtle)] flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                      >
+                        <Activity className={`w-3.5 h-3.5 ${endpointTests[ep.id]?.loading ? 'animate-pulse' : ''}`} />
+                        <span>{endpointTests[ep.id]?.loading ? '测试中...' : '测试连接'}</span>
+                      </button>
+                      {endpointTests[ep.id]?.text && (
+                        <p
+                          className={`text-xs break-all ${
+                            endpointTests[ep.id]?.ok ? 'text-[var(--accent)]' : 'text-[var(--danger)]'
+                          }`}
+                        >
+                          {endpointTests[ep.id]?.text}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Queue monitor */}
+          <section className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold tabular-nums">
+                生图任务队列（{queueTasks.length}）
+              </h2>
+              {queueTasks.some((t) => t.status === 'done' || t.status === 'error') && (
+                <button
+                  type="button"
+                  onClick={onClearFinishedTasks}
+                  className="text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] min-h-[36px]"
+                >
+                  清理已完成 / 失败
+                </button>
+              )}
+            </div>
+            {queueTasks.length === 0 ? (
+              <p className="text-xs text-[var(--text-muted)] py-4">暂无生图任务</p>
+            ) : (
+              <div className="divide-y divide-[var(--border-hairline)] rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)]">
+                {queueTasks.slice(0, 15).map((task) => (
+                  <div key={task.id} className="px-4 py-3 flex items-center justify-between gap-3 text-xs">
+                    <div className="min-w-0">
+                      <p className="truncate font-medium">
+                        {task.chapterTitle} · P{task.paragraphIndex + 1} · {task.endpointName}
+                      </p>
+                      <p className="text-[var(--text-muted)] truncate mt-0.5">
+                        {task.status === 'queued'
+                          ? '排队中'
+                          : task.status === 'running'
+                            ? '正在生成'
+                            : task.status === 'done'
+                              ? '已完成并归档'
+                              : `失败：${task.error}`}
+                      </p>
+                    </div>
+                    {task.status === 'error' && (
+                      <button
+                        type="button"
+                        onClick={() => onRetryTask(task.id)}
+                        className="text-[var(--accent)] font-medium shrink-0 min-h-[36px]"
+                      >
+                        重试
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* 2. Modular Prompt Presets */}
+      {section === 'presets' && (
+        <div className="space-y-6 pt-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={activePreset?.id || ''}
+                onChange={(e) => setEditingPresetId(e.target.value)}
+                className="h-11 px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-sm font-medium"
+              >
+                {presets.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+              {activePreset && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSetActivePresetId(activePreset.id);
+                    notify(`已将「${activePreset.name}」设为默认预设`);
+                  }}
+                  className={`h-11 px-3 rounded-lg border text-xs font-medium whitespace-nowrap ${
+                    activePresetId === activePreset.id
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'border-[var(--border-hairline)] text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {activePresetId === activePreset.id ? '当前默认' : '设为默认'}
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const created: PromptPreset = {
+                    id: makeId('preset'),
+                    name: `新建预设 ${presets.length + 1}`,
+                    description: '',
+                    blocks: [
+                      {
+                        id: makeId('blk'),
+                        title: '系统指令 / 前置引导',
+                        role: 'system',
+                        enabled: true,
+                        modeFilter: 'all',
+                        content: '',
+                      },
+                      {
+                        id: makeId('blk'),
+                        title: '段落与上下文',
+                        role: 'user',
+                        enabled: true,
+                        modeFilter: 'all',
+                        content: '{{characters}}\n\n{{context}}\n\n{{selection}}',
+                      },
+                    ],
+                  };
+                  onSetPresets([...presets, created]);
+                  setEditingPresetId(created.id);
+                }}
+                className="h-10 px-3 rounded-lg bg-[var(--accent)] text-white text-xs font-medium flex items-center gap-1"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>新建</span>
+              </button>
+              {activePreset && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const cloned: PromptPreset = {
+                      ...activePreset,
+                      id: makeId('preset'),
+                      name: `${activePreset.name} 副本`,
+                      blocks: activePreset.blocks.map((b) => ({ ...b, id: makeId('blk') })),
+                    };
+                    onSetPresets([...presets, cloned]);
+                    setEditingPresetId(cloned.id);
+                  }}
+                  className="h-10 px-3 rounded-lg border border-[var(--border-hairline)] text-xs font-medium flex items-center gap-1"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>复制</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => presetImportRef.current?.click()}
+                className="h-10 px-3 rounded-lg border border-[var(--border-hairline)] text-xs font-medium flex items-center gap-1"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>导入</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => downloadJson('inkframe-presets.json', { version: 1, presets })}
+                className="h-10 px-3 rounded-lg border border-[var(--border-hairline)] text-xs font-medium flex items-center gap-1"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>导出</span>
+              </button>
+              <input
+                ref={presetImportRef}
+                type="file"
+                accept=".json,application/json"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) void handleImportPresets(file);
+                  e.target.value = '';
+                }}
+              />
+            </div>
+          </div>
+
+          {activePreset && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)]">
+                <label className="block">
+                  <span className="text-xs text-[var(--text-muted)] block mb-1">预设名称</span>
+                  <input
+                    type="text"
+                    value={activePreset.name}
+                    onChange={(e) =>
+                      updatePreset(activePreset.id, (p) => ({ ...p, name: e.target.value }))
+                    }
+                    className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
+                  />
+                </label>
+                <div className="flex items-end gap-2">
+                  <label className="block flex-1">
+                    <span className="text-xs text-[var(--text-muted)] block mb-1">备注说明</span>
+                    <input
+                      type="text"
+                      value={activePreset.description}
+                      onChange={(e) =>
+                        updatePreset(activePreset.id, (p) => ({ ...p, description: e.target.value }))
+                      }
+                      className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
+                    />
+                  </label>
+                  {presets.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const rest = presets.filter((p) => p.id !== activePreset.id);
+                        onSetPresets(rest);
+                        setEditingPresetId(rest[0].id);
+                      }}
+                      aria-label="删除预设"
+                      className="h-10 w-10 flex items-center justify-center rounded-lg border border-[var(--border-hairline)] text-[var(--text-muted)] hover:text-[var(--danger)]"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+                可用变量占位符：
+                <span className="font-mono-tabular text-[var(--text-secondary)]">
+                  {' {{selection}}'} 选中段落 · {'{{context}}'} 前后文 · {'{{characters}}'} 匹配角色卡 · {'{{style}}'} 画风方案 · {'{{mode}}'} 提示词模式
+                </span>
+              </p>
+
+              <div className="space-y-3">
+                {activePreset.blocks.map((block, idx) => {
+                  const updateBlock = (patch: Partial<PromptBlock>) => {
+                    updatePreset(activePreset.id, (p) => ({
+                      ...p,
+                      blocks: p.blocks.map((b) => (b.id === block.id ? { ...b, ...patch } : b)),
+                    }));
+                  };
+                  const moveBlock = (dir: -1 | 1) => {
+                    const nextIdx = idx + dir;
+                    if (nextIdx < 0 || nextIdx >= activePreset.blocks.length) return;
+                    updatePreset(activePreset.id, (p) => {
+                      const arr = [...p.blocks];
+                      const [item] = arr.splice(idx, 1);
+                      arr.splice(nextIdx, 0, item);
+                      return { ...p, blocks: arr };
+                    });
+                  };
+                  return (
+                    <div
+                      key={block.id}
+                      className={`p-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-3 ${
+                        block.enabled ? '' : 'opacity-60'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={block.enabled}
+                          onChange={(e) => updateBlock({ enabled: e.target.checked })}
+                          className="w-4 h-4 accent-[var(--accent)]"
+                          aria-label="启用条目"
+                        />
+                        <input
+                          type="text"
+                          value={block.title}
+                          onChange={(e) => updateBlock({ title: e.target.value })}
+                          className="flex-1 min-w-[140px] h-9 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-medium"
+                        />
+                        <select
+                          value={block.role}
+                          onChange={(e) => updateBlock({ role: e.target.value as PromptRole })}
+                          className="h-9 px-2 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular"
+                        >
+                          <option value="system">system</option>
+                          <option value="user">user</option>
+                          <option value="assistant">assistant</option>
+                        </select>
+                        <select
+                          value={block.modeFilter}
+                          onChange={(e) =>
+                            updateBlock({ modeFilter: e.target.value as 'all' | PromptMode })
+                          }
+                          className="h-9 px-2 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
+                        >
+                          <option value="all">全部模式</option>
+                          <option value="tags">仅 Tag 模式</option>
+                          <option value="natural">仅自然语言</option>
+                        </select>
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => moveBlock(-1)}
+                            disabled={idx === 0}
+                            aria-label="上移"
+                            className="w-8 h-8 flex items-center justify-center rounded-md hover:bg-[var(--bg-subtle)] disabled:opacity-30"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => moveBlock(1)}
+                            disabled={idx === activePreset.blocks.length - 1}
+                            aria-label="下移"
+                            className="w-8 h-8 flex items-center justify-center rounded-md hover:bg-[var(--bg-subtle)] disabled:opacity-30"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updatePreset(activePreset.id, (p) => ({
+                                ...p,
+                                blocks: p.blocks.filter((b) => b.id !== block.id),
+                              }))
+                            }
+                            aria-label="删除条目"
+                            className="w-8 h-8 flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--danger)]"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                      <textarea
+                        rows={4}
+                        value={block.content}
+                        onChange={(e) => updateBlock({ content: e.target.value })}
+                        placeholder="在此编写该条目的系统提示词、前置指令、生图规范或尾注约束..."
+                        className="w-full p-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs leading-relaxed focus:outline-none focus:border-[var(--accent)]"
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={() =>
+                  updatePreset(activePreset.id, (p) => ({
+                    ...p,
+                    blocks: [
+                      ...p.blocks,
+                      {
+                        id: makeId('blk'),
+                        title: '自定义指令块',
+                        role: 'system',
+                        content: '',
+                        enabled: true,
+                        modeFilter: 'all',
+                      },
+                    ],
+                  }))
+                }
+                className="w-full h-11 rounded-xl border border-dashed border-[var(--border-hairline)] text-sm text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors flex items-center justify-center gap-1.5"
+              >
+                <Plus className="w-4 h-4" />
+                <span>添加预设条目</span>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 3. Image Schemes */}
+      {section === 'schemes' && (
+        <div className="space-y-4 pt-6">
+          <div className="flex items-center justify-between gap-4">
+            <p className="text-sm text-[var(--text-secondary)]">
+              将模型、画师串/质量词、负面词、采样参数与画幅打包成方案，按小说一键切换
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                const created: ImageScheme = {
+                  id: makeId('scheme'),
+                  name: '新画风方案',
+                  model: 'nai-diffusion-4-5-full',
+                  sampler: 'k_euler_ancestral',
+                  steps: 28,
+                  scale: 5.5,
+                  noiseSchedule: 'karras',
+                  aspect: 'portrait',
+                  width: 832,
+                  height: 1216,
+                  prefixPrompt: '',
+                  suffixPrompt: 'best quality, amazing quality, very aesthetic',
+                  negativePrompt: 'lowres, worst quality, text, watermark, signature',
+                  endpointId: endpoints[0]?.id,
+                };
+                onSetSchemes([...schemes, created]);
+              }}
+              className="h-10 px-3 rounded-lg bg-[var(--accent)] text-white text-xs font-medium flex items-center gap-1 whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              <span>新增方案</span>
+            </button>
+          </div>
+
+          <div className="space-y-4">
+            {schemes.map((scheme) => {
+              const updateScheme = (patch: Partial<ImageScheme>) => {
+                onSetSchemes(schemes.map((s) => (s.id === scheme.id ? { ...s, ...patch } : s)));
+              };
+              const isDefault = activeSchemeId === scheme.id;
+              return (
+                <div
+                  key={scheme.id}
+                  className="p-5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <input
+                      type="text"
+                      value={scheme.name}
+                      onChange={(e) => updateScheme({ name: e.target.value })}
+                      className="flex-1 min-w-[180px] h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-medium"
+                    />
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onSetActiveSchemeId(scheme.id)}
+                        className={`min-h-[36px] px-3 rounded-lg text-xs font-medium border ${
+                          isDefault
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                            : 'border-[var(--border-hairline)] text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        {isDefault ? '默认方案' : '设为默认'}
+                      </button>
+                      {schemes.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => onSetSchemes(schemes.filter((s) => s.id !== scheme.id))}
+                          aria-label="删除方案"
+                          className="min-w-[36px] min-h-[36px] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--danger)]"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-2">
+                      <label className="block">
+                        <span className="text-xs text-[var(--text-muted)] block mb-1">选择模型</span>
+                        <select
+                          value={
+                            IMAGE_MODEL_PRESETS.some((m) => m.id === scheme.model)
+                              ? scheme.model
+                              : '__custom__'
+                          }
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (val === '__custom__') return;
+                            const presetMeta = IMAGE_MODEL_PRESETS.find((m) => m.id === val);
+                            updateScheme({
+                              model: val,
+                              preferredPromptMode: presetMeta?.recommendedMode || (isNaturalLanguageModel(val) ? 'natural' : 'tags'),
+                            });
+                          }}
+                          className="w-full h-10 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
+                        >
+                          {IMAGE_MODEL_PRESETS.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.label}
+                            </option>
+                          ))}
+                          <option value="__custom__">自定义模型名称</option>
+                        </select>
+                      </label>
+                      <input
+                        type="text"
+                        value={scheme.model}
+                        onChange={(e) => {
+                          const nextModel = e.target.value;
+                          updateScheme({
+                            model: nextModel,
+                            ...(isNaturalLanguageModel(nextModel) ? { preferredPromptMode: 'natural' as PromptMode } : {}),
+                          });
+                        }}
+                        placeholder="可手动填写中转站或自定义模型 ID"
+                        className="w-full h-9 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <label className="block">
+                        <span className="text-xs text-[var(--text-muted)] block mb-1">适配提示词风格</span>
+                        <select
+                          value={
+                            scheme.preferredPromptMode ||
+                            (isNaturalLanguageModel(scheme.model) ? 'natural' : 'tags')
+                          }
+                          onChange={(e) =>
+                            updateScheme({ preferredPromptMode: e.target.value as PromptMode })
+                          }
+                          className="w-full h-10 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
+                        >
+                          <option value="tags">Tag 标签（NAI 4.5 / V3）</option>
+                          <option value="natural">自然语言（NAI 5 推荐）</option>
+                        </select>
+                      </label>
+
+                      <label className="block">
+                        <span className="text-xs text-[var(--text-muted)] block mb-1">默认画幅</span>
+                        <select
+                          value={scheme.aspect}
+                          onChange={(e) => updateScheme({ aspect: e.target.value as AspectPreset })}
+                          className="w-full h-10 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
+                        >
+                          <option value="portrait">竖屏 (832×1216)</option>
+                          <option value="landscape">横屏 (1216×832)</option>
+                          <option value="square">方图 (1024×1024)</option>
+                          <option value="auto">由 AI 自动建议</option>
+                        </select>
+                      </label>
+
+                      <label className="block col-span-2">
+                        <span className="text-xs text-[var(--text-muted)] block mb-1">采样器</span>
+                        <input
+                          type="text"
+                          value={scheme.sampler}
+                          onChange={(e) => updateScheme({ sampler: e.target.value })}
+                          className="w-full h-9 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular"
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-3">
+                    <label className="block">
+                      <span className="text-xs text-[var(--text-muted)] block mb-1">步数</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={50}
+                        value={scheme.steps}
+                        onChange={(e) => updateScheme({ steps: Number(e.target.value) || 28 })}
+                        className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="text-xs text-[var(--text-muted)] block mb-1">CFG / Scale</span>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min={0}
+                        max={20}
+                        value={scheme.scale}
+                        onChange={(e) => updateScheme({ scale: Number(e.target.value) || 5.5 })}
+                        className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="text-xs text-[var(--text-muted)] block mb-1">绑定接入点</span>
+                      <select
+                        value={scheme.endpointId || ''}
+                        onChange={(e) => updateScheme({ endpointId: e.target.value || undefined })}
+                        className="w-full h-10 px-2 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
+                      >
+                        <option value="">跟随默认</option>
+                        {endpoints.map((ep) => (
+                          <option key={ep.id} value={ep.id}>
+                            {ep.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+
+                  <label className="block">
+                    <span className="text-xs text-[var(--text-muted)] block mb-1">前置词 / 画师串</span>
+                    <input
+                      type="text"
+                      value={scheme.prefixPrompt}
+                      onChange={(e) => updateScheme({ prefixPrompt: e.target.value })}
+                      placeholder="例如：artist:xxx, year 2024"
+                      className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-xs text-[var(--text-muted)] block mb-1">后置质量词</span>
+                    <input
+                      type="text"
+                      value={scheme.suffixPrompt}
+                      onChange={(e) => updateScheme({ suffixPrompt: e.target.value })}
+                      className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-xs text-[var(--text-muted)] block mb-1">默认负面词</span>
+                    <textarea
+                      rows={2}
+                      value={scheme.negativePrompt}
+                      onChange={(e) => updateScheme({ negativePrompt: e.target.value })}
+                      className="w-full p-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular"
+                    />
+                  </label>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* 4. Character Cards */}
+      {section === 'characters' && (
+        <div className="space-y-4 pt-6">
+          <div className="flex items-center justify-between gap-4">
+            <p className="text-sm text-[var(--text-secondary)]">
+              设定角色外貌与服装标签后，选段时自动匹配注入，减少多张插画间“换脸”，同时用于图库按角色筛选
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                onSetCharacters([
+                  {
+                    id: makeId('char'),
+                    name: '新角色',
+                    aliases: [],
+                    appearanceTags: '1girl, ',
+                    bookId: books[0]?.id,
+                  },
+                  ...characters,
+                ]);
+              }}
+              className="h-10 px-3 rounded-lg bg-[var(--accent)] text-white text-xs font-medium flex items-center gap-1 whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              <span>新增角色</span>
+            </button>
+          </div>
+
+          {/* AI Auto-Extract / Update Characters */}
+          <div className="p-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold">AI 自动提取 / 更新角色卡</h3>
+                <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                  扫描小说正文并合并到已有角色档案，预览确认后才会保存
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={extractBookId || books[0]?.id || ''}
+                  onChange={(e) => setExtractBookId(e.target.value)}
+                  className="h-9 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
+                >
+                  {books.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.title}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={extractScope}
+                  onChange={(e) => setExtractScope(e.target.value as 'current' | 'first3' | 'all')}
+                  className="h-9 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
+                >
+                  <option value="current">当前阅读章</option>
+                  <option value="first3">前 3 章</option>
+                  <option value="all">全书（前 1.2 万字）</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => void handleExtractCharacters()}
+                  disabled={extractLoading || books.length === 0}
+                  className="h-9 px-3 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-medium flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>{extractLoading ? '正在扫描...' : '开始提取'}</span>
+                </button>
+              </div>
+            </div>
+
+            {extractError && (
+              <p className="text-xs text-[var(--danger)]">{extractError}</p>
+            )}
+
+            {extractDrafts.length > 0 && (
+              <div className="space-y-2.5 pt-2 border-t border-[var(--border-hairline)]">
+                {extractDrafts.map((draft, idx) => (
+                  <label
+                    key={`${draft.name}-${idx}`}
+                    className="flex items-start gap-2.5 p-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] cursor-pointer text-xs"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={draft.selected}
+                      onChange={(e) =>
+                        setExtractDrafts((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, selected: e.target.checked } : item))
+                        )
+                      }
+                      className="mt-0.5 w-4 h-4 accent-[var(--accent)] shrink-0"
+                    />
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <p className="font-medium text-[var(--text-primary)]">
+                        {draft.name}
+                        <span className="ml-2 font-normal text-[var(--accent)]">
+                          {draft.matchedExistingId ? '合并更新已有角色' : '新增角色'}
+                        </span>
+                        {draft.aliases.length > 0 && (
+                          <span className="ml-2 font-normal text-[var(--text-muted)]">
+                            别名：{draft.aliases.join(' / ')}
+                          </span>
+                        )}
+                      </p>
+                      <p className="font-mono-tabular text-[var(--text-secondary)] break-words">
+                        {draft.appearanceTags}
+                      </p>
+                      {draft.note && (
+                        <p className="text-[var(--text-muted)]">{draft.note}</p>
+                      )}
+                    </div>
+                  </label>
+                ))}
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setExtractDrafts([])}
+                    className="h-9 px-3 rounded-lg border border-[var(--border-hairline)] text-xs text-[var(--text-secondary)]"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleApplyExtractedCharacters}
+                    className="h-9 px-4 rounded-lg bg-[var(--accent)] text-white text-xs font-medium flex items-center gap-1"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>应用所选（{extractDrafts.filter((d) => d.selected).length}）</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-3">
+            {characters.map((char) => {
+              const updateChar = (patch: Partial<CharacterCard>) => {
+                onSetCharacters(characters.map((c) => (c.id === char.id ? { ...c, ...patch } : c)));
+              };
+              return (
+                <div
+                  key={char.id}
+                  className="p-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-3"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <label className="block">
+                      <span className="text-xs text-[var(--text-muted)] block mb-1">角色名</span>
+                      <input
+                        type="text"
+                        value={char.name}
+                        onChange={(e) => updateChar({ name: e.target.value })}
+                        className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-medium"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="text-xs text-[var(--text-muted)] block mb-1">别名（逗号分隔）</span>
+                      <input
+                        type="text"
+                        value={char.aliases.join(', ')}
+                        onChange={(e) =>
+                          updateChar({
+                            aliases: e.target.value
+                              .split(/[,，]/)
+                              .map((s) => s.trim())
+                              .filter(Boolean),
+                          })
+                        }
+                        className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
+                      />
+                    </label>
+                    <div className="flex items-end gap-2">
+                      <label className="block flex-1">
+                        <span className="text-xs text-[var(--text-muted)] block mb-1">所属小说</span>
+                        <select
+                          value={char.bookId || ''}
+                          onChange={(e) => updateChar({ bookId: e.target.value || undefined })}
+                          className="w-full h-10 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
+                        >
+                          <option value="">全局通用</option>
+                          {books.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              {b.title}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => onSetCharacters(characters.filter((c) => c.id !== char.id))}
+                        aria-label="删除角色"
+                        className="h-10 w-10 flex items-center justify-center rounded-lg border border-[var(--border-hairline)] text-[var(--text-muted)] hover:text-[var(--danger)]"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                  <label className="block">
+                    <span className="text-xs text-[var(--text-muted)] block mb-1">固定外貌与服饰标签</span>
+                    <textarea
+                      rows={2}
+                      value={char.appearanceTags}
+                      onChange={(e) => updateChar({ appearanceTags: e.target.value })}
+                      className="w-full p-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular"
+                    />
+                  </label>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* 5. Replace & Purify Rules */}
+      {section === 'rules' && (
+        <div className="space-y-5 pt-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-sm text-[var(--text-secondary)]">
+              无损批量修正错别字或清理广告词，关闭或删除规则即可随时恢复原文
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  onSetReplaceRules([
+                    {
+                      id: makeId('rule'),
+                      name: '新替换规则',
+                      pattern: '',
+                      replacement: '',
+                      isRegex: false,
+                      enabled: true,
+                      applyToPrompt: true,
+                    },
+                    ...replaceRules,
+                  ])
+                }
+                className="h-10 px-3 rounded-lg bg-[var(--accent)] text-white text-xs font-medium flex items-center gap-1"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>新增规则</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => rulesImportRef.current?.click()}
+                className="h-10 px-3 rounded-lg border border-[var(--border-hairline)] text-xs font-medium flex items-center gap-1"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>导入</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => downloadJson('inkframe-replace-rules.json', { rules: replaceRules })}
+                className="h-10 px-3 rounded-lg border border-[var(--border-hairline)] text-xs font-medium flex items-center gap-1"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>导出</span>
+              </button>
+              <input
+                ref={rulesImportRef}
+                type="file"
+                accept=".json,application/json"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) void handleImportRules(file);
+                  e.target.value = '';
+                }}
+              />
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            {replaceRules.map((rule) => {
+              const updateRule = (patch: Partial<ReplaceRule>) => {
+                onSetReplaceRules(replaceRules.map((r) => (r.id === rule.id ? { ...r, ...patch } : r)));
+              };
+              return (
+                <div
+                  key={rule.id}
+                  className={`p-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-3 ${
+                    rule.enabled ? '' : 'opacity-65'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={rule.enabled}
+                      onChange={(e) => updateRule({ enabled: e.target.checked })}
+                      className="w-4 h-4 accent-[var(--accent)]"
+                      aria-label="启用规则"
+                    />
+                    <input
+                      type="text"
+                      value={rule.name}
+                      onChange={(e) => updateRule({ name: e.target.value })}
+                      placeholder="规则名称"
+                      className="flex-1 min-w-[140px] h-9 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-medium"
+                    />
+                    <select
+                      value={rule.bookId || ''}
+                      onChange={(e) => updateRule({ bookId: e.target.value || undefined })}
+                      className="h-9 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
+                    >
+                      <option value="">全部小说</option>
+                      {books.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.title}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => onSetReplaceRules(replaceRules.filter((r) => r.id !== rule.id))}
+                      aria-label="删除规则"
+                      className="w-9 h-9 flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--danger)]"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <input
+                      type="text"
+                      value={rule.pattern}
+                      onChange={(e) => updateRule({ pattern: e.target.value })}
+                      placeholder="查找文本或正则表达式"
+                      className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular"
+                    />
+                    <input
+                      type="text"
+                      value={rule.replacement}
+                      onChange={(e) => updateRule({ replacement: e.target.value })}
+                      placeholder="替换为（留空表示删除）"
+                      className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-5 text-xs text-[var(--text-secondary)]">
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={rule.isRegex}
+                        onChange={(e) => updateRule({ isRegex: e.target.checked })}
+                        className="accent-[var(--accent)]"
+                      />
+                      <span>正则表达式</span>
+                    </label>
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={rule.applyToPrompt}
+                        onChange={(e) => updateRule({ applyToPrompt: e.target.checked })}
+                        className="accent-[var(--accent)]"
+                      />
+                      <span>同步用于 AI 提示词提炼</span>
+                    </label>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Live test bench */}
+          <div className="p-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-xs font-medium text-[var(--text-secondary)]">规则效果实时测试</span>
+              <select
+                value={ruleTestBookId}
+                onChange={(e) => setRuleTestBookId(e.target.value)}
+                className="h-8 px-2 rounded-md bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
+              >
+                <option value="">仅全局规则</option>
+                {books.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    含《{b.title}》规则
+                  </option>
+                ))}
+              </select>
+            </div>
+            <input
+              type="text"
+              value={ruleTestInput}
+              onChange={(e) => setRuleTestInput(e.target.value)}
+              className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
+            />
+            <p className="text-sm text-[var(--text-primary)] bg-[var(--bg-canvas)] px-3 py-2.5 rounded-lg border border-[var(--border-hairline)]">
+              {applyReplaceRules(ruleTestInput, replaceRules, ruleTestBookId || '__global__', false)}
+            </p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,192 @@
+export type AppTab = 'shelf' | 'reader' | 'gallery' | 'config';
+export type ConfigSection = 'endpoints' | 'presets' | 'schemes' | 'characters' | 'rules';
+export type ReaderTheme = 'paper' | 'parchment' | 'sage' | 'night';
+export type ConversionMode = 'none' | 't2s' | 'tw2sp' | 's2t' | 's2twp';
+export type PromptMode = 'tags' | 'natural';
+export type AspectPreset = 'portrait' | 'landscape' | 'square' | 'auto';
+export type AuthHeaderMode = 'bearer' | 'x-api-key' | 'raw';
+export type PayloadFormat = 'novelai' | 'latent' | 'simple' | 'openai-images';
+export type PromptRole = 'system' | 'user' | 'assistant';
+
+export interface Book {
+  id: string;
+  title: string;
+  author: string;
+  format: 'txt' | 'epub';
+  coverDataUrl?: string;
+  chapterCount: number;
+  totalChars: number;
+  createdAt: number;
+  lastReadAt: number;
+  progress: {
+    chapterIndex: number;
+    paragraphIndex: number;
+  };
+  conversionMode: ConversionMode;
+  defaultSchemeId?: string;
+  defaultPresetId?: string;
+  encoding?: string;
+}
+
+export interface Chapter {
+  id: string;
+  bookId: string;
+  index: number;
+  title: string;
+  paragraphs: string[];
+}
+
+export interface IllustrationRecipe {
+  positivePrompt: string;
+  negativePrompt: string;
+  rawSelection: string;
+  contextSnippet?: string;
+  model: string;
+  endpointName: string;
+  schemeName: string;
+  sampler: string;
+  steps: number;
+  scale: number;
+  width: number;
+  height: number;
+  seed: number;
+  promptMode: PromptMode;
+  presetName?: string;
+}
+
+export interface Illustration {
+  id: string;
+  bookId: string;
+  chapterId: string;
+  chapterIndex: number;
+  chapterTitle: string;
+  paragraphIndex: number;
+  characterIds: string[];
+  imageDataUrl: string;
+  createdAt: number;
+  recipe: IllustrationRecipe;
+}
+
+export interface ImageEndpoint {
+  id: string;
+  name: string;
+  url: string;
+  apiKey: string;
+  authHeaderMode: AuthHeaderMode;
+  payloadFormat: PayloadFormat;
+  concurrency: number;
+  enabled: boolean;
+}
+
+export interface OpenAiConfig {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  temperature: number;
+  maxTokens: number;
+  contextBefore: number;
+  contextAfter: number;
+  promptMode: PromptMode;
+  autoGenerateAfterPrompt: boolean;
+}
+
+export interface PromptBlock {
+  id: string;
+  title: string;
+  role: PromptRole;
+  content: string;
+  enabled: boolean;
+  modeFilter: 'all' | PromptMode;
+  isSystemNote?: boolean;
+}
+
+export interface PromptPreset {
+  id: string;
+  name: string;
+  description: string;
+  blocks: PromptBlock[];
+}
+
+export interface ImageScheme {
+  id: string;
+  name: string;
+  model: string;
+  sampler: string;
+  steps: number;
+  scale: number;
+  noiseSchedule: string;
+  aspect: AspectPreset;
+  width: number;
+  height: number;
+  prefixPrompt: string;
+  suffixPrompt: string;
+  negativePrompt: string;
+  endpointId?: string;
+  preferredPromptMode?: PromptMode;
+}
+
+export interface CharacterCard {
+  id: string;
+  name: string;
+  aliases: string[];
+  appearanceTags: string;
+  bookId?: string; // undefined = global
+  note?: string;
+}
+
+export interface ReplaceRule {
+  id: string;
+  name: string;
+  pattern: string;
+  replacement: string;
+  isRegex: boolean;
+  enabled: boolean;
+  bookId?: string; // undefined = global
+  applyToPrompt: boolean;
+}
+
+export interface ReaderSettings {
+  theme: ReaderTheme;
+  fontSize: number;
+  lineHeight: number;
+  paragraphGap: number;
+  maxWidth: number;
+  uiDark: boolean;
+  collapseImages: boolean;
+}
+
+export interface QueueTask {
+  id: string;
+  status: 'queued' | 'running' | 'done' | 'error';
+  bookId: string;
+  chapterId: string;
+  chapterIndex: number;
+  chapterTitle: string;
+  paragraphIndex: number;
+  endpointId: string;
+  endpointName: string;
+  characterIds: string[];
+  positivePrompt: string;
+  negativePrompt: string;
+  schemeName: string;
+  model: string;
+  sampler: string;
+  steps: number;
+  scale: number;
+  width: number;
+  height: number;
+  noiseSchedule: string;
+  seed?: number;
+  rawSelection: string;
+  contextSnippet?: string;
+  promptMode: PromptMode;
+  presetName?: string;
+  error?: string;
+  createdAt: number;
+  resultId?: string;
+}
+
+export interface ExportPresetBundle {
+  version: 1;
+  presets: PromptPreset[];
+}
