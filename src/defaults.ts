@@ -21,6 +21,16 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   pageTurnMode: 'scroll',
   fontFamily: 'serif',
   horizontalPadding: 22,
+  autoGenEnabled: false,
+  autoGenChapter: true,
+  autoGenChapterCount: 1,
+  autoGenPageIntervalEnabled: false,
+  autoGenPageInterval: 5,
+  autoGenFocus: 'female',
+  autoGenCustomFocus: '',
+  bgImageDataUrl: '',
+  bgImageOpacity: 0.72,
+  bgImageTextTone: 'auto',
 };
 
 export const DEFAULT_OPENAI_CONFIG: OpenAiConfig = {

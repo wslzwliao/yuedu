@@ -416,17 +416,32 @@ export default function App() {
           illustrations={illustrations}
           replaceRules={replaceRules}
           readerSettings={readerSettings}
+          endpoints={endpoints}
+          openaiConfig={openaiConfig}
+          characters={characters}
           schemes={schemes}
           presets={presets}
+          activePresetId={activePresetId}
+          activeSchemeId={activeSchemeId}
+          activeEndpointId={activeEndpointId}
           queueTasks={queueTasks}
           focusParagraphIndex={focusParagraphIndex}
           onFocusHandled={() => setFocusParagraphIndex(null)}
           onUpdateProgress={handleUpdateProgress}
           onUpdateBook={(patch) => activeBookId && handleUpdateBook(activeBookId, patch)}
           onUpdateReaderSettings={persistReaderSettings}
-          onOpenParagraphSheet={(chapter, paragraphIndex) => {
+          onOpenParagraphSheet={(chapter, paragraphIndex, initialSelectedText, autoExtract) => {
             if (!activeBook) return;
-            setParagraphTarget({ book: activeBook, chapter, paragraphIndex });
+            setParagraphTarget({
+              book: activeBook,
+              chapter,
+              paragraphIndex,
+              initialSelectedText,
+              autoExtract,
+            });
+          }}
+          onEnqueueImage={(payload) => {
+            imageQueue.enqueue(payload);
           }}
           onOpenLightbox={(ill) => setLightboxIll(ill)}
           onDeleteIllustration={(id) => void handleDeleteIllustration(id)}

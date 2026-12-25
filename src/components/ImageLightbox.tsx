@@ -61,9 +61,11 @@ export function ImageLightbox({
     .filter(Boolean);
 
   const handleDownload = () => {
+    const mimeMatch = illustration.imageDataUrl.match(/^data:image\/([a-zA-Z0-9.+-]+)/);
+    const ext = mimeMatch?.[1] === 'jpeg' ? 'jpg' : mimeMatch?.[1] || 'png';
     const a = document.createElement('a');
     a.href = illustration.imageDataUrl;
-    a.download = `${bookTitle || 'illustration'}-ch${illustration.chapterIndex + 1}-p${illustration.paragraphIndex + 1}.png`;
+    a.download = `${bookTitle || 'illustration'}-ch${illustration.chapterIndex + 1}-p${illustration.paragraphIndex + 1}.${ext}`;
     a.click();
   };
 

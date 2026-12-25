@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, Replace, Sparkles, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, ChevronUp, Loader2, Replace, Sparkles, X } from 'lucide-react';
 import {
   combineFullPrompt,
   compilePresetMessages,
@@ -26,6 +26,8 @@ export interface ParagraphTarget {
   book: Book;
   chapter: Chapter;
   paragraphIndex: number;
+  initialSelectedText?: string;
+  autoExtract?: boolean;
   initialPositivePrompt?: string;
   initialNegativePrompt?: string;
   initialCharacterIds?: string[];
@@ -100,15 +102,18 @@ export function PromptActionSheet({
   const [seedInput, setSeedInput] = useState('');
   const [thinking, setThinking] = useState('');
   const [showMessagesPreview, setShowMessagesPreview] = useState(false);
+  const [selectionText, setSelectionText] = useState('');
+  const [readyTargetKey, setReadyTargetKey] = useState<string | null>(null);
   const [llmLoading, setLlmLoading] = useState(false);
   const [error, setError] = useState('');
+  const autoExtractKeyRef = useRef<string | null>(null);
 
   const availableCharacters = useMemo(() => {
     if (!target) return [];
     return characters.filter((c) => !c.bookId || c.bookId === target.book.id);
   }, [characters, target]);
 
-  const rawSelection = target
+  const fullParagraphText = target
     ? transformNovelText(
         target.chapter.paragraphs[target.paragraphIndex] || '',
         replaceRules,
@@ -117,6 +122,12 @@ export function PromptActionSheet({
         true
       )
     : '';
+
+  const rawSelection = selectionText.trim() || fullParagraphText;
+
+  const targetKey = target
+    ? `${target.book.id}:${target.chapter.id}:${target.paragraphIndex}:${target.initialSelectedText || ''}:${target.initialPositivePrompt || ''}:${target.autoExtract ? '1' : '0'}`
+    : null;
 
   const contextSnippet = useMemo(() => {
     if (!target) return '';
@@ -141,11 +152,18 @@ export function PromptActionSheet({
   }, [target, openaiConfig.contextBefore, openaiConfig.contextAfter, replaceRules]);
 
   useEffect(() => {
-    if (!target) return;
-    setPresetId(target.book.defaultPresetId || defaultPresetId || presets[0]?.id || '');
+    if (!target || !targetKey) {
+      setReadyTargetKey(null);
+      autoExtractKeyRef.current = null;
+      return;
+    }
+    const nextPresetId = target.book.defaultPresetId || defaultPresetId || presets[0]?.id || '';
     const initialSchemeId = target.book.defaultSchemeId || defaultSchemeId || schemes[0]?.id || '';
-    setSchemeId(initialSchemeId);
     const matchedScheme = schemes.find((s) => s.id === initialSchemeId);
+    const nextSelection = (target.initialSelectedText || '').trim() || fullParagraphText;
+
+    setPresetId(nextPresetId);
+    setSchemeId(initialSchemeId);
     setEndpointId(
       matchedScheme?.endpointId || defaultEndpointId || endpoints[0]?.id || ''
     );
@@ -155,6 +173,7 @@ export function PromptActionSheet({
           ? 'natural'
           : openaiConfig.promptMode)
     );
+    setSelectionText(nextSelection);
     setPositivePrompt(target.initialPositivePrompt || '');
     setNegativePrompt(target.initialNegativePrompt || matchedScheme?.negativePrompt || '');
     setAspectOverride('scheme');
@@ -167,16 +186,15 @@ export function PromptActionSheet({
       setSelectedCharIds(target.initialCharacterIds);
     } else {
       const matched = matchCharactersInText(
-        `${rawSelection}\n${contextSnippet}`,
+        `${nextSelection}\n${contextSnippet}`,
         characters,
         target.book.id
       );
       setSelectedCharIds(matched.map((c) => c.id));
     }
+    setReadyTargetKey(targetKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [target?.book.id, target?.chapter.id, target?.paragraphIndex, target?.initialPositivePrompt]);
-
-  if (!target) return null;
+  }, [targetKey]);
 
   const activePreset = presets.find((p) => p.id === presetId) || presets[0];
   const activeScheme = schemes.find((s) => s.id === schemeId) || schemes[0];
@@ -185,82 +203,104 @@ export function PromptActionSheet({
     endpoints.find((e) => e.enabled) ||
     endpoints[0];
 
-  const chosenCharacters = availableCharacters.filter((c) => selectedCharIds.includes(c.id));
+  const chosenCharacters = useMemo(
+    () => availableCharacters.filter((c) => selectedCharIds.includes(c.id)),
+    [availableCharacters, selectedCharIds]
+  );
 
-  const compiledMessages =
-    activePreset && activeScheme
-      ? compilePresetMessages({
-          preset: activePreset,
-          promptMode,
-          selection: rawSelection,
-          context: contextSnippet,
-          matchedCharacters: chosenCharacters,
-          scheme: activeScheme,
-        })
-      : [];
+  const compiledMessages = useMemo(
+    () =>
+      activePreset && activeScheme && target
+        ? compilePresetMessages({
+            preset: activePreset,
+            promptMode,
+            selection: rawSelection,
+            context: contextSnippet,
+            matchedCharacters: chosenCharacters,
+            scheme: activeScheme,
+          })
+        : [],
+    [activePreset, activeScheme, target, promptMode, rawSelection, contextSnippet, chosenCharacters]
+  );
 
-  const toggleCharacter = (id: string) => {
-    setSelectedCharIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
-  };
+  const enqueueNow = useCallback(
+    (posText: string, negText: string, suggestedAspect?: AspectPreset) => {
+      if (!target) return;
+      if (!activeScheme || !activeEndpoint) {
+        setError('请先在配置中设置生图接入点和画风方案');
+        return;
+      }
+      const basePrompt = posText.trim();
+      if (!basePrompt) {
+        setError('请先提炼或填写正面提示词');
+        return;
+      }
 
-  const enqueueNow = (posText: string, negText: string, suggestedAspect?: AspectPreset) => {
-    if (!activeScheme || !activeEndpoint) {
-      setError('请先在配置中设置生图接入点和画风方案');
-      return;
-    }
-    const basePrompt = posText.trim();
-    if (!basePrompt) {
-      setError('请先提炼或填写正面提示词');
-      return;
-    }
+      // If user didn't already include the scheme suffix (e.g. rewriting an existing full prompt), combine cleanly
+      const finalPositive =
+        target.initialPositivePrompt && posText === target.initialPositivePrompt
+          ? basePrompt
+          : combineFullPrompt(basePrompt, activeScheme);
 
-    // If user didn't already include the scheme suffix (e.g. rewriting an existing full prompt), combine cleanly
-    const finalPositive = target.initialPositivePrompt && posText === target.initialPositivePrompt
-      ? basePrompt
-      : combineFullPrompt(basePrompt, activeScheme);
+      const finalNegative = negText.trim() || activeScheme.negativePrompt;
+      const effectiveScheme =
+        aspectOverride !== 'scheme'
+          ? { ...activeScheme, aspect: aspectOverride }
+          : activeScheme;
+      const dims = resolveDimensions(effectiveScheme, suggestedAspect);
+      const parsedSeed = seedInput.trim() === '' ? undefined : Number(seedInput.trim());
 
-    const finalNegative = negText.trim() || activeScheme.negativePrompt;
-    const effectiveScheme =
-      aspectOverride !== 'scheme'
-        ? { ...activeScheme, aspect: aspectOverride }
-        : activeScheme;
-    const dims = resolveDimensions(effectiveScheme, suggestedAspect);
-    const parsedSeed = seedInput.trim() === '' ? undefined : Number(seedInput.trim());
-
-    onEnqueueImage({
-      bookId: target.book.id,
-      chapterId: target.chapter.id,
-      chapterIndex: target.chapter.index,
-      chapterTitle: target.chapter.title,
-      paragraphIndex: target.paragraphIndex,
-      endpointId: activeEndpoint.id,
-      endpointName: activeEndpoint.name,
-      characterIds: selectedCharIds,
-      positivePrompt: finalPositive,
-      negativePrompt: finalNegative,
-      schemeName: activeScheme.name,
-      model: activeScheme.model,
-      sampler: activeScheme.sampler,
-      steps: activeScheme.steps,
-      scale: activeScheme.scale,
-      width: dims.width,
-      height: dims.height,
-      noiseSchedule: activeScheme.noiseSchedule,
-      seed: parsedSeed !== undefined && Number.isFinite(parsedSeed) ? parsedSeed : undefined,
+      onEnqueueImage({
+        bookId: target.book.id,
+        chapterId: target.chapter.id,
+        chapterIndex: target.chapter.index,
+        chapterTitle: target.chapter.title,
+        paragraphIndex: target.paragraphIndex,
+        endpointId: activeEndpoint.id,
+        endpointName: activeEndpoint.name,
+        characterIds: selectedCharIds,
+        positivePrompt: finalPositive,
+        negativePrompt: finalNegative,
+        schemeName: activeScheme.name,
+        model: activeScheme.model,
+        sampler: activeScheme.sampler,
+        steps: activeScheme.steps,
+        scale: activeScheme.scale,
+        width: dims.width,
+        height: dims.height,
+        noiseSchedule: activeScheme.noiseSchedule,
+        seed: parsedSeed !== undefined && Number.isFinite(parsedSeed) ? parsedSeed : undefined,
+        rawSelection,
+        contextSnippet,
+        promptMode,
+        presetName: activePreset?.name,
+      });
+      onClose();
+    },
+    [
+      target,
+      activeScheme,
+      activeEndpoint,
+      aspectOverride,
+      seedInput,
+      onEnqueueImage,
+      selectedCharIds,
       rawSelection,
       contextSnippet,
       promptMode,
-      presetName: activePreset?.name,
-    });
-    onClose();
-  };
+      activePreset?.name,
+      onClose,
+    ]
+  );
 
-  const handleExtractPrompt = async () => {
+  const handleExtractPrompt = useCallback(async () => {
     setError('');
     if (!openaiConfig.baseUrl.trim() || !openaiConfig.model.trim()) {
       setError('请先在“配置”中填写 OpenAI 接口 Base URL 和模型名称');
+      return;
+    }
+    if (compiledMessages.length === 0) {
+      setError('请先在配置中添加提示词预设和画风方案');
       return;
     }
     setLlmLoading(true);
@@ -300,6 +340,34 @@ export function PromptActionSheet({
     } finally {
       setLlmLoading(false);
     }
+  }, [
+    openaiConfig.baseUrl,
+    openaiConfig.apiKey,
+    openaiConfig.model,
+    openaiConfig.temperature,
+    openaiConfig.maxTokens,
+    openaiConfig.autoGenerateAfterPrompt,
+    compiledMessages,
+    activeScheme,
+    aspectOverride,
+    enqueueNow,
+  ]);
+
+  // Automatically extract prompt immediately when opened from Reader's "生成配图" button
+  useEffect(() => {
+    if (!target || !targetKey || readyTargetKey !== targetKey) return;
+    if (!target.autoExtract || target.initialPositivePrompt) return;
+    if (autoExtractKeyRef.current === targetKey) return;
+    autoExtractKeyRef.current = targetKey;
+    void handleExtractPrompt();
+  }, [target, targetKey, readyTargetKey, handleExtractPrompt]);
+
+  if (!target) return null;
+
+  const toggleCharacter = (id: string) => {
+    setSelectedCharIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
   };
 
   return (
@@ -344,10 +412,29 @@ export function PromptActionSheet({
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
-          {/* Source paragraph */}
-          <p className="text-sm font-serif-editorial leading-relaxed text-[var(--text-secondary)] bg-[var(--bg-canvas)] p-3.5 rounded-xl border border-[var(--border-hairline)] line-clamp-4">
-            {rawSelection}
-          </p>
+          {/* Editable & resizable source excerpt */}
+          <label className="block">
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <span className="text-xs text-[var(--text-muted)]">
+                目标正文（可自由调整选区，拖动右下角可拉高）
+              </span>
+              {selectionText !== fullParagraphText && (
+                <button
+                  type="button"
+                  onClick={() => setSelectionText(fullParagraphText)}
+                  className="text-[11px] text-[var(--accent)] hover:underline shrink-0"
+                >
+                  恢复整段
+                </button>
+              )}
+            </div>
+            <textarea
+              rows={3}
+              value={selectionText}
+              onChange={(e) => setSelectionText(e.target.value)}
+              className="w-full text-sm font-serif-editorial leading-relaxed text-[var(--text-primary)] bg-[var(--bg-canvas)] p-3 rounded-xl border border-[var(--border-hairline)] resize-y focus:outline-none focus:border-[var(--accent)]"
+            />
+          </label>
 
           {/* Selectors grid */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -489,12 +576,22 @@ export function PromptActionSheet({
           <div className="flex items-center justify-between gap-3">
             <button
               type="button"
-              onClick={handleExtractPrompt}
+              onClick={() => void handleExtractPrompt()}
               disabled={llmLoading}
-              className="h-11 px-4 rounded-lg border border-[var(--accent)] text-[var(--accent)] hover:bg-[var(--accent-soft)] text-sm font-medium flex items-center gap-2 transition-colors whitespace-nowrap"
+              className="h-11 px-4 rounded-lg border border-[var(--accent)] text-[var(--accent)] hover:bg-[var(--accent-soft)] text-sm font-medium flex items-center gap-2 transition-colors whitespace-nowrap disabled:opacity-60"
             >
-              <Sparkles className="w-4 h-4" />
-              <span>{llmLoading ? '正在提炼...' : 'AI 提炼提示词'}</span>
+              {llmLoading ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Sparkles className="w-4 h-4" />
+              )}
+              <span>
+                {llmLoading
+                  ? '正在自动提炼提示词...'
+                  : positivePrompt
+                    ? '重新提炼提示词'
+                    : 'AI 提炼提示词'}
+              </span>
             </button>
 
             <button

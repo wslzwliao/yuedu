@@ -1,8 +1,18 @@
 export type AppTab = 'shelf' | 'gallery' | 'config';
 export type ConfigSection = 'endpoints' | 'presets' | 'schemes' | 'characters' | 'rules' | 'system';
-export type ReaderTheme = 'paper' | 'parchment' | 'sage' | 'night';
-export type PageTurnMode = 'scroll' | 'slide' | 'cover';
+export type ReaderTheme =
+  | 'paper'
+  | 'parchment'
+  | 'linen'
+  | 'sage'
+  | 'sky'
+  | 'blush'
+  | 'charcoal'
+  | 'night'
+  | 'oled';
+export type PageTurnMode = 'scroll' | 'slide';
 export type ReaderFontFamily = 'serif' | 'sans' | 'kai';
+export type AutoSceneFocus = 'female' | 'highlight' | 'scenery' | 'balanced';
 export type ConversionMode = 'none' | 't2s' | 'tw2sp' | 's2t' | 's2twp';
 export type PromptMode = 'tags' | 'natural';
 export type AspectPreset = 'portrait' | 'landscape' | 'square' | 'auto';
@@ -186,6 +196,16 @@ export interface ReaderSettings {
   pageTurnMode: PageTurnMode;
   fontFamily: ReaderFontFamily;
   horizontalPadding: number;
+  autoGenEnabled: boolean;
+  autoGenChapter: boolean;
+  autoGenChapterCount: number;
+  autoGenPageIntervalEnabled: boolean;
+  autoGenPageInterval: number;
+  autoGenFocus: AutoSceneFocus;
+  autoGenCustomFocus: string;
+  bgImageDataUrl?: string;
+  bgImageOpacity?: number;
+  bgImageTextTone?: 'auto' | 'dark' | 'light';
 }
 
 export interface QueueTask {

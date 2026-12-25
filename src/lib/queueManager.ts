@@ -1,5 +1,6 @@
 import type { Illustration, ImageEndpoint, QueueTask } from '../types';
 import { saveIllustration } from './db';
+import { compressImageDataUrl } from './imageCompress';
 
 type Listener = (tasks: QueueTask[], newIllustration?: Illustration) => void;
 
@@ -119,6 +120,12 @@ class ImageQueueManager {
         throw new Error(payload.error || `生图失败 (${response.status})`);
       }
 
+      const compressed = await compressImageDataUrl(payload.imageDataUrl, {
+        format: 'webp',
+        quality: 0.84,
+        keepSmallerOnly: true,
+      });
+
       const illustration: Illustration = {
         id: `ill-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
         bookId: task.bookId,
@@ -127,7 +134,7 @@ class ImageQueueManager {
         chapterTitle: task.chapterTitle,
         paragraphIndex: task.paragraphIndex,
         characterIds: task.characterIds,
-        imageDataUrl: payload.imageDataUrl,
+        imageDataUrl: compressed.dataUrl,
         createdAt: Date.now(),
         recipe: {
           positivePrompt: task.positivePrompt,

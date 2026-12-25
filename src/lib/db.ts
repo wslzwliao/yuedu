@@ -185,7 +185,13 @@ export async function hydrateDatabase(): Promise<HydratedState> {
     schemes: (schemes as ImageScheme[])?.length ? (schemes as ImageScheme[]) : DEFAULT_SCHEMES,
     characters: (characters as CharacterCard[]) || DEFAULT_CHARACTERS,
     replaceRules: (replaceRules as ReplaceRule[]) || DEFAULT_RULES,
-    readerSettings: { ...DEFAULT_READER_SETTINGS, ...((readerSettings as ReaderSettings) || {}) },
+    readerSettings: (() => {
+      const merged = { ...DEFAULT_READER_SETTINGS, ...((readerSettings as Partial<ReaderSettings>) || {}) };
+      if ((merged.pageTurnMode as string) !== 'scroll' && (merged.pageTurnMode as string) !== 'slide') {
+        merged.pageTurnMode = 'slide';
+      }
+      return merged;
+    })(),
     activePresetId: (activePresetId as string) || DEFAULT_PRESETS[0].id,
     activeSchemeId: (activeSchemeId as string) || DEFAULT_SCHEMES[0].id,
     activeEndpointId: (activeEndpointId as string) || DEFAULT_ENDPOINTS[0].id,

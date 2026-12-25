@@ -13,22 +13,36 @@ import {
   Image as ImageIcon,
   List,
   Loader2,
+  Minus,
+  Plus,
   Replace,
   RotateCcw,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   Undo2,
+  Upload,
   X,
 } from 'lucide-react';
 import { ApiLogsPanel } from './ApiLogsPanel';
+import {
+  generateAutoChapterPayloads,
+  generateAutoParagraphPayload,
+  SCENE_FOCUS_OPTIONS,
+  type AutoEnqueuePayload,
+} from '../lib/autoIllustrator';
+import { compressBackgroundImageFile } from '../lib/imageCompress';
 import { CONVERSION_LABELS, transformNovelText } from '../lib/textEngine';
 import type {
   Book,
   BookAsset,
   Chapter,
+  CharacterCard,
   ConversionMode,
   Illustration,
+  ImageEndpoint,
   ImageScheme,
+  OpenAiConfig,
   PageTurnMode,
   PromptPreset,
   QueueTask,
@@ -45,15 +59,27 @@ interface ReaderViewProps {
   illustrations: Illustration[];
   replaceRules: ReplaceRule[];
   readerSettings: ReaderSettings;
+  endpoints: ImageEndpoint[];
+  openaiConfig: OpenAiConfig;
+  characters: CharacterCard[];
   schemes: ImageScheme[];
   presets: PromptPreset[];
+  activePresetId: string;
+  activeSchemeId: string;
+  activeEndpointId: string;
   queueTasks: QueueTask[];
   focusParagraphIndex: number | null;
   onFocusHandled: () => void;
   onUpdateProgress: (chapterIndex: number, paragraphIndex: number) => void;
   onUpdateBook: (patch: Partial<Book>) => void;
   onUpdateReaderSettings: (patch: Partial<ReaderSettings>) => void;
-  onOpenParagraphSheet: (chapter: Chapter, paragraphIndex: number) => void;
+  onOpenParagraphSheet: (
+    chapter: Chapter,
+    paragraphIndex: number,
+    initialSelectedText?: string,
+    autoExtract?: boolean
+  ) => void;
+  onEnqueueImage: (payload: AutoEnqueuePayload) => void;
   onOpenLightbox: (ill: Illustration) => void;
   onDeleteIllustration: (id: string) => void;
   onQuickAddReplaceRule: (pattern: string, bookId: string) => void;
@@ -62,17 +88,27 @@ interface ReaderViewProps {
   onGoToShelf: () => void;
 }
 
-const READER_THEMES: Array<{ id: ReaderTheme; label: string; swatch: string }> = [
-  { id: 'paper', label: '纸白', swatch: '#faf9f6' },
-  { id: 'parchment', label: '护眼', swatch: '#f3ecdc' },
-  { id: 'sage', label: '青瓷', swatch: '#eaf0e8' },
-  { id: 'night', label: '夜间', swatch: '#111214' },
+const READER_THEMES: Array<{
+  id: ReaderTheme;
+  label: string;
+  swatch: string;
+  rgb: string;
+  isDark: boolean;
+}> = [
+  { id: 'paper', label: '纸白', swatch: '#faf9f6', rgb: '250, 249, 246', isDark: false },
+  { id: 'parchment', label: '护眼', swatch: '#f3ecdc', rgb: '243, 236, 220', isDark: false },
+  { id: 'linen', label: '暖杏', swatch: '#f5ebe0', rgb: '245, 235, 224', isDark: false },
+  { id: 'sage', label: '青瓷', swatch: '#eaf0e8', rgb: '234, 240, 232', isDark: false },
+  { id: 'sky', label: '晴蓝', swatch: '#e7f0f7', rgb: '231, 240, 247', isDark: false },
+  { id: 'blush', label: '樱雾', swatch: '#f6eaee', rgb: '246, 234, 238', isDark: false },
+  { id: 'charcoal', label: '淡黑', swatch: '#26282c', rgb: '38, 40, 44', isDark: true },
+  { id: 'night', label: '夜间', swatch: '#16181c', rgb: '22, 24, 28', isDark: true },
+  { id: 'oled', label: '纯黑', swatch: '#000000', rgb: '0, 0, 0', isDark: true },
 ];
 
 const PAGE_TURN_MODES: Array<{ id: PageTurnMode; label: string; desc: string }> = [
   { id: 'scroll', label: '上下滚动', desc: '连续长页' },
   { id: 'slide', label: '左右平移', desc: '平滑翻页' },
-  { id: 'cover', label: '仿真覆盖', desc: '书页切换' },
 ];
 
 const FONT_FAMILIES: Array<{ id: ReaderFontFamily; label: string; className: string }> = [
@@ -81,11 +117,152 @@ const FONT_FAMILIES: Array<{ id: ReaderFontFamily; label: string; className: str
   { id: 'kai', label: '楷体', className: 'font-reader-kai' },
 ];
 
-const PAGE_GAP = 40;
+const PAGE_GAP = 0;
+const SLIDE_DURATION_MS = 400;
+
+interface CrossTurnState {
+  direction: 'next' | 'prev';
+  offsetX: number;
+  animate: boolean;
+}
+
+interface SelectionUnit {
+  paragraphIndex: number;
+  text: string;
+  isParaStart: boolean;
+}
 
 function isInteractiveTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
   return Boolean(target.closest('button, a, input, select, textarea, [data-no-reader-tap]'));
+}
+
+function splitIntoSentences(text: string): string[] {
+  const parts = text.match(/[^。！？；\n]+[。！？；]?/g);
+  if (!parts) return text.trim() ? [text.trim()] : [];
+  return parts.map((s) => s.trim()).filter(Boolean);
+}
+
+function clampNumber(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function NumericStepper({
+  label,
+  value,
+  min,
+  max,
+  step,
+  decimals = 0,
+  unit = '',
+  disabled = false,
+  compact = false,
+  onChange,
+}: {
+  label?: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  decimals?: number;
+  unit?: string;
+  disabled?: boolean;
+  compact?: boolean;
+  onChange: (next: number) => void;
+}) {
+  const formatVal = (v: number) => (decimals > 0 ? v.toFixed(decimals) : String(Math.round(v)));
+  const [draft, setDraft] = useState(formatVal(value));
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!focused) {
+      setDraft(formatVal(value));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value, decimals, focused]);
+
+  const commit = (raw: string) => {
+    const cleaned = raw.trim().replace(/[^\d.-]/g, '');
+    const parsed = Number(cleaned);
+    if (!cleaned || !Number.isFinite(parsed)) {
+      setDraft(formatVal(value));
+      return;
+    }
+    const clamped = clampNumber(parsed, min, max);
+    const rounded = decimals > 0 ? Number(clamped.toFixed(decimals)) : Math.round(clamped);
+    onChange(rounded);
+    setDraft(formatVal(rounded));
+  };
+
+  const dec = () => {
+    const next = clampNumber(value - step, min, max);
+    onChange(decimals > 0 ? Number(next.toFixed(decimals)) : Math.round(next));
+  };
+
+  const inc = () => {
+    const next = clampNumber(value + step, min, max);
+    onChange(decimals > 0 ? Number(next.toFixed(decimals)) : Math.round(next));
+  };
+
+  const btnCls = compact ? 'min-w-[34px] min-h-[36px]' : 'min-w-[42px] min-h-[40px]';
+  const inputWidth = compact ? 'w-[42px]' : 'w-[54px]';
+
+  return (
+    <div className="inline-flex items-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] overflow-hidden shrink-0">
+      <button
+        type="button"
+        disabled={disabled || value <= min + 0.0001}
+        onClick={dec}
+        aria-label={label ? `减小${label}` : '减小'}
+        className={`${btnCls} flex items-center justify-center hover:bg-[var(--bg-subtle)] disabled:opacity-30 transition-colors`}
+      >
+        <Minus className={compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
+      </button>
+      <div className="inline-flex items-center justify-center px-1 border-x border-[var(--border-hairline)]/60">
+        <input
+          type="text"
+          inputMode={decimals > 0 ? 'decimal' : 'numeric'}
+          disabled={disabled}
+          value={draft}
+          aria-label={label || '数值'}
+          onFocus={(e) => {
+            setFocused(true);
+            e.target.select();
+          }}
+          onChange={(e) => {
+            const val = e.target.value;
+            if (/^[\d.]*$/.test(val)) setDraft(val);
+          }}
+          onBlur={() => {
+            setFocused(false);
+            commit(draft);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.currentTarget.blur();
+            } else if (e.key === 'Escape') {
+              setDraft(formatVal(value));
+              setFocused(false);
+              e.currentTarget.blur();
+            }
+          }}
+          className={`${inputWidth} h-8 bg-transparent text-center text-xs font-medium tabular-nums focus:outline-none disabled:opacity-45`}
+        />
+        {unit && (
+          <span className="text-[11px] text-[var(--text-muted)] pr-0.5 select-none">{unit}</span>
+        )}
+      </div>
+      <button
+        type="button"
+        disabled={disabled || value >= max - 0.0001}
+        onClick={inc}
+        aria-label={label ? `增大${label}` : '增大'}
+        className={`${btnCls} flex items-center justify-center hover:bg-[var(--bg-subtle)] disabled:opacity-30 transition-colors`}
+      >
+        <Plus className={compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
+      </button>
+    </div>
+  );
 }
 
 export function ReaderView({
@@ -95,8 +272,14 @@ export function ReaderView({
   illustrations,
   replaceRules,
   readerSettings,
+  endpoints,
+  openaiConfig,
+  characters,
   schemes,
   presets,
+  activePresetId,
+  activeSchemeId,
+  activeEndpointId,
   queueTasks,
   focusParagraphIndex,
   onFocusHandled,
@@ -104,6 +287,7 @@ export function ReaderView({
   onUpdateBook,
   onUpdateReaderSettings,
   onOpenParagraphSheet,
+  onEnqueueImage,
   onOpenLightbox,
   onDeleteIllustration,
   onQuickAddReplaceRule,
@@ -113,6 +297,11 @@ export function ReaderView({
 }: ReaderViewProps) {
   const [menuVisible, setMenuVisible] = useState(false);
   const [selectedParagraph, setSelectedParagraph] = useState<number | null>(null);
+  const [selectionUnits, setSelectionUnits] = useState<SelectionUnit[]>([]);
+  const [selStart, setSelStart] = useState(0);
+  const [selEnd, setSelEnd] = useState(0);
+  const [chapterTransitionHidden, setChapterTransitionHidden] = useState(false);
+  const [autoToast, setAutoToast] = useState<{ text: string; isError?: boolean } | null>(null);
   const [drawer, setDrawer] = useState<'none' | 'toc' | 'settings' | 'logs'>('none');
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const [paraCollapseOverrides, setParaCollapseOverrides] = useState<Record<string, boolean>>({});
@@ -125,13 +314,22 @@ export function ReaderView({
     label: string;
   } | null>(null);
 
-  // Pagination state (used in 'slide' and 'cover' modes)
+  // Pagination state (used in 'slide' mode)
   const [pageIndex, setPageIndex] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [pageSize, setPageSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
   const [dragOffsetX, setDragOffsetX] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
-  const [coverAnimClass, setCoverAnimClass] = useState('');
+  const [crossTurn, setCrossTurn] = useState<CrossTurnState | null>(null);
+  const [suppressTransition, setSuppressTransition] = useState(false);
+  const [prevLastPageInfo, setPrevLastPageInfo] = useState<{ chapterId: string; lastPage: number } | null>(null);
+  const [uploadingBg, setUploadingBg] = useState(false);
+  const bgFileInputRef = useRef<HTMLInputElement>(null);
+  const crossTimerRef = useRef<number | null>(null);
+  const crossRafRef = useRef<number | null>(null);
+  const suppressRafRef = useRef<number | null>(null);
+  const chapterRevealTimerRef = useRef<number | null>(null);
+  const selDragRef = useRef<'start' | 'end' | null>(null);
   const pendingLastPageRef = useRef(false);
   const pendingFocusParaRef = useRef<{ idx: number; highlight: boolean } | null>(null);
   const restoredKeyRef = useRef<string | null>(null);
@@ -142,6 +340,7 @@ export function ReaderView({
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const columnsRef = useRef<HTMLDivElement>(null);
+  const prevMeasureRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const paragraphRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const singleTapTimerRef = useRef<number | null>(null);
@@ -157,8 +356,13 @@ export function ReaderView({
   const mouseDownPosRef = useRef<{ x: number; y: number } | null>(null);
   const lastTouchTimeRef = useRef(0);
   const highlightTimerRef = useRef<number | null>(null);
+  const autoToastTimerRef = useRef<number | null>(null);
+  const autoTriggeredKeysRef = useRef<Set<string>>(new Set());
+  const autoInFlightRef = useRef(false);
+  const forwardPageCountRef = useRef(0);
+  const pendingPageAutoGenRef = useRef(false);
 
-  const isPaginated = readerSettings.pageTurnMode === 'slide' || readerSettings.pageTurnMode === 'cover';
+  const isPaginated = readerSettings.pageTurnMode === 'slide';
   const fontClassName =
     FONT_FAMILIES.find((f) => f.id === readerSettings.fontFamily)?.className || 'font-serif-editorial';
 
@@ -166,6 +370,8 @@ export function ReaderView({
     ? Math.min(Math.max(0, book.progress.chapterIndex), Math.max(0, chapters.length - 1))
     : 0;
   const chapter = chapters[chapterIndex];
+  const prevChapter = chapterIndex > 0 ? chapters[chapterIndex - 1] : null;
+  const nextChapter = chapterIndex < chapters.length - 1 ? chapters[chapterIndex + 1] : null;
   const initialPara = book ? Math.max(0, book.progress.paragraphIndex || 0) : 0;
 
   const latestProgressRef = useRef<{ chapterIndex: number; paragraphIndex: number }>({
@@ -190,18 +396,26 @@ export function ReaderView({
     [illustrations, book]
   );
 
-  const chapterImagesByPara = useMemo(() => {
-    const map = new Map<number, Illustration[]>();
-    if (!chapter) return map;
+  const bookImagesByChapter = useMemo(() => {
+    const outer = new Map<string, Map<number, Illustration[]>>();
     for (const ill of bookIllustrations) {
-      if (ill.chapterId !== chapter.id) continue;
-      const list = map.get(ill.paragraphIndex) || [];
+      let inner = outer.get(ill.chapterId);
+      if (!inner) {
+        inner = new Map<number, Illustration[]>();
+        outer.set(ill.chapterId, inner);
+      }
+      const list = inner.get(ill.paragraphIndex) || [];
       list.push(ill);
-      map.set(ill.paragraphIndex, list);
+      inner.set(ill.paragraphIndex, list);
     }
-    map.forEach((list) => list.sort((a, b) => a.createdAt - b.createdAt));
-    return map;
-  }, [bookIllustrations, chapter]);
+    outer.forEach((inner) => inner.forEach((list) => list.sort((a, b) => a.createdAt - b.createdAt)));
+    return outer;
+  }, [bookIllustrations]);
+
+  const chapterImagesByPara = useMemo(
+    () => (chapter ? bookImagesByChapter.get(chapter.id) || new Map<number, Illustration[]>() : new Map<number, Illustration[]>()),
+    [bookImagesByChapter, chapter]
+  );
 
   const chapterTasksByPara = useMemo(() => {
     const map = new Map<number, QueueTask[]>();
@@ -279,9 +493,148 @@ export function ReaderView({
       window.removeEventListener('pagehide', onPageHide);
       clearSingleTapTimer();
       if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+      if (autoToastTimerRef.current !== null) window.clearTimeout(autoToastTimerRef.current);
+      if (crossTimerRef.current !== null) window.clearTimeout(crossTimerRef.current);
+      if (crossRafRef.current !== null) window.cancelAnimationFrame(crossRafRef.current);
+      if (suppressRafRef.current !== null) window.cancelAnimationFrame(suppressRafRef.current);
+      if (chapterRevealTimerRef.current !== null) window.clearTimeout(chapterRevealTimerRef.current);
       flushProgressSave();
     };
   }, [flushProgressSave]);
+
+  const clearCrossTimers = useCallback(() => {
+    if (crossTimerRef.current !== null) {
+      window.clearTimeout(crossTimerRef.current);
+      crossTimerRef.current = null;
+    }
+    if (crossRafRef.current !== null) {
+      window.cancelAnimationFrame(crossRafRef.current);
+      crossRafRef.current = null;
+    }
+  }, []);
+
+  const snapWithoutTransition = useCallback(() => {
+    setSuppressTransition(true);
+    if (suppressRafRef.current !== null) window.cancelAnimationFrame(suppressRafRef.current);
+    suppressRafRef.current = window.requestAnimationFrame(() => {
+      suppressRafRef.current = window.requestAnimationFrame(() => {
+        suppressRafRef.current = null;
+        setSuppressTransition(false);
+      });
+    });
+  }, []);
+
+  const showAutoToast = useCallback((text: string, isError = false) => {
+    setAutoToast({ text, isError });
+    if (autoToastTimerRef.current !== null) window.clearTimeout(autoToastTimerRef.current);
+    autoToastTimerRef.current = window.setTimeout(() => {
+      setAutoToast(null);
+      autoToastTimerRef.current = null;
+    }, isError ? 4200 : 2800);
+  }, []);
+
+  const resolveAutoConfig = useCallback(() => {
+    if (!book || !chapter) return null;
+    if (!openaiConfig.baseUrl.trim() || !openaiConfig.model.trim()) {
+      return { error: '自动生图需先配置 OpenAI 接口 Base URL 和模型' } as const;
+    }
+    const preset =
+      presets.find((p) => p.id === (book.defaultPresetId || activePresetId)) || presets[0];
+    const scheme =
+      schemes.find((s) => s.id === (book.defaultSchemeId || activeSchemeId)) || schemes[0];
+    const endpoint =
+      endpoints.find((e) => e.id === (scheme?.endpointId || activeEndpointId) && e.enabled) ||
+      endpoints.find((e) => e.enabled) ||
+      endpoints[0];
+    if (!preset || !scheme || !endpoint) {
+      return { error: '自动生图需先配置生图接入点、画风方案和预设' } as const;
+    }
+    return { preset, scheme, endpoint } as const;
+  }, [book, chapter, openaiConfig.baseUrl, openaiConfig.model, presets, schemes, endpoints, activePresetId, activeSchemeId, activeEndpointId]);
+
+  // Reset forward page counter when disabling or changing interval
+  useEffect(() => {
+    forwardPageCountRef.current = 0;
+  }, [readerSettings.autoGenEnabled, readerSettings.autoGenPageIntervalEnabled, readerSettings.autoGenPageInterval]);
+
+  // Trigger chapter auto-illustration once per chapter when enabled
+  useEffect(() => {
+    if (!book || !chapter) return;
+    if (!readerSettings.autoGenEnabled || !readerSettings.autoGenChapter) return;
+    const chKey = `ch:${chapter.id}`;
+    if (autoTriggeredKeysRef.current.has(chKey) || autoInFlightRef.current) return;
+
+    const existingIndices = new Set<number>();
+    chapterImagesByPara.forEach((_, idx) => existingIndices.add(idx));
+    chapterTasksByPara.forEach((_, idx) => existingIndices.add(idx));
+
+    const targetCount = clampNumber(Math.round(readerSettings.autoGenChapterCount || 1), 1, 3);
+    const remaining = targetCount - existingIndices.size;
+    if (remaining <= 0) {
+      autoTriggeredKeysRef.current.add(chKey);
+      return;
+    }
+
+    const resolved = resolveAutoConfig();
+    if (!resolved) return;
+    if ('error' in resolved) {
+      autoTriggeredKeysRef.current.add(chKey);
+      showAutoToast(resolved.error || '自动生图配置不完整', true);
+      return;
+    }
+
+    autoTriggeredKeysRef.current.add(chKey);
+    autoInFlightRef.current = true;
+    showAutoToast(`正在自动挑选本章 ${remaining} 处画面...`);
+
+    void generateAutoChapterPayloads({
+      book,
+      chapter,
+      count: remaining,
+      excludedIndices: existingIndices,
+      openaiConfig,
+      preset: resolved.preset,
+      scheme: resolved.scheme,
+      endpoint: resolved.endpoint,
+      characters,
+      replaceRules,
+      focus: readerSettings.autoGenFocus,
+      customFocus: readerSettings.autoGenCustomFocus,
+    })
+      .then((payloads) => {
+        if (payloads.length === 0) {
+          showAutoToast('本章暂无适合自动配图的新段落');
+          return;
+        }
+        for (const payload of payloads) {
+          autoTriggeredKeysRef.current.add(`p:${chapter.id}:${payload.paragraphIndex}`);
+          onEnqueueImage(payload);
+        }
+        showAutoToast(`已自动排队 ${payloads.length} 张本章配图`);
+      })
+      .catch((err: unknown) => {
+        showAutoToast(err instanceof Error ? `自动生图失败：${err.message}` : '自动生图失败', true);
+      })
+      .finally(() => {
+        autoInFlightRef.current = false;
+      });
+  }, [
+    book,
+    chapter,
+    readerSettings.autoGenEnabled,
+    readerSettings.autoGenChapter,
+    readerSettings.autoGenChapterCount,
+    readerSettings.autoGenFocus,
+    readerSettings.autoGenCustomFocus,
+    chapterImagesByPara,
+    chapterTasksByPara,
+    resolveAutoConfig,
+    openaiConfig,
+    characters,
+    replaceRules,
+    onEnqueueImage,
+    showAutoToast,
+  ]);
 
   const getFirstVisibleParagraphInScroll = useCallback((): number => {
     const container = scrollContainerRef.current;
@@ -328,10 +681,14 @@ export function ReaderView({
   // Reset per-chapter state on chapter change
   useEffect(() => {
     setSelectedParagraph(null);
+    setSelectionUnits([]);
+    setSelStart(0);
+    setSelEnd(0);
     setConfirmDeleteIllId(null);
     setParaCollapseOverrides({});
-    setCoverAnimClass('');
-  }, [book?.id, chapter?.id]);
+    clearCrossTimers();
+    setCrossTurn(null);
+  }, [book?.id, chapter?.id, clearCrossTimers]);
 
   // Keep latestProgressRef in sync when opening a different book or chapter
   const currentBookId = book?.id || '';
@@ -366,14 +723,26 @@ export function ReaderView({
     return () => ro.disconnect();
   }, [isPaginated, chapter?.id]);
 
-  // Compute totalPages whenever layout, typography, or images change
+  // Compute totalPages whenever layout, typography, or images change (avoid phantom blank trailing pages)
   const recomputePages = useCallback(() => {
     if (!isPaginated || pageSize.width <= 0) return;
     const colEl = columnsRef.current;
     if (!colEl) return;
     const stride = pageSize.width + PAGE_GAP;
-    const rawCount = Math.ceil((colEl.scrollWidth + 2) / stride);
-    const nextTotal = Math.max(1, rawCount);
+    // Allow small subpixel/rounding tolerance so exact-fit chapters don't create a trailing blank page
+    const scrollBasedCount = Math.max(1, Math.ceil((colEl.scrollWidth - 12) / stride));
+    const colLeft = colEl.getBoundingClientRect().left;
+    let maxPaintedPage = 1;
+    paragraphRefs.current.forEach((el) => {
+      const rect = el.getBoundingClientRect();
+      if (rect.height <= 0) return;
+      const relRight = rect.right - colLeft;
+      if (relRight > 4) {
+        const pageNum = Math.ceil((relRight - 8) / stride);
+        if (pageNum > maxPaintedPage) maxPaintedPage = pageNum;
+      }
+    });
+    const nextTotal = Math.max(1, Math.min(scrollBasedCount, maxPaintedPage));
     setTotalPages(nextTotal);
 
     if (pendingLastPageRef.current) {
@@ -383,6 +752,11 @@ export function ReaderView({
       restoringRef.current = false;
       const lastPara = getFirstVisibleParagraphInPage(lastPage);
       scheduleProgressSave(chapterIndex, lastPara);
+      if (chapterRevealTimerRef.current !== null) window.clearTimeout(chapterRevealTimerRef.current);
+      chapterRevealTimerRef.current = window.setTimeout(() => {
+        setChapterTransitionHidden(false);
+        chapterRevealTimerRef.current = null;
+      }, 36);
       return;
     }
 
@@ -399,7 +773,8 @@ export function ReaderView({
       }
       window.setTimeout(() => {
         restoringRef.current = false;
-      }, 150);
+        setChapterTransitionHidden(false);
+      }, 100);
       return;
     }
 
@@ -475,19 +850,135 @@ export function ReaderView({
     return () => window.cancelAnimationFrame(raf);
   }, [book, chapter, chapterIndex, currentRestoreKey, isPaginated, recomputePages]);
 
-  // Save current paragraph whenever pageIndex changes in paginated mode
+  // Save current paragraph whenever pageIndex changes in paginated mode & handle page-interval auto-gen
   useEffect(() => {
     if (!isPaginated || restoringRef.current || pageSize.width <= 0) return;
     const visiblePara = getFirstVisibleParagraphInPage(pageIndex);
     scheduleProgressSave(chapterIndex, visiblePara);
-  }, [isPaginated, pageIndex, pageSize.width, chapterIndex, getFirstVisibleParagraphInPage, scheduleProgressSave]);
+
+    if (!pendingPageAutoGenRef.current) return;
+    pendingPageAutoGenRef.current = false;
+    if (!book || !chapter) return;
+    if (!readerSettings.autoGenEnabled || !readerSettings.autoGenPageIntervalEnabled) return;
+    if (autoInFlightRef.current) return;
+
+    // Pick first unillustrated, unqueued paragraph >= 18 chars starting from current page
+    let targetIdx: number | null = null;
+    for (let i = visiblePara; i < chapter.paragraphs.length; i += 1) {
+      if (chapterImagesByPara.has(i) || chapterTasksByPara.has(i)) continue;
+      if (autoTriggeredKeysRef.current.has(`p:${chapter.id}:${i}`)) continue;
+      const cleaned = transformNovelText(
+        chapter.paragraphs[i],
+        replaceRules,
+        book.conversionMode,
+        book.id,
+        true
+      ).trim();
+      if (cleaned.length >= 18) {
+        targetIdx = i;
+        break;
+      }
+    }
+    if (targetIdx === null) return;
+
+    const resolved = resolveAutoConfig();
+    if (!resolved) return;
+    if ('error' in resolved) {
+      showAutoToast(resolved.error || '自动生图配置不完整', true);
+      return;
+    }
+
+    const chosenIdx = targetIdx;
+    autoTriggeredKeysRef.current.add(`p:${chapter.id}:${chosenIdx}`);
+    autoInFlightRef.current = true;
+    showAutoToast(`翻页自动提炼第 ${chosenIdx + 1} 段配图...`);
+
+    void generateAutoParagraphPayload({
+      book,
+      chapter,
+      paragraphIndex: chosenIdx,
+      openaiConfig,
+      preset: resolved.preset,
+      scheme: resolved.scheme,
+      endpoint: resolved.endpoint,
+      characters,
+      replaceRules,
+      focus: readerSettings.autoGenFocus,
+      customFocus: readerSettings.autoGenCustomFocus,
+    })
+      .then((payload) => {
+        onEnqueueImage(payload);
+        showAutoToast(`已自动排队第 ${chosenIdx + 1} 段配图`);
+      })
+      .catch((err: unknown) => {
+        showAutoToast(err instanceof Error ? `翻页自动生图失败：${err.message}` : '翻页自动生图失败', true);
+      })
+      .finally(() => {
+        autoInFlightRef.current = false;
+      });
+  }, [
+    isPaginated,
+    pageIndex,
+    pageSize.width,
+    chapterIndex,
+    getFirstVisibleParagraphInPage,
+    scheduleProgressSave,
+    book,
+    chapter,
+    readerSettings.autoGenEnabled,
+    readerSettings.autoGenPageIntervalEnabled,
+    readerSettings.autoGenFocus,
+    readerSettings.autoGenCustomFocus,
+    chapterImagesByPara,
+    chapterTasksByPara,
+    replaceRules,
+    resolveAutoConfig,
+    openaiConfig,
+    characters,
+    onEnqueueImage,
+    showAutoToast,
+  ]);
+
+  const measurePrevChapter = useCallback(() => {
+    if (!isPaginated || !prevChapter || pageSize.width <= 0) return;
+    const colEl = prevMeasureRef.current;
+    if (!colEl) return;
+    const stride = pageSize.width + PAGE_GAP;
+    const scrollBasedCount = Math.max(1, Math.ceil((colEl.scrollWidth - 12) / stride));
+    const colLeft = colEl.getBoundingClientRect().left;
+    let maxPaintedPage = 1;
+    colEl.querySelectorAll('[data-para-measure]').forEach((node) => {
+      const rect = node.getBoundingClientRect();
+      if (rect.height <= 0) return;
+      const relRight = rect.right - colLeft;
+      if (relRight > 4) {
+        const pageNum = Math.ceil((relRight - 8) / stride);
+        if (pageNum > maxPaintedPage) maxPaintedPage = pageNum;
+      }
+    });
+    const lastPage = Math.max(0, Math.min(scrollBasedCount, maxPaintedPage) - 1);
+    setPrevLastPageInfo((prev) =>
+      prev && prev.chapterId === prevChapter.id && prev.lastPage === lastPage
+        ? prev
+        : { chapterId: prevChapter.id, lastPage }
+    );
+  }, [isPaginated, prevChapter, pageSize.width]);
+
+  const prevChapterLastPage =
+    prevChapter && prevLastPageInfo && prevLastPageInfo.chapterId === prevChapter.id
+      ? prevLastPageInfo.lastPage
+      : 0;
 
   useLayoutEffect(() => {
     if (!isPaginated) return;
     const raf = window.requestAnimationFrame(() => {
       recomputePages();
+      measurePrevChapter();
       // Second pass catches late font/layout settling
-      window.setTimeout(recomputePages, 120);
+      window.setTimeout(() => {
+        recomputePages();
+        measurePrevChapter();
+      }, 120);
     });
     return () => window.cancelAnimationFrame(raf);
   }, [
@@ -495,16 +986,18 @@ export function ReaderView({
     pageSize.width,
     pageSize.height,
     chapter?.id,
+    prevChapter?.id,
+    pageIndex,
     readerSettings.fontSize,
     readerSettings.lineHeight,
     readerSettings.paragraphGap,
     readerSettings.horizontalPadding,
     readerSettings.fontFamily,
     readerSettings.collapseImages,
-    selectedParagraph,
     paraCollapseOverrides,
     bookIllustrations.length,
     recomputePages,
+    measurePrevChapter,
   ]);
 
   // Handle jump-to-paragraph requests (from Gallery / Lightbox / internal EPUB links)
@@ -526,9 +1019,39 @@ export function ReaderView({
   }, [focusParagraphIndex, chapter, chapterIndex, isPaginated, recomputePages, triggerHighlight, scheduleProgressSave, onFocusHandled]);
 
   const goToChapter = useCallback(
-    (nextIdx: number, targetPara = 0, goToEnd = false) => {
+    (nextIdx: number, targetPara = 0, goToEnd = false, seamlessPage?: number) => {
       if (nextIdx < 0 || nextIdx >= chapters.length) return;
+      const targetChapter = chapters[nextIdx];
       clearSaveTimer();
+      if (chapterRevealTimerRef.current !== null) {
+        window.clearTimeout(chapterRevealTimerRef.current);
+        chapterRevealTimerRef.current = null;
+      }
+
+      if (typeof seamlessPage === 'number' && isPaginated && book && targetChapter) {
+        // Seamless cross-chapter transition: adjacent page is already visible on screen, no opacity fade
+        snapWithoutTransition();
+        restoredKeyRef.current = `${book.id}:${targetChapter.id}:${readerSettings.pageTurnMode}`;
+        pendingLastPageRef.current = false;
+        pendingFocusParaRef.current = null;
+        restoringRef.current = false;
+        setChapterTransitionHidden(false);
+        setPageIndex(Math.max(0, seamlessPage));
+        const approxPara = seamlessPage === 0 ? 0 : Math.max(0, targetPara);
+        latestProgressRef.current = { chapterIndex: nextIdx, paragraphIndex: approxPara };
+        lastSavedProgressRef.current = { chapterIndex: nextIdx, paragraphIndex: approxPara };
+        onUpdateProgressRef.current(nextIdx, approxPara);
+        setDrawer('none');
+        return;
+      }
+
+      if (isPaginated) {
+        setChapterTransitionHidden(true);
+        chapterRevealTimerRef.current = window.setTimeout(() => {
+          setChapterTransitionHidden(false);
+          chapterRevealTimerRef.current = null;
+        }, goToEnd ? 260 : 60);
+      }
       pendingLastPageRef.current = goToEnd;
       pendingFocusParaRef.current = goToEnd ? null : targetPara > 0 ? { idx: targetPara, highlight: false } : null;
       latestProgressRef.current = { chapterIndex: nextIdx, paragraphIndex: targetPara };
@@ -540,37 +1063,88 @@ export function ReaderView({
         scrollContainerRef.current.scrollTo({ top: 0, behavior: 'smooth' });
       }
     },
-    [chapters.length, isPaginated]
+    [book, chapters, isPaginated, readerSettings.pageTurnMode, snapWithoutTransition]
+  );
+
+  const startCrossTurn = useCallback(
+    (direction: 'next' | 'prev', initialOffsetX = 0) => {
+      const targetIdx = direction === 'next' ? chapterIndex + 1 : chapterIndex - 1;
+      const targetChapter = chapters[targetIdx];
+      if (!targetChapter) return;
+      const targetPage =
+        direction === 'next'
+          ? 0
+          : prevLastPageInfo && prevLastPageInfo.chapterId === targetChapter.id
+            ? prevLastPageInfo.lastPage
+            : 0;
+
+      if (pageSize.width <= 0) {
+        goToChapter(targetIdx, 0, false, targetPage);
+        return;
+      }
+
+      clearCrossTimers();
+
+      const startOffset =
+        direction === 'next'
+          ? clampNumber(initialOffsetX, -pageSize.width, 0)
+          : clampNumber(initialOffsetX, 0, pageSize.width);
+      const endOffset = direction === 'next' ? -pageSize.width : pageSize.width;
+
+      setCrossTurn({ direction, offsetX: startOffset, animate: false });
+      crossRafRef.current = window.requestAnimationFrame(() => {
+        crossRafRef.current = window.requestAnimationFrame(() => {
+          setCrossTurn({ direction, offsetX: endOffset, animate: true });
+        });
+      });
+      crossTimerRef.current = window.setTimeout(() => {
+        crossTimerRef.current = null;
+        // Commit new chapter page and clear overlay in the same commit with transition suppressed
+        goToChapter(targetIdx, 0, false, targetPage);
+        setCrossTurn(null);
+      }, SLIDE_DURATION_MS + 24);
+    },
+    [chapterIndex, chapters, prevLastPageInfo, pageSize.width, goToChapter, clearCrossTimers]
   );
 
   const flipPage = useCallback(
-    (delta: -1 | 1) => {
+    (delta: -1 | 1, dragStartOffsetX?: number) => {
       if (!isPaginated) return;
+      if (crossTurn?.animate) return;
       setMenuVisible(false);
       setSelectedParagraph(null);
       if (delta === 1) {
+        if (readerSettings.autoGenEnabled && readerSettings.autoGenPageIntervalEnabled) {
+          const threshold = clampNumber(Math.round(readerSettings.autoGenPageInterval || 5), 2, 20);
+          forwardPageCountRef.current += 1;
+          if (forwardPageCountRef.current >= threshold) {
+            forwardPageCountRef.current = 0;
+            pendingPageAutoGenRef.current = true;
+          }
+        }
         if (pageIndex < totalPages - 1) {
-          if (readerSettings.pageTurnMode === 'cover') {
-            setCoverAnimClass('');
-            window.requestAnimationFrame(() => setCoverAnimClass('animate-page-cover-next'));
-          }
-          setPageIndex((p) => Math.min(totalPages - 1, p + 1));
+          setPageIndex(Math.min(totalPages - 1, pageIndex + 1));
         } else if (chapterIndex < chapters.length - 1) {
-          goToChapter(chapterIndex + 1, 0, false);
+          startCrossTurn('next', dragStartOffsetX ?? 0);
         }
-      } else {
-        if (pageIndex > 0) {
-          if (readerSettings.pageTurnMode === 'cover') {
-            setCoverAnimClass('');
-            window.requestAnimationFrame(() => setCoverAnimClass('animate-page-cover-prev'));
-          }
-          setPageIndex((p) => Math.max(0, p - 1));
-        } else if (chapterIndex > 0) {
-          goToChapter(chapterIndex - 1, 0, true);
-        }
+      } else if (pageIndex > 0) {
+        setPageIndex(Math.max(0, pageIndex - 1));
+      } else if (chapterIndex > 0) {
+        startCrossTurn('prev', dragStartOffsetX ?? 0);
       }
     },
-    [isPaginated, pageIndex, totalPages, chapterIndex, chapters.length, goToChapter, readerSettings.pageTurnMode]
+    [
+      isPaginated,
+      crossTurn,
+      pageIndex,
+      totalPages,
+      chapterIndex,
+      chapters.length,
+      readerSettings.autoGenEnabled,
+      readerSettings.autoGenPageIntervalEnabled,
+      readerSettings.autoGenPageInterval,
+      startCrossTurn,
+    ]
   );
 
   // Keyboard navigation (Escape closes menu/drawer; Left/Right turn pages in paginated modes)
@@ -621,6 +1195,94 @@ export function ReaderView({
     book.id,
     false
   );
+
+  const getVisibleParagraphIndices = (anchorIdx?: number): number[] => {
+    const indices: number[] = [];
+    if (isPaginated && viewportRef.current) {
+      const vpRect = viewportRef.current.getBoundingClientRect();
+      paragraphRefs.current.forEach((el, idx) => {
+        const rect = el.getBoundingClientRect();
+        if (rect.height <= 0 || rect.width <= 0) return;
+        const horizOverlap = rect.right > vpRect.left + 8 && rect.left < vpRect.right - 8;
+        const vertOverlap = rect.bottom > vpRect.top + 4 && rect.top < vpRect.bottom - 4;
+        if (horizOverlap && vertOverlap) indices.push(idx);
+      });
+    } else if (scrollContainerRef.current) {
+      const scRect = scrollContainerRef.current.getBoundingClientRect();
+      paragraphRefs.current.forEach((el, idx) => {
+        const rect = el.getBoundingClientRect();
+        if (rect.height <= 0) return;
+        if (rect.bottom > scRect.top + 12 && rect.top < scRect.bottom - 12) {
+          indices.push(idx);
+        }
+      });
+    }
+    if (typeof anchorIdx === 'number' && !indices.includes(anchorIdx)) indices.push(anchorIdx);
+    indices.sort((a, b) => a - b);
+    return indices;
+  };
+
+  const handleUploadBgImage = async (file: File | null) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      showAutoToast('请选择图片文件', true);
+      return;
+    }
+    setUploadingBg(true);
+    try {
+      const compressed = await compressBackgroundImageFile(file);
+      onUpdateReaderSettings({ bgImageDataUrl: compressed });
+      showAutoToast('已更换阅读背景图片');
+    } catch (err) {
+      showAutoToast(err instanceof Error ? err.message : '背景图片处理失败', true);
+    } finally {
+      setUploadingBg(false);
+      if (bgFileInputRef.current) bgFileInputRef.current.value = '';
+    }
+  };
+
+  const openParagraphPanel = (idx?: number, _existingSelection = '') => {
+    setMenuVisible(false);
+    setDrawer('none');
+    if (selectedParagraph !== null) {
+      setSelectedParagraph(null);
+      setSelectionUnits([]);
+      return;
+    }
+
+    const visibleIndices = getVisibleParagraphIndices(idx);
+    const units: SelectionUnit[] = [];
+    for (const pIdx of visibleIndices) {
+      const raw = chapter.paragraphs[pIdx] || '';
+      const displayText = transformNovelText(
+        raw,
+        replaceRules,
+        book.conversionMode,
+        book.id,
+        false
+      ).trim();
+      if (!displayText) continue;
+      const sentences = splitIntoSentences(displayText);
+      sentences.forEach((sent, sIdx) => {
+        units.push({
+          paragraphIndex: pIdx,
+          text: sent,
+          isParaStart: sIdx === 0,
+        });
+      });
+    }
+
+    if (units.length === 0) {
+      showAutoToast('当前页暂无可用于生图的正文', true);
+      return;
+    }
+    const anchorIdx = typeof idx === 'number' ? idx : units[0].paragraphIndex;
+    setSelectionUnits(units);
+    setSelStart(0);
+    setSelEnd(units.length - 1);
+    setSelectedParagraph(anchorIdx);
+    onUpdateProgress(chapterIndex, anchorIdx);
+  };
 
   const handleCopyParagraph = async (idx: number, text: string) => {
     try {
@@ -727,11 +1389,30 @@ export function ReaderView({
     }
 
     if (state.lockedAxis === 'x') {
+      if (crossTurn?.animate) return;
       state.lastDx = dx;
       const atStart = chapterIndex === 0 && pageIndex === 0 && dx > 0;
       const atEnd = chapterIndex >= chapters.length - 1 && pageIndex >= totalPages - 1 && dx < 0;
       const damped = atStart || atEnd ? dx * 0.25 : dx;
-      setDragOffsetX(damped);
+      const crossingNext = dx < 0 && pageIndex >= totalPages - 1 && Boolean(nextChapter);
+      const crossingPrev = dx > 0 && pageIndex <= 0 && Boolean(prevChapter);
+
+      if (pageSize.width > 0 && (crossingNext || crossingPrev)) {
+        clearCrossTimers();
+        const clampedDx = crossingNext
+          ? clampNumber(dx, -pageSize.width, 0)
+          : clampNumber(dx, 0, pageSize.width);
+        setCrossTurn({
+          direction: crossingNext ? 'next' : 'prev',
+          offsetX: clampedDx,
+          animate: false,
+        });
+        setDragOffsetX(clampedDx);
+      } else {
+        clearCrossTimers();
+        setCrossTurn(null);
+        setDragOffsetX(damped);
+      }
     }
   };
 
@@ -760,8 +1441,19 @@ export function ReaderView({
     if (isPaginated && wasHorizontalDrag) {
       const velocity = Math.abs(dx) / dt; // px/ms
       const threshold = Math.min(72, Math.max(36, window.innerWidth * 0.12));
-      if (Math.abs(dx) >= threshold || (Math.abs(dx) >= 24 && velocity > 0.35)) {
-        flipPage(dx < 0 ? 1 : -1);
+      const shouldFlip = Math.abs(dx) >= threshold || (Math.abs(dx) >= 24 && velocity > 0.35);
+
+      if (shouldFlip) {
+        flipPage(dx < 0 ? 1 : -1, dx);
+      } else if (crossTurn && !crossTurn.animate) {
+        // Smoothly settle cross-chapter peek back to current chapter edge
+        clearCrossTimers();
+        const settled: CrossTurnState = { ...crossTurn, offsetX: 0, animate: true };
+        setCrossTurn(settled);
+        crossTimerRef.current = window.setTimeout(() => {
+          crossTimerRef.current = null;
+          setCrossTurn(null);
+        }, SLIDE_DURATION_MS + 20);
       }
       return;
     }
@@ -776,9 +1468,7 @@ export function ReaderView({
       clearSingleTapTimer();
       lastTapRef.current = null;
       if (paraIdx !== null) {
-        setMenuVisible(false);
-        setSelectedParagraph((cur) => (cur === paraIdx ? null : paraIdx));
-        onUpdateProgress(chapterIndex, paraIdx);
+        openParagraphPanel(paraIdx);
       }
       return;
     }
@@ -826,25 +1516,41 @@ export function ReaderView({
   const handleParagraphDoubleClick = (idx: number, e: React.MouseEvent) => {
     if (isInteractiveTarget(e.target)) return;
     clearSingleTapTimer();
-    setMenuVisible(false);
-    setSelectedParagraph((cur) => (cur === idx ? null : idx));
-    onUpdateProgress(chapterIndex, idx);
+    const osSel = window.getSelection()?.toString() || '';
+    openParagraphPanel(idx, osSel);
   };
 
   const activeJobsCount = queueTasks.filter((t) => t.status === 'queued' || t.status === 'running').length;
   const pageStride = pageSize.width + PAGE_GAP;
-  const contentHorizontalPad = Math.max(12, Math.min(48, readerSettings.horizontalPadding || 22));
+  const contentHorizontalPad = Math.max(10, Math.min(56, readerSettings.horizontalPadding || 22));
 
-  const renderChapterContent = () => (
+  const renderChapterContent = (attachRefs = true, targetChapter: Chapter = chapter) => {
+    const isPrimary = targetChapter.id === chapter.id;
+    const targetTitle = isPrimary
+      ? displayTitle
+      : transformNovelText(targetChapter.title, replaceRules, book.conversionMode, book.id, false);
+    const targetImagesByPara = isPrimary
+      ? chapterImagesByPara
+      : bookImagesByChapter.get(targetChapter.id) || new Map<number, Illustration[]>();
+    const targetTasksByPara = isPrimary ? chapterTasksByPara : new Map<number, QueueTask[]>();
+
+    return (
     <>
-      <header className="mb-7 break-inside-avoid">
+      <header
+        className="mb-7 break-inside-avoid"
+        style={
+          isPaginated
+            ? { paddingLeft: `${contentHorizontalPad}px`, paddingRight: `${contentHorizontalPad}px` }
+            : undefined
+        }
+      >
         <h1 className="font-serif-editorial text-2xl sm:text-3xl font-semibold leading-snug text-balance">
-          {displayTitle}
+          {targetTitle}
         </h1>
         <p className="text-[11px] opacity-45 mt-2">
           {isPaginated
-            ? '左右滑动或点两侧翻页 · 单击呼出菜单 · 双击段落操作'
-            : '单击呼出菜单（可切换翻页样式） · 双击段落操作'}
+            ? '左右滑动或点两侧翻页 · 单击呼出菜单 · 双击段落选区生图'
+            : '单击呼出菜单（可切换翻页样式） · 双击段落选区生图'}
         </p>
       </header>
 
@@ -855,49 +1561,93 @@ export function ReaderView({
           lineHeight: readerSettings.lineHeight,
         }}
       >
-        {chapter.paragraphs.map((rawPara, idx) => {
-          const block = chapter.blocks?.[idx];
-          const text = transformNovelText(
-            rawPara,
-            replaceRules,
-            book.conversionMode,
-            book.id,
-            false
-          );
-          const isSelected = selectedParagraph === idx;
-          const isHighlighted = highlightedParagraph === idx;
-          const paraImages = chapterImagesByPara.get(idx) || [];
-          const paraTasks = chapterTasksByPara.get(idx) || [];
-          const epubImages = (block?.images || [])
-            .map((img) => {
-              const asset = assetMap.get(img.assetId);
-              return asset ? { ...img, dataUrl: asset.dataUrl } : null;
-            })
-            .filter((item): item is { assetId: string; alt?: string; dataUrl: string } => Boolean(item));
+        {(() => {
+          let lastVisibleIdx = -1;
+          for (let i = targetChapter.paragraphs.length - 1; i >= 0; i -= 1) {
+            const pBlock = targetChapter.blocks?.[i];
+            const pText = transformNovelText(
+              targetChapter.paragraphs[i],
+              replaceRules,
+              book.conversionMode,
+              book.id,
+              false
+            );
+            const hasContent =
+              pText.trim().length > 0 ||
+              Boolean(pBlock?.images?.length) ||
+              targetImagesByPara.has(i) ||
+              targetTasksByPara.has(i);
+            if (hasContent) {
+              lastVisibleIdx = i;
+              break;
+            }
+          }
 
-          const foldKey = `${chapter.id}:${idx}`;
-          const isParaCollapsed =
-            foldKey in paraCollapseOverrides
-              ? paraCollapseOverrides[foldKey]
-              : readerSettings.collapseImages;
-          const toggleParaFold = () =>
-            setParaCollapseOverrides((prev) => ({ ...prev, [foldKey]: !isParaCollapsed }));
+          return targetChapter.paragraphs.map((rawPara, idx) => {
+            const block = targetChapter.blocks?.[idx];
+            const text = transformNovelText(
+              rawPara,
+              replaceRules,
+              book.conversionMode,
+              book.id,
+              false
+            );
+            const isSelected = isPrimary && selectedParagraph === idx;
+            const isHighlighted = isPrimary && highlightedParagraph === idx;
+            const paraImages = targetImagesByPara.get(idx) || [];
+            const paraTasks = targetTasksByPara.get(idx) || [];
+            const epubImages = (block?.images || [])
+              .map((img) => {
+                const asset = assetMap.get(img.assetId);
+                return asset ? { ...img, dataUrl: asset.dataUrl } : null;
+              })
+              .filter((item): item is { assetId: string; alt?: string; dataUrl: string } => Boolean(item));
 
-          return (
-            <div
-              key={idx}
-              data-para-index={idx}
-              ref={(el) => {
-                if (el) paragraphRefs.current.set(idx, el);
-                else paragraphRefs.current.delete(idx);
-              }}
-              style={{ marginBottom: `${readerSettings.paragraphGap}px` }}
-              className="break-inside-avoid"
-            >
+            if (
+              text.trim().length === 0 &&
+              epubImages.length === 0 &&
+              paraImages.length === 0 &&
+              paraTasks.length === 0
+            ) {
+              return null;
+            }
+
+            const foldKey = `${targetChapter.id}:${idx}`;
+            const isParaCollapsed =
+              foldKey in paraCollapseOverrides
+                ? paraCollapseOverrides[foldKey]
+                : readerSettings.collapseImages;
+            const toggleParaFold = () =>
+              setParaCollapseOverrides((prev) => ({ ...prev, [foldKey]: !isParaCollapsed }));
+
+            return (
+              <div
+                key={idx}
+                data-para-index={attachRefs ? idx : undefined}
+                data-para-measure={!attachRefs && !isPrimary ? idx : undefined}
+                ref={
+                  attachRefs
+                    ? (el) => {
+                        if (el) paragraphRefs.current.set(idx, el);
+                        else paragraphRefs.current.delete(idx);
+                      }
+                    : undefined
+                }
+                style={{
+                  marginBottom: idx === lastVisibleIdx ? '0px' : `${readerSettings.paragraphGap}px`,
+                  ...(isPaginated
+                    ? {
+                        paddingLeft: `${contentHorizontalPad}px`,
+                        paddingRight: `${contentHorizontalPad}px`,
+                      }
+                    : {}),
+                }}
+                className="break-inside-avoid"
+              >
               {/* Text paragraph (supports rich EPUB inline hyperlinks safely via React nodes) */}
               {text.length > 0 && (
                 <div
-                  onDoubleClick={(e) => handleParagraphDoubleClick(idx, e)}
+                  onDoubleClick={attachRefs ? (e) => handleParagraphDoubleClick(idx, e) : undefined}
                   className={`-mx-2 px-2 py-1 rounded-lg transition-colors select-text ${
                     isSelected
                       ? 'bg-[var(--accent-soft)]'
@@ -984,7 +1734,13 @@ export function ReaderView({
                               src={img.dataUrl}
                               alt={img.alt || '原书插图'}
                               loading="lazy"
-                              onLoad={isPaginated ? recomputePages : undefined}
+                              onLoad={
+                                isPaginated
+                                  ? isPrimary
+                                    ? recomputePages
+                                    : measurePrevChapter
+                                  : undefined
+                              }
                               className="max-w-full h-auto max-h-[60vh] object-contain block"
                             />
                           </button>
@@ -1000,46 +1756,7 @@ export function ReaderView({
                 </div>
               )}
 
-              {/* Inline action bar for double-clicked / double-tapped paragraph */}
-              {isSelected && text.length > 0 && (
-                <div className="mt-1.5 flex flex-wrap items-center gap-2" data-no-reader-tap>
-                  <button
-                    type="button"
-                    onClick={() => onOpenParagraphSheet(chapter, idx)}
-                    className="min-h-[38px] px-4 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
-                  >
-                    <ImageIcon className="w-3.5 h-3.5" />
-                    <span>生成配图</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onQuickAddReplaceRule(text, book.id)}
-                    className="min-h-[38px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] text-xs font-medium flex items-center gap-1.5 hover:bg-[var(--bg-subtle)] transition-colors"
-                  >
-                    <Replace className="w-3.5 h-3.5" />
-                    <span>加入替换净化</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const selText = window.getSelection()?.toString().trim();
-                      void handleCopyParagraph(idx, selText || text);
-                    }}
-                    className="min-h-[38px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] text-xs font-medium flex items-center gap-1.5 hover:bg-[var(--bg-subtle)] transition-colors"
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>{copiedIdx === idx ? '已复制' : '复制'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedParagraph(null)}
-                    aria-label="收起操作栏"
-                    className="min-w-[38px] min-h-[38px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] flex items-center justify-center hover:bg-[var(--bg-subtle)] transition-colors"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              )}
+              {/* Inline action panel moved to a fixed modal below to avoid multi-column reflow/hiding */}
 
               {/* Pending / running / failed queue indicators */}
               {paraTasks.length > 0 && (
@@ -1128,7 +1845,13 @@ export function ReaderView({
                                 src={ill.imageDataUrl}
                                 alt={ill.recipe.rawSelection.slice(0, 40) || '插画'}
                                 referrerPolicy="no-referrer"
-                                onLoad={isPaginated ? recomputePages : undefined}
+                                onLoad={
+                                  isPaginated
+                                    ? isPrimary
+                                      ? recomputePages
+                                      : measurePrevChapter
+                                    : undefined
+                                }
                                 className="w-full h-auto max-h-[48vh] object-cover block"
                               />
                             </button>
@@ -1177,7 +1900,8 @@ export function ReaderView({
               )}
             </div>
           );
-        })}
+        });
+        })()}
       </div>
 
       {/* Chapter navigation button at the end of scroll mode */}
@@ -1210,21 +1934,47 @@ export function ReaderView({
         </nav>
       )}
     </>
-  );
+    );
+  };
 
   return (
     <div
       data-reader-theme={readerSettings.theme}
       className="fixed inset-0 z-20 bg-[var(--reader-bg)] text-[var(--reader-text)] transition-colors flex flex-col overflow-hidden"
+      style={
+        readerSettings.bgImageDataUrl
+          ? readerSettings.bgImageTextTone === 'light'
+            ? ({ '--reader-text': '#f3f1eb' } as React.CSSProperties)
+            : readerSettings.bgImageTextTone === 'dark'
+              ? ({ '--reader-text': '#1f1d1a' } as React.CSSProperties)
+              : undefined
+          : undefined
+      }
     >
+      {/* Custom uploaded background photo + theme-tinted readability veil */}
+      {readerSettings.bgImageDataUrl && (
+        <>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed inset-0 z-0 bg-cover bg-center bg-no-repeat"
+            style={{ backgroundImage: `url(${readerSettings.bgImageDataUrl})` }}
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed inset-0 z-0 transition-colors"
+            style={{
+              backgroundColor: `rgba(${
+                (READER_THEMES.find((t) => t.id === readerSettings.theme) || READER_THEMES[0]).rgb
+              }, ${clampNumber(readerSettings.bgImageOpacity ?? 0.72, 0.12, 0.94)})`,
+            }}
+          />
+        </>
+      )}
+
       {/* Reading Canvas */}
       {isPaginated ? (
         <div
-          className="relative flex-1 overflow-hidden select-text pt-safe pb-safe touch-pan-y overscroll-x-none"
-          style={{
-            paddingLeft: `${contentHorizontalPad}px`,
-            paddingRight: `${contentHorizontalPad}px`,
-          }}
+          className="relative z-10 flex-1 overflow-hidden select-text pt-safe pb-safe touch-pan-y overscroll-x-none"
           onTouchStart={handleTouchStart}
           onTouchMove={handleTouchMove}
           onTouchEnd={handleTouchEnd}
@@ -1233,38 +1983,119 @@ export function ReaderView({
           onMouseUp={handleMouseUp}
         >
           <div className="h-full w-full max-w-[920px] mx-auto pt-8 pb-10 flex flex-col">
-            <div ref={viewportRef} className="relative flex-1 overflow-hidden">
+            <div
+              ref={viewportRef}
+              className={`relative flex-1 overflow-hidden transition-opacity duration-200 ${
+                readerSettings.bgImageDataUrl ? 'bg-transparent' : 'bg-[var(--reader-bg)]'
+              } ${chapterTransitionHidden ? 'opacity-0' : 'opacity-100'}`}
+            >
+              {/* Primary multi-column track */}
               <div
                 ref={columnsRef}
                 className={`h-full will-change-transform ${
-                  !isDragging && readerSettings.pageTurnMode === 'cover' ? coverAnimClass : ''
+                  readerSettings.bgImageDataUrl ? 'bg-transparent' : 'bg-[var(--reader-bg)]'
                 }`}
                 style={
                   pageSize.width > 0 && pageSize.height > 0
                     ? {
                         columnWidth: `${pageSize.width}px`,
-                        columnGap: `${PAGE_GAP}px`,
+                        columnGap: '0px',
                         columnFill: 'auto',
                         height: `${pageSize.height}px`,
-                        transform: `translate3d(${-pageIndex * pageStride + dragOffsetX}px, 0, 0)`,
-                        transition: isDragging
-                          ? 'none'
-                          : readerSettings.pageTurnMode === 'slide'
-                            ? 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)'
-                            : dragOffsetX === 0
-                              ? 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)'
-                              : 'none',
+                        transform: `translate3d(${
+                          -pageIndex * pageStride + (crossTurn ? crossTurn.offsetX : dragOffsetX)
+                        }px, 0, 0)`,
+                        transition:
+                          suppressTransition || isDragging || (crossTurn && !crossTurn.animate)
+                            ? 'none'
+                            : `transform ${SLIDE_DURATION_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`,
                       }
                     : undefined
                 }
               >
-                {renderChapterContent()}
+                {renderChapterContent(true, chapter)}
               </div>
+
+              {/* Seamless pre-rendered cross-chapter slide layers (next chapter page 0 / prev chapter last page) */}
+              {crossTurn && pageSize.width > 0 && pageSize.height > 0 && crossTurn.direction === 'next' && nextChapter && (
+                <div
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute inset-0 overflow-hidden will-change-transform z-20 ${
+                    readerSettings.bgImageDataUrl ? 'bg-transparent' : 'bg-[var(--reader-bg)]'
+                  }`}
+                  style={{
+                    transform: `translate3d(${pageSize.width + crossTurn.offsetX}px, 0, 0)`,
+                    transition: crossTurn.animate
+                      ? `transform ${SLIDE_DURATION_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`
+                      : 'none',
+                  }}
+                >
+                  <div
+                    style={{
+                      columnWidth: `${pageSize.width}px`,
+                      columnGap: '0px',
+                      columnFill: 'auto',
+                      height: `${pageSize.height}px`,
+                      transform: 'translate3d(0px, 0, 0)',
+                    }}
+                  >
+                    {renderChapterContent(false, nextChapter)}
+                  </div>
+                </div>
+              )}
+
+              {crossTurn && pageSize.width > 0 && pageSize.height > 0 && crossTurn.direction === 'prev' && prevChapter && (
+                <div
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute inset-0 overflow-hidden will-change-transform z-20 ${
+                    readerSettings.bgImageDataUrl ? 'bg-transparent' : 'bg-[var(--reader-bg)]'
+                  }`}
+                  style={{
+                    transform: `translate3d(${-pageSize.width + crossTurn.offsetX}px, 0, 0)`,
+                    transition: crossTurn.animate
+                      ? `transform ${SLIDE_DURATION_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`
+                      : 'none',
+                  }}
+                >
+                  <div
+                    style={{
+                      columnWidth: `${pageSize.width}px`,
+                      columnGap: '0px',
+                      columnFill: 'auto',
+                      height: `${pageSize.height}px`,
+                      transform: `translate3d(${-prevChapterLastPage * pageStride}px, 0, 0)`,
+                    }}
+                  >
+                    {renderChapterContent(false, prevChapter)}
+                  </div>
+                </div>
+              )}
+
+              {/* Off-screen pre-measurement for previous chapter's exact last page when sitting at page 0 */}
+              {isPaginated && pageIndex === 0 && prevChapter && pageSize.width > 0 && pageSize.height > 0 && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none invisible fixed -left-[99999px] top-0 overflow-hidden"
+                  style={{ width: `${pageSize.width}px`, height: `${pageSize.height}px` }}
+                >
+                  <div
+                    ref={prevMeasureRef}
+                    style={{
+                      columnWidth: `${pageSize.width}px`,
+                      columnGap: '0px',
+                      columnFill: 'auto',
+                      height: `${pageSize.height}px`,
+                    }}
+                  >
+                    {renderChapterContent(false, prevChapter)}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
           {/* Subtle minimal bottom status when menu is hidden */}
-          <div className="pointer-events-none fixed bottom-2.5 left-0 right-0 flex items-center justify-between px-5 text-[11px] opacity-40 pb-safe">
+          <div className="pointer-events-none fixed bottom-2.5 left-0 right-0 z-10 flex items-center justify-between px-5 text-[11px] opacity-45 pb-safe">
             <span className="truncate max-w-[60%]">{displayTitle}</span>
             <span className="tabular-nums shrink-0">
               {pageIndex + 1}/{totalPages} · {chapterIndex + 1}/{chapters.length}章
@@ -1274,7 +2105,7 @@ export function ReaderView({
       ) : (
         <div
           ref={scrollContainerRef}
-          className="flex-1 overflow-y-auto pt-safe pb-safe"
+          className="relative z-10 flex-1 overflow-y-auto pt-safe pb-safe"
           onScroll={handleScrollProgress}
           onTouchStart={handleTouchStart}
           onTouchEnd={handleTouchEnd}
@@ -1297,6 +2128,20 @@ export function ReaderView({
           <div className="pointer-events-none fixed bottom-2 right-4 text-[11px] opacity-35 pb-safe tabular-nums">
             {chapterIndex + 1}/{chapters.length}章
           </div>
+        </div>
+      )}
+
+      {/* Subtle non-intrusive toast for auto-illustration status */}
+      {autoToast && (
+        <div
+          className={`fixed top-16 left-1/2 -translate-x-1/2 z-50 max-w-[90vw] px-3.5 py-2 rounded-full border shadow-md text-xs font-medium flex items-center gap-2 pointer-events-none ${
+            autoToast.isError
+              ? 'bg-[var(--bg-surface)] border-[var(--danger)]/50 text-[var(--danger)]'
+              : 'bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-primary)]'
+          }`}
+        >
+          <Sparkles className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+          <span className="truncate">{autoToast.text}</span>
         </div>
       )}
 
@@ -1411,8 +2256,8 @@ export function ReaderView({
             </button>
           </div>
 
-          {/* 3-action reader menu row */}
-          <div className="grid grid-cols-3 h-12 items-center">
+          {/* 4-action reader menu row */}
+          <div className="grid grid-cols-4 h-12 items-center">
             <button
               type="button"
               onClick={() => setDrawer(drawer === 'toc' ? 'none' : 'toc')}
@@ -1426,13 +2271,22 @@ export function ReaderView({
 
             <button
               type="button"
+              onClick={() => openParagraphPanel()}
+              className="min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[var(--accent)] hover:opacity-80 transition-opacity"
+            >
+              <Sparkles className="w-[18px] h-[18px]" />
+              <span className="text-[11px] font-medium">生图</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setDrawer(drawer === 'settings' ? 'none' : 'settings')}
               className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
                 drawer === 'settings' ? 'text-[var(--accent)]' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
               <SlidersHorizontal className="w-[18px] h-[18px]" />
-              <span className="text-[11px] font-medium">阅读设置</span>
+              <span className="text-[11px] font-medium">设置</span>
             </button>
 
             <button
@@ -1509,7 +2363,7 @@ export function ReaderView({
                 {/* Page Turn Mode */}
                 <div>
                   <span className="text-xs text-[var(--text-muted)] block mb-2">翻页样式</span>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-2 gap-2">
                     {PAGE_TURN_MODES.map((m) => {
                       const active = readerSettings.pageTurnMode === m.id;
                       return (
@@ -1531,10 +2385,10 @@ export function ReaderView({
                   </div>
                 </div>
 
-                {/* Background Theme */}
+                {/* Background Theme Colors */}
                 <div>
-                  <span className="text-xs text-[var(--text-muted)] block mb-2">背景与主题</span>
-                  <div className="grid grid-cols-4 gap-2">
+                  <span className="text-xs text-[var(--text-muted)] block mb-2">背景颜色</span>
+                  <div className="grid grid-cols-3 gap-2">
                     {READER_THEMES.map((t) => {
                       const active = readerSettings.theme === t.id;
                       return (
@@ -1544,17 +2398,17 @@ export function ReaderView({
                           onClick={() => {
                             onUpdateReaderSettings({
                               theme: t.id,
-                              uiDark: t.id === 'night',
+                              uiDark: t.isDark,
                             });
                           }}
                           className={`h-11 rounded-lg border text-xs font-medium flex items-center justify-center gap-1.5 transition-colors ${
                             active
-                              ? 'border-[var(--accent)] text-[var(--accent)]'
+                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                               : 'border-[var(--border-hairline)] text-[var(--text-secondary)]'
                           }`}
                         >
                           <span
-                            className="w-3 h-3 rounded-full border border-black/15"
+                            className="w-3.5 h-3.5 rounded-full border border-black/15 shrink-0"
                             style={{ backgroundColor: t.swatch }}
                           />
                           <span>{t.label}</span>
@@ -1562,6 +2416,107 @@ export function ReaderView({
                       );
                     })}
                   </div>
+                </div>
+
+                {/* Custom Background Photo */}
+                <div className="space-y-3 pt-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs text-[var(--text-muted)]">自定义背景图片</span>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        ref={bgFileInputRef}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => void handleUploadBgImage(e.target.files?.[0] || null)}
+                      />
+                      <button
+                        type="button"
+                        disabled={uploadingBg}
+                        onClick={() => bgFileInputRef.current?.click()}
+                        className="min-h-[34px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-xs font-medium flex items-center gap-1.5 hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+                      >
+                        {uploadingBg ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Upload className="w-3.5 h-3.5" />
+                        )}
+                        <span>{readerSettings.bgImageDataUrl ? '更换图片' : '上传图片'}</span>
+                      </button>
+                      {readerSettings.bgImageDataUrl && (
+                        <button
+                          type="button"
+                          onClick={() => onUpdateReaderSettings({ bgImageDataUrl: '' })}
+                          className="min-h-[34px] px-2.5 rounded-lg border border-[var(--border-hairline)] text-xs text-[var(--danger)] hover:bg-[var(--bg-subtle)]"
+                        >
+                          清除
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {readerSettings.bgImageDataUrl && (
+                    <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 space-y-3">
+                      <div className="flex items-center gap-3">
+                        <img
+                          src={readerSettings.bgImageDataUrl}
+                          alt="背景预览"
+                          className="w-12 h-16 rounded-lg object-cover border border-[var(--border-hairline)] shrink-0"
+                        />
+                        <div className="flex-1 min-w-0 space-y-1.5">
+                          <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+                            <span>遮罩浓度（提升清晰度）</span>
+                            <span className="tabular-nums">
+                              {Math.round((readerSettings.bgImageOpacity ?? 0.72) * 100)}%
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={12}
+                            max={94}
+                            step={2}
+                            value={Math.round((readerSettings.bgImageOpacity ?? 0.72) * 100)}
+                            onChange={(e) =>
+                              onUpdateReaderSettings({
+                                bgImageOpacity: Number(e.target.value) / 100,
+                              })
+                            }
+                            className="w-full accent-[var(--accent)]"
+                            aria-label="背景遮罩浓度"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] text-[var(--text-muted)]">文字颜色</span>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {(
+                            [
+                              { id: 'auto', label: '跟随主题' },
+                              { id: 'dark', label: '深色字' },
+                              { id: 'light', label: '浅色字' },
+                            ] as const
+                          ).map((opt) => {
+                            const active = (readerSettings.bgImageTextTone || 'auto') === opt.id;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => onUpdateReaderSettings({ bgImageTextTone: opt.id })}
+                                className={`min-h-[30px] px-2.5 rounded-md border text-[11px] transition-colors ${
+                                  active
+                                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
+                                    : 'border-[var(--border-hairline)] text-[var(--text-secondary)]'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Font Family */}
@@ -1588,69 +2543,182 @@ export function ReaderView({
                   </div>
                 </div>
 
-                <label className="block">
-                  <div className="flex justify-between text-xs mb-1.5">
-                    <span className="text-[var(--text-muted)]">字号</span>
-                    <span className="tabular-nums">{readerSettings.fontSize}px</span>
+                {/* Mistap-proof typography steppers with direct numeric input */}
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-xs text-[var(--text-muted)]">字号</span>
+                    <NumericStepper
+                      label="字号"
+                      value={readerSettings.fontSize}
+                      min={14}
+                      max={32}
+                      step={1}
+                      unit="px"
+                      onChange={(next) => onUpdateReaderSettings({ fontSize: next })}
+                    />
                   </div>
-                  <input
-                    type="range"
-                    min={14}
-                    max={26}
-                    step={1}
-                    value={readerSettings.fontSize}
-                    onChange={(e) => onUpdateReaderSettings({ fontSize: Number(e.target.value) })}
-                    className="w-full accent-[var(--accent)]"
-                  />
-                </label>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-xs text-[var(--text-muted)]">行距</span>
+                    <NumericStepper
+                      label="行距"
+                      value={readerSettings.lineHeight}
+                      min={1.3}
+                      max={2.6}
+                      step={0.05}
+                      decimals={2}
+                      onChange={(next) => onUpdateReaderSettings({ lineHeight: next })}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-xs text-[var(--text-muted)]">段间距</span>
+                    <NumericStepper
+                      label="段间距"
+                      value={readerSettings.paragraphGap}
+                      min={4}
+                      max={48}
+                      step={2}
+                      unit="px"
+                      onChange={(next) => onUpdateReaderSettings({ paragraphGap: next })}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-xs text-[var(--text-muted)]">页边距</span>
+                    <NumericStepper
+                      label="页边距"
+                      value={contentHorizontalPad}
+                      min={10}
+                      max={56}
+                      step={2}
+                      unit="px"
+                      onChange={(next) => onUpdateReaderSettings({ horizontalPadding: next })}
+                    />
+                  </div>
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    可点“− / +”微调，或直接点击中间数字输入修改
+                  </p>
+                </div>
 
-                <label className="block">
-                  <div className="flex justify-between text-xs mb-1.5">
-                    <span className="text-[var(--text-muted)]">行距</span>
-                    <span className="tabular-nums">{readerSettings.lineHeight.toFixed(2)}</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={1.45}
-                    max={2.4}
-                    step={0.05}
-                    value={readerSettings.lineHeight}
-                    onChange={(e) => onUpdateReaderSettings({ lineHeight: Number(e.target.value) })}
-                    className="w-full accent-[var(--accent)]"
-                  />
-                </label>
+                {/* Auto-illustration settings */}
+                <div className="pt-4 border-t border-[var(--border-hairline)] space-y-3.5">
+                  <label className="flex items-center justify-between min-h-[44px] cursor-pointer">
+                    <div>
+                      <span className="text-sm font-medium block">开启自动生图</span>
+                      <span className="text-[11px] text-[var(--text-muted)]">
+                        可同时开启按章节与按翻页触发
+                      </span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={readerSettings.autoGenEnabled}
+                      onChange={(e) => onUpdateReaderSettings({ autoGenEnabled: e.target.checked })}
+                      className="w-5 h-5 accent-[var(--accent)]"
+                    />
+                  </label>
 
-                <label className="block">
-                  <div className="flex justify-between text-xs mb-1.5">
-                    <span className="text-[var(--text-muted)]">段间距</span>
-                    <span className="tabular-nums">{readerSettings.paragraphGap}px</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={8}
-                    max={36}
-                    step={2}
-                    value={readerSettings.paragraphGap}
-                    onChange={(e) => onUpdateReaderSettings({ paragraphGap: Number(e.target.value) })}
-                    className="w-full accent-[var(--accent)]"
-                  />
-                </label>
+                  {readerSettings.autoGenEnabled && (
+                    <div className="space-y-3.5 pl-3 border-l-2 border-[var(--accent)]/35">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="flex items-center gap-2 text-xs cursor-pointer min-h-[40px]">
+                          <input
+                            type="checkbox"
+                            checked={readerSettings.autoGenChapter}
+                            onChange={(e) =>
+                              onUpdateReaderSettings({ autoGenChapter: e.target.checked })
+                            }
+                            className="w-4 h-4 accent-[var(--accent)]"
+                          />
+                          <span>每章自动生成</span>
+                        </label>
+                        <NumericStepper
+                          label="每章张数"
+                          value={readerSettings.autoGenChapterCount}
+                          min={1}
+                          max={3}
+                          step={1}
+                          unit="张"
+                          compact
+                          disabled={!readerSettings.autoGenChapter}
+                          onChange={(next) => onUpdateReaderSettings({ autoGenChapterCount: next })}
+                        />
+                      </div>
 
-                <label className="block">
-                  <div className="flex justify-between text-xs mb-1.5">
-                    <span className="text-[var(--text-muted)]">页边距</span>
-                    <span className="tabular-nums">{contentHorizontalPad}px</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={12}
-                    max={48}
-                    step={2}
-                    value={contentHorizontalPad}
-                    onChange={(e) => onUpdateReaderSettings({ horizontalPadding: Number(e.target.value) })}
-                    className="w-full accent-[var(--accent)]"
-                  />
-                </label>
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="flex items-center gap-2 text-xs cursor-pointer min-h-[40px]">
+                            <input
+                              type="checkbox"
+                              checked={readerSettings.autoGenPageIntervalEnabled}
+                              onChange={(e) =>
+                                onUpdateReaderSettings({
+                                  autoGenPageIntervalEnabled: e.target.checked,
+                                })
+                              }
+                              className="w-4 h-4 accent-[var(--accent)]"
+                            />
+                            <span>每翻页自动生成</span>
+                          </label>
+                          <NumericStepper
+                            label="翻页间隔"
+                            value={readerSettings.autoGenPageInterval}
+                            min={2}
+                            max={20}
+                            step={1}
+                            unit="页"
+                            compact
+                            disabled={!readerSettings.autoGenPageIntervalEnabled}
+                            onChange={(next) =>
+                              onUpdateReaderSettings({ autoGenPageInterval: next })
+                            }
+                          />
+                        </div>
+                        <p className="text-[11px] text-[var(--text-muted)]">
+                          在“左右平移”模式下按向后翻页次数计数
+                        </p>
+                      </div>
+
+                      <div>
+                        <span className="text-xs text-[var(--text-muted)] block mb-1.5">
+                          剧情 / 画面偏好
+                        </span>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {SCENE_FOCUS_OPTIONS.map((opt) => {
+                            const active = readerSettings.autoGenFocus === opt.id;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => onUpdateReaderSettings({ autoGenFocus: opt.id })}
+                                title={opt.desc}
+                                className={`min-h-[38px] px-2.5 py-1.5 rounded-lg border text-xs text-left transition-colors ${
+                                  active
+                                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
+                                    : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <label className="block">
+                        <span className="text-xs text-[var(--text-muted)] block mb-1">
+                          自定义画面偏好（可选）
+                        </span>
+                        <input
+                          type="text"
+                          value={readerSettings.autoGenCustomFocus}
+                          onChange={(e) =>
+                            onUpdateReaderSettings({ autoGenCustomFocus: e.target.value })
+                          }
+                          placeholder="例如：优先双人互动、傍晚逆光、半身特写"
+                          className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs focus:outline-none focus:border-[var(--accent)]"
+                        />
+                      </label>
+                    </div>
+                  )}
+                </div>
 
                 <label className="flex items-center justify-between min-h-[44px] cursor-pointer">
                   <span className="text-sm">默认收起正文插画（点击按钮展开）</span>
@@ -1723,6 +2791,268 @@ export function ReaderView({
           </div>
         </div>
       )}
+
+      {/* Modal Whole-Page Drag-Selection Sheet (default = entire visible page, no separate box below) */}
+      {selectedParagraph !== null && selectionUnits.length > 0 && (() => {
+        const rangeMin = Math.min(selStart, selEnd);
+        const rangeMax = Math.max(selStart, selEnd);
+        const selectedUnits = selectionUnits.slice(rangeMin, rangeMax + 1);
+        const chosenText = (() => {
+          const chunks: string[] = [];
+          let lastPara = -1;
+          for (const unit of selectedUnits) {
+            if (lastPara !== -1 && unit.paragraphIndex !== lastPara) {
+              chunks.push('\n');
+            }
+            chunks.push(unit.text);
+            lastPara = unit.paragraphIndex;
+          }
+          return chunks.join('').trim();
+        })();
+        const anchorParaIdx = selectedUnits[0]?.paragraphIndex ?? selectedParagraph;
+
+        const closeSelectionModal = () => {
+          selDragRef.current = null;
+          setSelectedParagraph(null);
+          setSelectionUnits([]);
+        };
+
+        const updateRangeAtPoint = (clientX: number, clientY: number) => {
+          const role = selDragRef.current;
+          if (!role) return;
+          const el = document.elementFromPoint(clientX, clientY);
+          const unitEl = el instanceof Element ? el.closest('[data-sel-unit]') : null;
+          if (!unitEl) return;
+          const rawIdx = Number((unitEl as HTMLElement).dataset.selUnit);
+          if (!Number.isFinite(rawIdx)) return;
+          const clamped = clampNumber(rawIdx, 0, selectionUnits.length - 1);
+          if (role === 'start') {
+            setSelStart(clamped);
+          } else {
+            setSelEnd(clamped);
+          }
+        };
+
+        const startHandleDrag = (role: 'start' | 'end', e: React.TouchEvent | React.MouseEvent) => {
+          e.stopPropagation();
+          selDragRef.current = role;
+          if ('touches' in e) return;
+          e.preventDefault();
+          const onMove = (ev: MouseEvent) => updateRangeAtPoint(ev.clientX, ev.clientY);
+          const onUp = () => {
+            selDragRef.current = null;
+            window.removeEventListener('mousemove', onMove);
+            window.removeEventListener('mouseup', onUp);
+          };
+          window.addEventListener('mousemove', onMove);
+          window.addEventListener('mouseup', onUp);
+        };
+
+        const selectOnlyDoubleClickedPara = () => {
+          let first = -1;
+          let last = -1;
+          selectionUnits.forEach((u, i) => {
+            if (u.paragraphIndex === selectedParagraph) {
+              if (first === -1) first = i;
+              last = i;
+            }
+          });
+          if (first !== -1) {
+            setSelStart(first);
+            setSelEnd(last);
+          }
+        };
+
+        const handleUnitTap = (uIdx: number) => {
+          if (uIdx < rangeMin) {
+            setSelStart(uIdx);
+            setSelEnd(rangeMax);
+          } else if (uIdx > rangeMax) {
+            setSelStart(rangeMin);
+            setSelEnd(uIdx);
+          } else if (rangeMin === rangeMax) {
+            return;
+          } else {
+            // Adjust closer endpoint so single tap smoothly narrows selection
+            if (uIdx - rangeMin <= rangeMax - uIdx) {
+              setSelStart(uIdx);
+              setSelEnd(rangeMax);
+            } else {
+              setSelStart(rangeMin);
+              setSelEnd(uIdx);
+            }
+          }
+        };
+
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+            onClick={closeSelectionModal}
+          >
+            <div
+              className="animate-sheet-up w-full sm:max-w-xl max-h-[92vh] rounded-t-3xl sm:rounded-2xl bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-hairline)] flex flex-col overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="sm:hidden w-10 h-1 bg-[var(--text-muted)]/30 rounded-full mx-auto mt-2.5 shrink-0" />
+              <div className="flex items-center justify-between px-5 pt-2.5 pb-2.5 border-b border-[var(--border-hairline)] shrink-0">
+                <div className="min-w-0">
+                  <h2 className="text-base font-semibold leading-tight">选取正文</h2>
+                  <p className="text-[11px] text-[var(--text-muted)] mt-0.5 truncate">
+                    默认整页 · 已选 {chosenText.length} 字 · 拖动「起/止」标点选区
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeSelectionModal}
+                  aria-label="关闭选区弹窗"
+                  className="min-w-[40px] min-h-[40px] rounded-lg flex items-center justify-center hover:bg-[var(--bg-subtle)] shrink-0"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="px-5 pt-2.5 pb-2 flex items-center justify-between gap-2 border-b border-[var(--border-hairline)]/60 shrink-0">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelStart(0);
+                      setSelEnd(selectionUnits.length - 1);
+                    }}
+                    className={`min-h-[32px] px-3 rounded-lg border text-xs font-medium transition-colors ${
+                      rangeMin === 0 && rangeMax === selectionUnits.length - 1
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    整页
+                  </button>
+                  <button
+                    type="button"
+                    onClick={selectOnlyDoubleClickedPara}
+                    className="min-h-[32px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
+                  >
+                    仅双击段
+                  </button>
+                </div>
+                <span className="text-[11px] text-[var(--text-muted)] hidden sm:inline">
+                  也可直接点句子收窄范围
+                </span>
+              </div>
+
+              {/* Clean whole-page reading surface with draggable start/end handles */}
+              <div
+                className="flex-1 overflow-y-auto px-5 py-4 bg-[var(--reader-bg)] text-[var(--reader-text)] font-serif-editorial text-[14px] leading-[1.8] select-none"
+                onTouchMove={(e) => {
+                  if (!selDragRef.current) return;
+                  const t = e.touches[0];
+                  if (t) updateRangeAtPoint(t.clientX, t.clientY);
+                }}
+                onTouchEnd={() => {
+                  selDragRef.current = null;
+                }}
+                onTouchCancel={() => {
+                  selDragRef.current = null;
+                }}
+              >
+                <div className="space-y-3">
+                  {(() => {
+                    const groups: Array<{ paragraphIndex: number; items: Array<{ unit: SelectionUnit; uIdx: number }> }> = [];
+                    selectionUnits.forEach((unit, uIdx) => {
+                      const last = groups[groups.length - 1];
+                      if (!last || last.paragraphIndex !== unit.paragraphIndex) {
+                        groups.push({ paragraphIndex: unit.paragraphIndex, items: [{ unit, uIdx }] });
+                      } else {
+                        last.items.push({ unit, uIdx });
+                      }
+                    });
+                    return groups.map((group) => (
+                      <p key={group.paragraphIndex} className="leading-[1.85] break-words">
+                        {group.items.map(({ unit, uIdx }) => {
+                          const isInRange = uIdx >= rangeMin && uIdx <= rangeMax;
+                          const isStart = uIdx === rangeMin;
+                          const isEnd = uIdx === rangeMax;
+                          return (
+                            <span key={uIdx} data-sel-unit={uIdx} className="inline">
+                              {isStart && (
+                                <span
+                                  data-sel-handle="start"
+                                  onTouchStart={(e) => startHandleDrag('start', e)}
+                                  onMouseDown={(e) => startHandleDrag('start', e)}
+                                  className="inline-flex items-center align-middle mr-1 px-1.5 py-0.5 rounded-full bg-[var(--accent)] text-white text-[10px] font-sans font-semibold leading-none touch-none cursor-grab active:cursor-grabbing shadow-xs"
+                                >
+                                  起
+                                </span>
+                              )}
+                              <span
+                                data-sel-unit={uIdx}
+                                onClick={() => handleUnitTap(uIdx)}
+                                className={`rounded px-0.5 transition-colors cursor-pointer ${
+                                  isInRange
+                                    ? 'bg-[var(--accent-soft)] text-[var(--reader-text)]'
+                                    : 'opacity-40 hover:opacity-70'
+                                }`}
+                              >
+                                {unit.text}
+                              </span>
+                              {isEnd && (
+                                <span
+                                  data-sel-handle="end"
+                                  onTouchStart={(e) => startHandleDrag('end', e)}
+                                  onMouseDown={(e) => startHandleDrag('end', e)}
+                                  className="inline-flex items-center align-middle ml-1 px-1.5 py-0.5 rounded-full bg-[var(--accent)] text-white text-[10px] font-sans font-semibold leading-none touch-none cursor-grab active:cursor-grabbing shadow-xs"
+                                >
+                                  止
+                                </span>
+                              )}
+                            </span>
+                          );
+                        })}
+                      </p>
+                    ));
+                  })()}
+                </div>
+              </div>
+
+              <div className="p-4 pb-safe border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={!chosenText}
+                  onClick={() => {
+                    closeSelectionModal();
+                    onOpenParagraphSheet(chapter, anchorParaIdx, chosenText, true);
+                  }}
+                  className="flex-1 min-w-[140px] h-11 px-4 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-medium flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  <span>生成配图</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!chosenText}
+                  onClick={() => {
+                    closeSelectionModal();
+                    onQuickAddReplaceRule(chosenText, book.id);
+                  }}
+                  className="h-11 px-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-primary)] text-xs font-medium flex items-center gap-1.5 hover:bg-[var(--bg-subtle)] transition-colors disabled:opacity-40"
+                >
+                  <Replace className="w-3.5 h-3.5" />
+                  <span>净化</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!chosenText}
+                  onClick={() => void handleCopyParagraph(anchorParaIdx, chosenText)}
+                  className="h-11 px-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-primary)] text-xs font-medium flex items-center gap-1.5 hover:bg-[var(--bg-subtle)] transition-colors disabled:opacity-40"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>{copiedIdx === anchorParaIdx ? '已复制' : '复制'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Fullscreen preview for original EPUB images */}
       {previewAsset && (
