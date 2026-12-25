@@ -133,7 +133,12 @@ export function ReaderView({
   const [isDragging, setIsDragging] = useState(false);
   const [coverAnimClass, setCoverAnimClass] = useState('');
   const pendingLastPageRef = useRef(false);
-  const pendingFocusParaRef = useRef<number | null>(null);
+  const pendingFocusParaRef = useRef<{ idx: number; highlight: boolean } | null>(null);
+  const restoredKeyRef = useRef<string | null>(null);
+  const restoringRef = useRef(false);
+  const saveTimerRef = useRef<number | null>(null);
+  const onUpdateProgressRef = useRef(onUpdateProgress);
+  onUpdateProgressRef.current = onUpdateProgress;
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const columnsRef = useRef<HTMLDivElement>(null);
@@ -161,6 +166,16 @@ export function ReaderView({
     ? Math.min(Math.max(0, book.progress.chapterIndex), Math.max(0, chapters.length - 1))
     : 0;
   const chapter = chapters[chapterIndex];
+  const initialPara = book ? Math.max(0, book.progress.paragraphIndex || 0) : 0;
+
+  const latestProgressRef = useRef<{ chapterIndex: number; paragraphIndex: number }>({
+    chapterIndex,
+    paragraphIndex: initialPara,
+  });
+  const lastSavedProgressRef = useRef<{ chapterIndex: number; paragraphIndex: number }>({
+    chapterIndex,
+    paragraphIndex: initialPara,
+  });
 
   const assetMap = useMemo(() => {
     const map = new Map<string, BookAsset>();
@@ -215,12 +230,100 @@ export function ReaderView({
     }
   };
 
+  const clearSaveTimer = () => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+  };
+
+  const flushProgressSave = useCallback(() => {
+    clearSaveTimer();
+    const latest = latestProgressRef.current;
+    const saved = lastSavedProgressRef.current;
+    if (latest.chapterIndex !== saved.chapterIndex || latest.paragraphIndex !== saved.paragraphIndex) {
+      lastSavedProgressRef.current = { ...latest };
+      onUpdateProgressRef.current(latest.chapterIndex, latest.paragraphIndex);
+    }
+  }, []);
+
+  const scheduleProgressSave = useCallback((chIdx: number, paraIdx: number) => {
+    const clampedPara = Math.max(0, paraIdx);
+    latestProgressRef.current = { chapterIndex: chIdx, paragraphIndex: clampedPara };
+    if (
+      lastSavedProgressRef.current.chapterIndex === chIdx &&
+      lastSavedProgressRef.current.paragraphIndex === clampedPara
+    ) {
+      clearSaveTimer();
+      return;
+    }
+    clearSaveTimer();
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
+      const latest = latestProgressRef.current;
+      lastSavedProgressRef.current = { ...latest };
+      onUpdateProgressRef.current(latest.chapterIndex, latest.paragraphIndex);
+    }, 350);
+  }, []);
+
+  // Flush reading progress on hide, page close/refresh, and unmount
   useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') flushProgressSave();
+    };
+    const onPageHide = () => flushProgressSave();
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', onPageHide);
     return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', onPageHide);
       clearSingleTapTimer();
       if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+      flushProgressSave();
     };
+  }, [flushProgressSave]);
+
+  const getFirstVisibleParagraphInScroll = useCallback((): number => {
+    const container = scrollContainerRef.current;
+    if (!container) return 0;
+    if (container.scrollTop <= 24) return 0;
+    const topEdge = container.getBoundingClientRect().top + 28;
+    let firstIdx = 0;
+    let minIdx = Number.POSITIVE_INFINITY;
+    paragraphRefs.current.forEach((el, idx) => {
+      const rect = el.getBoundingClientRect();
+      if (rect.bottom > topEdge && idx < minIdx) {
+        minIdx = idx;
+      }
+    });
+    if (Number.isFinite(minIdx)) firstIdx = minIdx;
+    return firstIdx;
   }, []);
+
+  const getFirstVisibleParagraphInPage = useCallback(
+    (targetPage: number): number => {
+      if (targetPage <= 0 || pageSize.width <= 0) return 0;
+      const stride = pageSize.width + PAGE_GAP;
+      const pageStartX = targetPage * stride - 24;
+      let bestIdx = Number.POSITIVE_INFINITY;
+      let lastBeforeIdx = 0;
+      paragraphRefs.current.forEach((el, idx) => {
+        if (el.offsetLeft >= pageStartX) {
+          if (idx < bestIdx) bestIdx = idx;
+        } else if (idx > lastBeforeIdx) {
+          lastBeforeIdx = idx;
+        }
+      });
+      return Number.isFinite(bestIdx) ? bestIdx : lastBeforeIdx;
+    },
+    [pageSize.width]
+  );
+
+  const handleScrollProgress = useCallback(() => {
+    if (isPaginated || restoringRef.current) return;
+    const idx = getFirstVisibleParagraphInScroll();
+    scheduleProgressSave(chapterIndex, idx);
+  }, [isPaginated, chapterIndex, getFirstVisibleParagraphInScroll, scheduleProgressSave]);
 
   // Reset per-chapter state on chapter change
   useEffect(() => {
@@ -228,10 +331,12 @@ export function ReaderView({
     setConfirmDeleteIllId(null);
     setParaCollapseOverrides({});
     setCoverAnimClass('');
-    if (!isPaginated && scrollContainerRef.current && pendingFocusParaRef.current === null) {
-      scrollContainerRef.current.scrollTo({ top: 0 });
-    }
-  }, [book?.id, chapter?.id, isPaginated]);
+  }, [book?.id, chapter?.id]);
+
+  // Keep latestProgressRef in sync when opening a different book or chapter
+  const currentBookId = book?.id || '';
+  const currentChapterId = chapter?.id || '';
+  const currentRestoreKey = `${currentBookId}:${currentChapterId}:${readerSettings.pageTurnMode}`;
 
   const triggerHighlight = useCallback((idx: number) => {
     setHighlightedParagraph(idx);
@@ -273,25 +378,109 @@ export function ReaderView({
 
     if (pendingLastPageRef.current) {
       pendingLastPageRef.current = false;
-      setPageIndex(nextTotal - 1);
+      const lastPage = nextTotal - 1;
+      setPageIndex(lastPage);
+      restoringRef.current = false;
+      const lastPara = getFirstVisibleParagraphInPage(lastPage);
+      scheduleProgressSave(chapterIndex, lastPara);
       return;
     }
 
     if (pendingFocusParaRef.current !== null) {
-      const targetPara = pendingFocusParaRef.current;
+      const { idx: targetPara, highlight } = pendingFocusParaRef.current;
       pendingFocusParaRef.current = null;
       const paraNode = paragraphRefs.current.get(targetPara);
       if (paraNode && viewportRef.current) {
         const offset = paraNode.offsetLeft;
         const targetPage = Math.min(nextTotal - 1, Math.max(0, Math.floor(offset / stride)));
         setPageIndex(targetPage);
-        triggerHighlight(targetPara);
-        return;
+        latestProgressRef.current = { chapterIndex, paragraphIndex: targetPara };
+        if (highlight) triggerHighlight(targetPara);
       }
+      window.setTimeout(() => {
+        restoringRef.current = false;
+      }, 150);
+      return;
     }
 
     setPageIndex((prev) => Math.min(prev, nextTotal - 1));
-  }, [isPaginated, pageSize.width, triggerHighlight]);
+  }, [isPaginated, pageSize.width, chapterIndex, getFirstVisibleParagraphInPage, scheduleProgressSave, triggerHighlight]);
+
+  // Restore saved paragraph position when opening a book, changing chapters, or switching reading mode
+  useEffect(() => {
+    if (!book || !chapter) return;
+    if (restoredKeyRef.current === currentRestoreKey) return;
+    restoredKeyRef.current = currentRestoreKey;
+
+    const targetPara =
+      pendingFocusParaRef.current?.idx ??
+      (latestProgressRef.current.chapterIndex === chapterIndex
+        ? latestProgressRef.current.paragraphIndex
+        : Math.max(0, book.progress.paragraphIndex || 0));
+
+    // Sync refs to current chapter/paragraph when opening a brand new book
+    if (latestProgressRef.current.chapterIndex !== chapterIndex) {
+      latestProgressRef.current = { chapterIndex, paragraphIndex: targetPara };
+      lastSavedProgressRef.current = { chapterIndex, paragraphIndex: targetPara };
+    }
+
+    if (pendingLastPageRef.current && isPaginated) {
+      restoringRef.current = true;
+      window.setTimeout(recomputePages, 40);
+      return;
+    }
+
+    if (isPaginated) {
+      restoringRef.current = true;
+      if (targetPara > 0) {
+        pendingFocusParaRef.current = { idx: targetPara, highlight: false };
+      } else {
+        setPageIndex(0);
+      }
+      const t = window.setTimeout(() => {
+        recomputePages();
+        restoringRef.current = false;
+      }, 80);
+      return () => window.clearTimeout(t);
+    }
+
+    // Scroll mode restore
+    restoringRef.current = true;
+    const container = scrollContainerRef.current;
+    if (targetPara <= 0) {
+      if (container) container.scrollTo({ top: 0 });
+      const t = window.setTimeout(() => {
+        restoringRef.current = false;
+      }, 120);
+      return () => window.clearTimeout(t);
+    }
+
+    const scrollToTarget = () => {
+      const node = paragraphRefs.current.get(targetPara);
+      const scroller = scrollContainerRef.current;
+      if (node && scroller) {
+        const scrollerTop = scroller.getBoundingClientRect().top;
+        const nodeTop = node.getBoundingClientRect().top;
+        const nextTop = Math.max(0, scroller.scrollTop + (nodeTop - scrollerTop) - 28);
+        scroller.scrollTo({ top: nextTop });
+      }
+    };
+    const raf = window.requestAnimationFrame(() => {
+      scrollToTarget();
+      window.setTimeout(() => {
+        scrollToTarget();
+        restoringRef.current = false;
+      }, 140);
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [book, chapter, chapterIndex, currentRestoreKey, isPaginated, recomputePages]);
+
+  // Save current paragraph whenever pageIndex changes in paginated mode
+  useEffect(() => {
+    if (!isPaginated || restoringRef.current || pageSize.width <= 0) return;
+    const visiblePara = getFirstVisibleParagraphInPage(pageIndex);
+    scheduleProgressSave(chapterIndex, visiblePara);
+  }, [isPaginated, pageIndex, pageSize.width, chapterIndex, getFirstVisibleParagraphInPage, scheduleProgressSave]);
 
   useLayoutEffect(() => {
     if (!isPaginated) return;
@@ -322,7 +511,7 @@ export function ReaderView({
   useEffect(() => {
     if (focusParagraphIndex === null || !chapter) return;
     if (isPaginated) {
-      pendingFocusParaRef.current = focusParagraphIndex;
+      pendingFocusParaRef.current = { idx: focusParagraphIndex, highlight: true };
       setSelectedParagraph(null);
       window.setTimeout(recomputePages, 40);
     } else {
@@ -330,24 +519,28 @@ export function ReaderView({
       if (node) {
         node.scrollIntoView({ behavior: 'smooth', block: 'center' });
         triggerHighlight(focusParagraphIndex);
+        scheduleProgressSave(chapterIndex, focusParagraphIndex);
       }
     }
     onFocusHandled();
-  }, [focusParagraphIndex, chapter, isPaginated, recomputePages, triggerHighlight, onFocusHandled]);
+  }, [focusParagraphIndex, chapter, chapterIndex, isPaginated, recomputePages, triggerHighlight, scheduleProgressSave, onFocusHandled]);
 
   const goToChapter = useCallback(
     (nextIdx: number, targetPara = 0, goToEnd = false) => {
       if (nextIdx < 0 || nextIdx >= chapters.length) return;
+      clearSaveTimer();
       pendingLastPageRef.current = goToEnd;
-      pendingFocusParaRef.current = goToEnd ? null : targetPara > 0 ? targetPara : null;
+      pendingFocusParaRef.current = goToEnd ? null : targetPara > 0 ? { idx: targetPara, highlight: false } : null;
+      latestProgressRef.current = { chapterIndex: nextIdx, paragraphIndex: targetPara };
+      lastSavedProgressRef.current = { chapterIndex: nextIdx, paragraphIndex: targetPara };
       if (!goToEnd) setPageIndex(0);
-      onUpdateProgress(nextIdx, targetPara);
+      onUpdateProgressRef.current(nextIdx, targetPara);
       setDrawer('none');
       if (!isPaginated && scrollContainerRef.current && targetPara === 0) {
         scrollContainerRef.current.scrollTo({ top: 0, behavior: 'smooth' });
       }
     },
-    [chapters.length, onUpdateProgress, isPaginated]
+    [chapters.length, isPaginated]
   );
 
   const flipPage = useCallback(
@@ -447,13 +640,14 @@ export function ReaderView({
     });
     if (targetChapterIdx === chapterIndex) {
       if (isPaginated) {
-        pendingFocusParaRef.current = targetParagraphIdx;
+        pendingFocusParaRef.current = { idx: targetParagraphIdx, highlight: true };
         window.setTimeout(recomputePages, 30);
       } else {
         const node = paragraphRefs.current.get(targetParagraphIdx);
         if (node) {
           node.scrollIntoView({ behavior: 'smooth', block: 'center' });
           triggerHighlight(targetParagraphIdx);
+          scheduleProgressSave(chapterIndex, targetParagraphIdx);
         }
       }
       return;
@@ -1081,6 +1275,7 @@ export function ReaderView({
         <div
           ref={scrollContainerRef}
           className="flex-1 overflow-y-auto pt-safe pb-safe"
+          onScroll={handleScrollProgress}
           onTouchStart={handleTouchStart}
           onTouchEnd={handleTouchEnd}
           onTouchCancel={resetTouchDrag}
@@ -1131,7 +1326,10 @@ export function ReaderView({
           <div className="flex items-center gap-1 min-w-0">
             <button
               type="button"
-              onClick={onGoToShelf}
+              onClick={() => {
+                flushProgressSave();
+                onGoToShelf();
+              }}
               className="min-h-[40px] px-2.5 rounded-lg hover:bg-[var(--bg-subtle)] flex items-center gap-1 text-sm font-medium shrink-0"
             >
               <ArrowLeft className="w-4 h-4" />
