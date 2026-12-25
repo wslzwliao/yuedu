@@ -129,6 +129,8 @@ export function ReaderView({
   const [pageIndex, setPageIndex] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [pageSize, setPageSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
+  const [dragOffsetX, setDragOffsetX] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
   const [coverAnimClass, setCoverAnimClass] = useState('');
   const pendingLastPageRef = useRef(false);
   const pendingFocusParaRef = useRef<number | null>(null);
@@ -139,8 +141,16 @@ export function ReaderView({
   const paragraphRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const singleTapTimerRef = useRef<number | null>(null);
   const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
-  const swipeStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
-  const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
+  const touchSwipeRef = useRef<{
+    x: number;
+    y: number;
+    time: number;
+    lockedAxis: 'none' | 'x' | 'y';
+    lastDx: number;
+    paraIdx: number | null;
+  } | null>(null);
+  const mouseDownPosRef = useRef<{ x: number; y: number } | null>(null);
+  const lastTouchTimeRef = useRef(0);
   const highlightTimerRef = useRef<number | null>(null);
 
   const isPaginated = readerSettings.pageTurnMode === 'slide' || readerSettings.pageTurnMode === 'cover';
@@ -471,61 +481,144 @@ export function ReaderView({
     setMenuVisible(true);
   };
 
-  const handleReaderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    pointerDownPosRef.current = { x: e.clientX, y: e.clientY };
-    if (isPaginated) {
-      swipeStartRef.current = { x: e.clientX, y: e.clientY, time: Date.now() };
+  const resetTouchDrag = () => {
+    touchSwipeRef.current = null;
+    setIsDragging(false);
+    setDragOffsetX(0);
+  };
+
+  // Dedicated mobile touch handlers: live finger-following swipe in paginated modes + double-tap + single-tap
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length !== 1 || isInteractiveTarget(e.target)) {
+      resetTouchDrag();
+      return;
+    }
+    const touch = e.touches[0];
+    const paraEl = (e.target instanceof Element ? e.target.closest('[data-para-index]') : null) as HTMLElement | null;
+    const paraIdx = paraEl ? Number(paraEl.dataset.paraIndex) : null;
+    touchSwipeRef.current = {
+      x: touch.clientX,
+      y: touch.clientY,
+      time: Date.now(),
+      lockedAxis: 'none',
+      lastDx: 0,
+      paraIdx: paraIdx !== null && Number.isFinite(paraIdx) ? paraIdx : null,
+    };
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    const state = touchSwipeRef.current;
+    if (!state || e.touches.length !== 1 || !isPaginated) return;
+
+    const selText = window.getSelection()?.toString().trim() || '';
+    if (selText.length > 0) {
+      resetTouchDrag();
+      return;
+    }
+
+    const touch = e.touches[0];
+    const dx = touch.clientX - state.x;
+    const dy = touch.clientY - state.y;
+
+    if (state.lockedAxis === 'none') {
+      if (Math.hypot(dx, dy) < 8) return;
+      if (Math.abs(dx) > Math.abs(dy) * 1.15) {
+        state.lockedAxis = 'x';
+        clearSingleTapTimer();
+        setIsDragging(true);
+      } else {
+        state.lockedAxis = 'y';
+        return;
+      }
+    }
+
+    if (state.lockedAxis === 'x') {
+      state.lastDx = dx;
+      const atStart = chapterIndex === 0 && pageIndex === 0 && dx > 0;
+      const atEnd = chapterIndex >= chapters.length - 1 && pageIndex >= totalPages - 1 && dx < 0;
+      const damped = atStart || atEnd ? dx * 0.25 : dx;
+      setDragOffsetX(damped);
     }
   };
 
-  const handleReaderPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    lastTouchTimeRef.current = Date.now();
+    const state = touchSwipeRef.current;
+    const touch = e.changedTouches[0];
+    if (!state || !touch) {
+      resetTouchDrag();
+      return;
+    }
+
+    const dx = touch.clientX - state.x;
+    const dy = touch.clientY - state.y;
+    const dt = Math.max(1, Date.now() - state.time);
+    const wasHorizontalDrag = state.lockedAxis === 'x';
+    const paraIdx = state.paraIdx;
+
+    resetTouchDrag();
+
     if (isInteractiveTarget(e.target)) return;
 
-    const start = pointerDownPosRef.current;
-    pointerDownPosRef.current = null;
-    if (!start) return;
+    const selText = window.getSelection()?.toString().trim() || '';
+    if (selText.length > 0) return;
 
-    const dx = e.clientX - start.x;
-    const dy = e.clientY - start.y;
-    const dist = Math.hypot(dx, dy);
-
-    // Handle horizontal swipe in paginated modes
-    if (isPaginated && swipeStartRef.current) {
-      const dt = Date.now() - swipeStartRef.current.time;
-      swipeStartRef.current = null;
-      const selText = window.getSelection()?.toString().trim() || '';
-      if (!selText && dt < 600 && Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
-        clearSingleTapTimer();
+    if (isPaginated && wasHorizontalDrag) {
+      const velocity = Math.abs(dx) / dt; // px/ms
+      const threshold = Math.min(72, Math.max(36, window.innerWidth * 0.12));
+      if (Math.abs(dx) >= threshold || (Math.abs(dx) >= 24 && velocity > 0.35)) {
         flipPage(dx < 0 ? 1 : -1);
-        return;
       }
+      return;
     }
 
-    // Ignore drags (e.g. scrolling or selecting text)
-    if (dist > 10) return;
+    // Ignore drags (e.g. scrolling in scroll mode)
+    if (Math.hypot(dx, dy) > 10) return;
 
-    const selection = window.getSelection()?.toString().trim() || '';
-    if (selection.length > 0) return;
-
-    const paraEl = (e.target instanceof Element ? e.target.closest('[data-para-index]') : null) as HTMLElement | null;
-    const paraIdx = paraEl ? Number(paraEl.dataset.paraIndex) : null;
-
-    // Detect mobile touch double-tap cleanly (desktop uses onDoubleClick)
-    if (e.pointerType === 'touch') {
-      const now = Date.now();
-      const prev = lastTapRef.current;
-      if (prev && now - prev.time < 280 && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) < 32) {
-        clearSingleTapTimer();
-        lastTapRef.current = null;
-        if (paraIdx !== null && Number.isFinite(paraIdx)) {
-          setMenuVisible(false);
-          setSelectedParagraph((cur) => (cur === paraIdx ? null : paraIdx));
-          onUpdateProgress(chapterIndex, paraIdx);
-        }
-        return;
+    // Mobile double-tap opens paragraph action bar cleanly (NO long-press)
+    const now = Date.now();
+    const prev = lastTapRef.current;
+    if (prev && now - prev.time < 280 && Math.hypot(touch.clientX - prev.x, touch.clientY - prev.y) < 32) {
+      clearSingleTapTimer();
+      lastTapRef.current = null;
+      if (paraIdx !== null) {
+        setMenuVisible(false);
+        setSelectedParagraph((cur) => (cur === paraIdx ? null : paraIdx));
+        onUpdateProgress(chapterIndex, paraIdx);
       }
-      lastTapRef.current = { time: now, x: e.clientX, y: e.clientY };
+      return;
     }
+    lastTapRef.current = { time: now, x: touch.clientX, y: touch.clientY };
+
+    const rectWidth = window.innerWidth;
+    clearSingleTapTimer();
+    singleTapTimerRef.current = window.setTimeout(() => {
+      const activeSel = window.getSelection()?.toString().trim() || '';
+      if (activeSel.length > 0) return;
+      handleCanvasSingleAction(touch.clientX, rectWidth);
+    }, 230);
+  };
+
+  // Desktop mouse click handler (leaves drag completely free for text selection)
+  const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (Date.now() - lastTouchTimeRef.current < 650) return;
+    if (e.button !== 0 || isInteractiveTarget(e.target)) {
+      mouseDownPosRef.current = null;
+      return;
+    }
+    mouseDownPosRef.current = { x: e.clientX, y: e.clientY };
+  };
+
+  const handleMouseUp = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (Date.now() - lastTouchTimeRef.current < 650) return;
+    if (isInteractiveTarget(e.target)) return;
+    const start = mouseDownPosRef.current;
+    mouseDownPosRef.current = null;
+    if (!start) return;
+    if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8) return;
+
+    const selText = window.getSelection()?.toString().trim() || '';
+    if (selText.length > 0) return;
 
     const rectWidth = window.innerWidth;
     clearSingleTapTimer();
@@ -555,7 +648,9 @@ export function ReaderView({
           {displayTitle}
         </h1>
         <p className="text-[11px] opacity-45 mt-2">
-          双击段落生成配图或净化 · 单击屏幕呼出菜单
+          {isPaginated
+            ? '左右滑动或点两侧翻页 · 单击呼出菜单 · 双击段落操作'
+            : '单击呼出菜单（可切换翻页样式） · 双击段落操作'}
         </p>
       </header>
 
@@ -931,20 +1026,24 @@ export function ReaderView({
       {/* Reading Canvas */}
       {isPaginated ? (
         <div
-          className="relative flex-1 overflow-hidden select-text pt-safe pb-safe"
+          className="relative flex-1 overflow-hidden select-text pt-safe pb-safe touch-pan-y overscroll-x-none"
           style={{
             paddingLeft: `${contentHorizontalPad}px`,
             paddingRight: `${contentHorizontalPad}px`,
           }}
-          onPointerDown={handleReaderPointerDown}
-          onPointerUp={handleReaderPointerUp}
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
+          onTouchCancel={resetTouchDrag}
+          onMouseDown={handleMouseDown}
+          onMouseUp={handleMouseUp}
         >
           <div className="h-full w-full max-w-[920px] mx-auto pt-8 pb-10 flex flex-col">
             <div ref={viewportRef} className="relative flex-1 overflow-hidden">
               <div
                 ref={columnsRef}
-                className={`h-full ${
-                  readerSettings.pageTurnMode === 'cover' ? coverAnimClass : ''
+                className={`h-full will-change-transform ${
+                  !isDragging && readerSettings.pageTurnMode === 'cover' ? coverAnimClass : ''
                 }`}
                 style={
                   pageSize.width > 0 && pageSize.height > 0
@@ -953,11 +1052,14 @@ export function ReaderView({
                         columnGap: `${PAGE_GAP}px`,
                         columnFill: 'auto',
                         height: `${pageSize.height}px`,
-                        transform: `translate3d(-${pageIndex * pageStride}px, 0, 0)`,
-                        transition:
-                          readerSettings.pageTurnMode === 'slide'
+                        transform: `translate3d(${-pageIndex * pageStride + dragOffsetX}px, 0, 0)`,
+                        transition: isDragging
+                          ? 'none'
+                          : readerSettings.pageTurnMode === 'slide'
                             ? 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)'
-                            : 'none',
+                            : dragOffsetX === 0
+                              ? 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)'
+                              : 'none',
                       }
                     : undefined
                 }
@@ -979,8 +1081,11 @@ export function ReaderView({
         <div
           ref={scrollContainerRef}
           className="flex-1 overflow-y-auto pt-safe pb-safe"
-          onPointerDown={handleReaderPointerDown}
-          onPointerUp={handleReaderPointerUp}
+          onTouchStart={handleTouchStart}
+          onTouchEnd={handleTouchEnd}
+          onTouchCancel={resetTouchDrag}
+          onMouseDown={handleMouseDown}
+          onMouseUp={handleMouseUp}
         >
           <article
             className="mx-auto pt-10 pb-24 select-text"
