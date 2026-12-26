@@ -125,6 +125,22 @@ export function PromptActionSheet({
   const [auditPasteText, setAuditPasteText] = useState('');
   const autoExtractKeyRef = useRef<string | null>(null);
 
+  const updateAuditLexicon = (
+    key: keyof AuditFilterConfig['lexicon'],
+    patch: { enabled?: boolean; action?: AuditRuleAction }
+  ) => {
+    const current = auditConfig.lexicon;
+    const lexicon = {
+      age: key === 'age' ? { ...current.age, ...patch } : current.age,
+      school: key === 'school' ? { ...current.school, ...patch } : current.school,
+      occupation: key === 'occupation' ? { ...current.occupation, ...patch } : current.occupation,
+      sensitive: key === 'sensitive' ? { ...current.sensitive, ...patch } : current.sensitive,
+    };
+    const next = { ...auditConfig, lexicon };
+    setAuditConfig(next);
+    saveAuditFilterConfig(next);
+  };
+
   useEffect(() => {
     if (!target) return;
     const latest = loadAuditFilterConfig();
@@ -803,15 +819,7 @@ export function PromptActionSheet({
                       checked={setting.enabled}
                       disabled={!auditConfig.enabled}
                       onChange={(e) => {
-                        const next = {
-                          ...auditConfig,
-                          lexicon: {
-                            ...auditConfig.lexicon,
-                            [key]: { ...auditConfig.lexicon[key], enabled: e.target.checked },
-                          },
-                        };
-                        setAuditConfig(next);
-                        saveAuditFilterConfig(next);
+                        updateAuditLexicon(key, { enabled: e.target.checked });
                       }}
                     />
                     {label}
@@ -820,15 +828,7 @@ export function PromptActionSheet({
                     value={setting.action}
                     disabled={!auditConfig.enabled || !setting.enabled}
                     onChange={(e) => {
-                      const next = {
-                        ...auditConfig,
-                        lexicon: {
-                          ...auditConfig.lexicon,
-                          [key]: { ...auditConfig.lexicon[key], action: e.target.value as AuditRuleAction },
-                        },
-                      };
-                      setAuditConfig(next);
-                      saveAuditFilterConfig(next);
+                      updateAuditLexicon(key, { action: e.target.value as AuditRuleAction });
                     }}
                     className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 py-1"
                   >
