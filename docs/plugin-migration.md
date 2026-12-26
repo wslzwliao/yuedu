@@ -15,6 +15,8 @@ Supported protocols:
 
 ConfigView persists the protocol alongside the existing base URL, key and model. Model-list discovery remains limited to OpenAI-compatible endpoints; other providers use a manually entered model name.
 
+Suggested Base URLs: OpenAI Chat Completions / Responses use https://api.openai.com/v1; Gemini uses https://generativelanguage.googleapis.com/v1beta; Anthropic uses https://api.anthropic.com.
+
 The adapters preserve system/developer messages, text and supported image parts, and historical function/tool-call messages. The audit sanitizer scans text segments inside multimodal messages; the legacy plain-text proxy remains scoped to plain string messages. Provider responses are normalized by requestPipeline.ts; common tool-call envelopes and provider finish reasons are recognized. API keys are passed only in request headers and are not added to run history.
 
 ## Response completeness
