@@ -114,7 +114,11 @@ export function extractProviderResponse(raw: unknown): ResponseClassification {
   const candidate = candidates[0] as Record<string, unknown> | undefined;
   const candidateContent = candidate?.content as Record<string, unknown> | undefined;
   const candidateParts = Array.isArray(candidateContent?.parts) ? candidateContent.parts : [];
-  const finishRaw = String(choice?.finish_reason ?? data.stop_reason ?? candidate?.finishReason ?? data.status ?? '');
+  const incompleteDetails = data.incomplete_details && typeof data.incomplete_details === 'object'
+    ? data.incomplete_details as Record<string,unknown> : undefined;
+  const promptFeedback = data.promptFeedback && typeof data.promptFeedback === 'object'
+    ? data.promptFeedback as Record<string,unknown> : undefined;
+  const finishRaw = String(choice?.finish_reason ?? data.stop_reason ?? candidate?.finishReason ?? incompleteDetails?.reason ?? data.status ?? '');
   const finishReason = ['MAX_TOKENS','max_tokens','max_output_tokens'].includes(finishRaw) ? 'length' : finishRaw;
   let text = extractTextFromContent(message?.content ?? data.content);
   if (!text && candidates.length) text = candidateParts.map(safeTextPart).filter(Boolean).join('').trim();
@@ -152,9 +156,9 @@ export function extractProviderResponse(raw: unknown): ResponseClassification {
       }
     }
   }
-  const isRefusal = refusal.trim() || finishRaw === 'refusal' || finishRaw === 'SAFETY' || REFUSAL_PATTERNS.some(re => re.test(text));
+  const isRefusal = refusal.trim() || finishRaw === 'refusal' || finishRaw === 'SAFETY' || Boolean(promptFeedback?.blockReason) || REFUSAL_PATTERNS.some(re => re.test(text));
   const recoveredToolCalls = recoverToolCallArguments(toolCalls);
-  if (isRefusal) return { outcome:'refusal', finishReason, text, reasoning, refusal:refusal || finishRaw, toolCalls:recoveredToolCalls };
+  if (isRefusal) return { outcome:'refusal', finishReason, text, reasoning, refusal:refusal || finishRaw || String(promptFeedback?.blockReason ?? ''), toolCalls:recoveredToolCalls };
   if (recoveredToolCalls.length) return { outcome:'tool-call', finishReason, text, reasoning, refusal, toolCalls:recoveredToolCalls };
   if (finishReason === 'length') return { outcome:'truncated', finishReason, text, reasoning, refusal, toolCalls:recoveredToolCalls };
   return { outcome: text ? 'success' : 'empty', finishReason, text, reasoning, refusal, toolCalls:recoveredToolCalls };
