@@ -1190,11 +1190,14 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
     const safeMessages = messages
       .map((m): Record<string, unknown> | null => {
         if (!m || typeof m !== 'object' || typeof m.role !== 'string') return null;
-        const content = sanitizeMessageContent(m.content);
-        if (content === null) return null;
         const normalizedRole = m.role.toLowerCase();
         const role = ALLOWED_ROLES.has(normalizedRole) ? normalizedRole : 'user';
-        const out: Record<string, unknown> = { role, content };
+        const content = sanitizeMessageContent(m.content);
+        const hasAssistantCall = role === 'assistant' &&
+          (Array.isArray((m as { tool_calls?: unknown }).tool_calls) ||
+           Boolean((m as { function_call?: unknown }).function_call));
+        if (content === null && !hasAssistantCall) return null;
+        const out: Record<string, unknown> = { role, content: content ?? '' };
         if (typeof (m as { name?: unknown }).name === 'string' && (m as { name: string }).name.trim()) {
           out.name = (m as { name: string }).name.trim().slice(0, 64);
         }
@@ -1382,6 +1385,8 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
             reasoning_content?: unknown;
             reasoning?: unknown;
             refusal?: unknown;
+            tool_calls?: unknown[];
+            function_call?: unknown;
           };
         }>;
         usage?: Record<string, unknown>;
