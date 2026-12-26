@@ -1,6 +1,7 @@
 import {
   DEFAULT_AUDIT_FILTER_CONFIG,
   sanitizePromptMessages,
+  restorePrivacyPlaceholders,
   summarizeAuditStats,
   type AuditFilterConfig,
   type AuditRule,
