@@ -173,7 +173,9 @@ function sanitizeAgeFieldScalar(value: string, config: AuditFilterConfig, stats:
   if (setting.action === 'block') stats.blockedHits += 1;
   if (setting.action === 'flag') return value;
   if (setting.action === 'remove') return '';
-  return match[1] + match[2] + (setting.action === 'mask' ? config.maskPlaceholder : config.blockedPlaceholder) + match[2] + match[4];
+  const placeholder = setting.action === 'mask' ? config.maskPlaceholder : config.blockedPlaceholder;
+  const replacement = match[2] ? match[2] + placeholder + match[2] : JSON.stringify(placeholder);
+  return match[1] + replacement + match[4];
 }
 
 function applyLexicons(text: string, config: AuditFilterConfig, stats: AuditStats): string {
