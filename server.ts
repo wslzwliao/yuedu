@@ -10,6 +10,7 @@ import net from 'net';
 import path from 'path';
 import { extractProviderResponse } from './src/lib/requestPipeline';
 import { buildProviderRequest, type ProviderProtocol } from './src/lib/providerProtocols';
+import { recoverReaderOutput } from './src/lib/responseRecovery';
 import { fileURLToPath } from 'url';
 
 dotenv.config();
@@ -1319,7 +1320,7 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
 
       if (attempt > 0) {
         finishApiLog(pendingLog, {
-          summary: `空回重试中（第 ${attempt + 1}/${MAX_EMPTY_RETRIES + 1} 次 · maxTokens ${attemptMaxTokens}）...`,
+          summary: `响应重试中（空回/截断 · 第 ${attempt + 1}/${MAX_EMPTY_RETRIES + 1} 次 · maxTokens ${attemptMaxTokens}）...`,
           durationMs: Date.now() - startedAt,
         });
       }
@@ -1430,6 +1431,9 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       }
       if (extracted) {
         finalContent = extracted;
+        // A length/max-token finish is retried with a larger budget before returning
+        // a potentially incomplete chapter/prompt result.
+        if (lastFinishReason === 'length' && attempt < MAX_EMPTY_RETRIES) continue;
         break;
       }
       if (typeof lastRefusal === 'string' && lastRefusal.trim()) {
@@ -1440,6 +1444,9 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       }
       // Retry when upstream returned HTTP 200 with empty content (空回 / token truncation)
     }
+
+    const recoveredOutput = recoverReaderOutput(finalContent);
+    if (recoveredOutput.changed) finalContent = recoveredOutput.text;
 
     const totalTokens =
       finalUsage && typeof finalUsage.total_tokens === 'number'
