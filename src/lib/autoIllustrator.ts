@@ -17,6 +17,7 @@ import {
 } from './promptBuilder';
 import { DEFAULT_MAX_CHAPTER_CHARS, DEFAULT_STRIP_TAGS } from '../defaults';
 import { applyOutputReplaceRules, stripCustomXmlTags, transformNovelText } from './textEngine';
+import { prepareReaderPromptMessages } from './auditFilterReaderAdapter';
 import type {
   AspectPreset,
   AutoSceneFocus,
@@ -264,14 +265,19 @@ async function callOpenAiProxy(
   let lastError = '模型返回为空，请稍后重试';
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     try {
+      const filtered = prepareReaderPromptMessages(messages);
+      if (filtered.stats.changedMessages > 0) console.info('[audit-filter]', filtered.summary);
       const res = await fetch('/api/proxy/openai', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-log-source': '自动生图',
+        },
         body: JSON.stringify({
           baseUrl: openaiConfig.baseUrl,
           apiKey: openaiConfig.apiKey,
           model: openaiConfig.model,
-          messages,
+          messages: filtered.messages,
           temperature: openaiConfig.temperature,
           maxTokens: Math.max(openaiConfig.maxTokens || 1600, minMaxTokens + attempt * 600),
           reasoningEffort: openaiConfig.reasoningEffort || '',

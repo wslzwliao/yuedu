@@ -1,5 +1,5 @@
-export type AppTab = 'shelf' | 'gallery' | 'config';
-export type ConfigSection = 'endpoints' | 'presets' | 'schemes' | 'characters' | 'rules' | 'system';
+export type AppTab = 'shelf' | 'gallery' | 'logs' | 'config';
+export type ConfigSection = 'endpoints' | 'presets' | 'schemes' | 'characters' | 'rules' | 'audit' | 'system';
 export type ReaderTheme =
   | 'paper'
   | 'parchment'
@@ -225,6 +225,7 @@ export interface ReaderSettings {
   bgImageDataUrl?: string;
   bgImageOpacity?: number;
   bgImageTextTone?: 'auto' | 'dark' | 'light';
+  manualGenPreference?: string;
 }
 
 export interface QueueTask {
@@ -266,6 +267,7 @@ export interface ExportPresetBundle {
 }
 
 export type ApiLogCategory = 'openai' | 'image';
+export type ApiLogOutcome = 'pending' | 'success' | 'refusal' | 'empty' | 'error' | 'timeout';
 
 export interface ApiLogEntry {
   id: string;
@@ -277,7 +279,21 @@ export interface ApiLogEntry {
   status: number;
   durationMs: number;
   ok: boolean;
+  outcome: ApiLogOutcome;
+  source?: string;
+  finishReason?: string;
   model?: string;
   summary: string;
   detail?: string;
+  preview?: string;
+}
+
+export interface ApiLogCounts {
+  all: number;
+  pending: number;
+  success: number;
+  refusal: number;
+  empty: number;
+  error: number;
+  timeout: number;
 }

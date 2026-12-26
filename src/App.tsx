@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Image as ImageIcon, Library, Plus, SlidersHorizontal, X } from 'lucide-react';
+import { FileText, Image as ImageIcon, Library, Plus, SlidersHorizontal, X } from 'lucide-react';
 import { BookshelfView } from './components/BookshelfView';
 import { ConfigView } from './components/ConfigView';
 import { GalleryView } from './components/GalleryView';
 import { ImportModal } from './components/ImportModal';
 import { ImageLightbox } from './components/ImageLightbox';
+import { LogsView } from './components/LogsView';
 import { PromptActionSheet, type ParagraphTarget } from './components/PromptActionSheet';
 import { ReaderView } from './components/ReaderView';
 import {
@@ -386,6 +387,7 @@ export default function App() {
   const navItems: Array<{ id: AppTab; label: string; icon: typeof Library }> = [
     { id: 'shelf', label: '书架', icon: Library },
     { id: 'gallery', label: '图库', icon: ImageIcon },
+    { id: 'logs', label: '日志', icon: FileText },
     { id: 'config', label: '配置', icon: SlidersHorizontal },
   ];
 
@@ -464,7 +466,7 @@ export default function App() {
           onUpdateProgress={handleUpdateProgress}
           onUpdateBook={(patch) => activeBookId && handleUpdateBook(activeBookId, patch)}
           onUpdateReaderSettings={persistReaderSettings}
-          onEnqueueFromSelection={(chapter, paragraphIndex, selectedText) => {
+          onEnqueueFromSelection={(chapter, paragraphIndex, selectedText, userWish) => {
             if (!activeBook) return;
             const preset =
               presets.find((p) => p.id === (activeBook.defaultPresetId || activePresetId)) ||
@@ -483,6 +485,7 @@ export default function App() {
               chapter,
               paragraphIndex,
               selectedText,
+              userWish,
               preset,
               scheme,
               endpoint,
@@ -535,6 +538,8 @@ export default function App() {
               onSetAsCover={(ill) => handleUpdateBook(ill.bookId, { coverDataUrl: ill.imageDataUrl })}
               onJumpToParagraph={(ill) => void handleJumpFromLightbox(ill)}
             />
+          ) : tab === 'logs' ? (
+            <LogsView activeQueueCount={runningCount} />
           ) : (
             <ConfigView
               section={configSection}
@@ -562,6 +567,7 @@ export default function App() {
               onSetActiveEndpointId={persistActiveEndpointId}
               onClearFinishedTasks={() => imageQueue.clearFinished()}
               onRetryTask={(taskId) => imageQueue.retryTask(taskId)}
+              onOpenLogs={() => setTab('logs')}
             />
           )}
         </main>
@@ -570,7 +576,7 @@ export default function App() {
       {/* Mobile Bottom Tab Bar: completely hidden while reading */}
       {!inImmersiveReader && (
         <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-[var(--bg-canvas)]/95 backdrop-blur-md border-t border-[var(--border-hairline)] pb-safe">
-          <div className="grid grid-cols-3 h-14 items-center">
+          <div className="grid grid-cols-4 h-14 items-center">
             {navItems.map((item) => {
               const Icon = item.icon;
               const active = tab === item.id;

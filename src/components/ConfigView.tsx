@@ -45,8 +45,9 @@ import {
   transformNovelText,
   type ReplaceRuleScope,
 } from '../lib/textEngine';
-import { ApiLogsPanel } from './ApiLogsPanel';
+import { AuditFilterPanel } from './AuditFilterPanel';
 import { SystemUpdatePanel } from './SystemUpdatePanel';
+import { prepareReaderPromptMessages } from '../lib/auditFilterReaderAdapter';
 import type {
   AspectPreset,
   AuthHeaderMode,
@@ -91,6 +92,7 @@ interface ConfigViewProps {
   onSetActiveEndpointId: (id: string) => void;
   onClearFinishedTasks: () => void;
   onRetryTask: (taskId: string) => void;
+  onOpenLogs?: () => void;
 }
 
 function makeId(prefix: string): string {
@@ -113,6 +115,7 @@ const SECTION_TABS: Array<{ id: ConfigSection; label: string }> = [
   { id: 'schemes', label: '画风方案' },
   { id: 'characters', label: '角色卡' },
   { id: 'rules', label: '替换净化' },
+  { id: 'audit', label: '审核过滤' },
   { id: 'system', label: '系统更新' },
 ];
 
@@ -315,14 +318,16 @@ export function ConfigView(props: ConfigViewProps) {
         promptMode: openaiConfig.promptMode,
       });
 
+      const filtered = prepareReaderPromptMessages(messages);
+      if (filtered.stats.changedMessages > 0) console.info('[audit-filter]', filtered.summary);
       const res = await fetch('/api/proxy/openai', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-log-source': '角色提取' },
         body: JSON.stringify({
           baseUrl: openaiConfig.baseUrl,
           apiKey: openaiConfig.apiKey,
           model: openaiConfig.model,
-          messages,
+          messages: filtered.messages,
           temperature: 0.4,
           maxTokens: 1600,
         }),
@@ -996,15 +1001,23 @@ export function ConfigView(props: ConfigViewProps) {
             )}
           </section>
 
-          {/* Both API logs (OpenAI + Image) */}
-          <section className="space-y-3">
-            <div>
-              <h2 className="text-base font-semibold">接口调用日志（生图 &amp; OpenAI）</h2>
-              <p className="text-xs text-[var(--text-secondary)] mt-1">
-                记录最近 100 条代理请求的状态码、耗时与错误详情，不会记录 API 密钥
+          {/* Shortcut to standalone API logs page */}
+          <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold">接口调用日志已独立成页</h2>
+              <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                可在顶部/底部「日志」页实时查看进行中、成功、破限/拒答、空回、超时与错误并一键清理
               </p>
             </div>
-            <ApiLogsPanel />
+            {props.onOpenLogs && (
+              <button
+                type="button"
+                onClick={props.onOpenLogs}
+                className="h-9 px-3.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-xs font-medium hover:bg-[var(--bg-subtle)] shrink-0"
+              >
+                打开日志页
+              </button>
+            )}
           </section>
         </div>
       )}
@@ -2400,7 +2413,10 @@ export function ConfigView(props: ConfigViewProps) {
         </div>
       )}
 
-      {/* 6. Local Manual Git Update */}
+      {/* 6. Prompt Audit & Privacy Filter */}
+      {section === 'audit' && <AuditFilterPanel />}
+
+      {/* 7. Local Manual Git Update */}
       {section === 'system' && <SystemUpdatePanel />}
 
       {/* SillyTavern Preset Import Preview Modal */}

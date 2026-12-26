@@ -316,6 +316,19 @@ export async function hydrateDatabase(): Promise<HydratedState> {
     await db.put('kv', true, 'builtInPresetsV2Seeded');
   }
 
+  const presetsV3Seeded = await db.get('kv', 'builtInPresetsV3Seeded');
+  if (!presetsV3Seeded && Array.isArray(mergedPresets) && mergedPresets.length > 0) {
+    const existingIds = new Set(mergedPresets.map((p) => p.id));
+    const additions = DEFAULT_PRESETS.filter((p) => !existingIds.has(p.id));
+    if (additions.length > 0) {
+      mergedPresets = [...mergedPresets, ...additions];
+      await db.put('kv', mergedPresets, 'presets');
+    }
+    await db.put('kv', true, 'builtInPresetsV3Seeded');
+  } else if (!presetsV3Seeded) {
+    await db.put('kv', true, 'builtInPresetsV3Seeded');
+  }
+
   return {
     books: sortedBooks,
     illustrations: sortedIllustrations,

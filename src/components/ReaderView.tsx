@@ -77,7 +77,8 @@ interface ReaderViewProps {
   onEnqueueFromSelection: (
     chapter: Chapter,
     paragraphIndex: number,
-    selectedText: string
+    selectedText: string,
+    userWish?: string
   ) => void;
   onEnqueueImage: (payload: AutoEnqueuePayload) => void;
   onCharacterUpdates: (bookId: string, drafts: ExtractedCharacterDraft[]) => string[];
@@ -1807,6 +1808,7 @@ export function ReaderView({
   const activeJobsCount = queueTasks.filter(
     (t) => t.status === 'preparing' || t.status === 'queued' || t.status === 'running'
   ).length;
+  const failedJobsCount = queueTasks.filter((t) => t.status === 'error').length;
   const pageStride = pageSize.width + PAGE_GAP;
   const contentHorizontalPad = Math.max(10, Math.min(56, readerSettings.horizontalPadding || 22));
 
@@ -1928,7 +1930,7 @@ export function ReaderView({
                       }
                     : {}),
                 }}
-                className="break-inside-avoid"
+                className=""
               >
               {/* Text paragraph (supports rich EPUB inline hyperlinks safely via React nodes) */}
               {text.length > 0 && (
@@ -1943,8 +1945,9 @@ export function ReaderView({
                   }`}
                 >
                   <p
+                    style={{ orphans: 2, widows: 2 }}
                     className={`break-words select-text ${
-                      block?.isHeading ? 'font-semibold text-[1.15em] leading-snug mt-2' : ''
+                      block?.isHeading ? 'font-semibold text-[1.15em] leading-snug mt-2 break-after-avoid' : ''
                     }`}
                   >
                     {block?.segments && block.segments.length > 0
@@ -2008,12 +2011,13 @@ export function ReaderView({
                   ) : (
                     <div className="space-y-2">
                       {epubImages.map((img) => (
-                        <figure key={img.assetId} className="my-1">
+                        <figure key={img.assetId} className="my-1 break-inside-avoid">
                           <button
                             type="button"
-                            onClick={() =>
-                              setPreviewAsset({ src: img.dataUrl, alt: img.alt || '原书插图' })
-                            }
+                            onClick={(e) => {
+                              e.currentTarget.blur();
+                              setPreviewAsset({ src: img.dataUrl, alt: img.alt || '原书插图' });
+                            }}
                             className="block max-w-full mx-auto rounded-lg overflow-hidden border border-[var(--border-hairline)]"
                           >
                             <img
@@ -2046,7 +2050,7 @@ export function ReaderView({
 
               {/* Pending / running / failed queue indicators */}
               {paraTasks.length > 0 && (
-                <div className="mt-2 space-y-1.5" data-no-reader-tap>
+                <div className="mt-2 space-y-1.5 break-inside-avoid" data-no-reader-tap>
                   {paraTasks.map((task) => (
                     <div
                       key={task.id}
@@ -2116,11 +2120,11 @@ export function ReaderView({
                           <span>收起插画（{paraImages.length}）</span>
                         </button>
                       </div>
-                      <div className="flex gap-3 overflow-x-auto pb-1 snap-x snap-mandatory">
+                      <div className="flex gap-3 overflow-x-auto pb-1 touch-pan-x">
                         {paraImages.map((ill) => (
                           <div
                             key={ill.id}
-                            className={`snap-start shrink-0 rounded-xl overflow-hidden border border-[var(--border-hairline)] bg-[var(--bg-surface)] break-inside-avoid ${
+                            className={`shrink-0 rounded-xl overflow-hidden border border-[var(--border-hairline)] bg-[var(--bg-surface)] break-inside-avoid ${
                               paraImages.length === 1
                                 ? 'w-fit max-w-full mx-auto'
                                 : 'w-[76%] sm:w-[260px]'
@@ -2128,7 +2132,10 @@ export function ReaderView({
                           >
                             <button
                               type="button"
-                              onClick={() => onOpenLightbox(ill)}
+                              onClick={(e) => {
+                                e.currentTarget.blur();
+                                onOpenLightbox(ill);
+                              }}
                               className="w-full flex items-center justify-center bg-[var(--bg-subtle)]/35"
                             >
                               <img
@@ -2282,7 +2289,11 @@ export function ReaderView({
           <div className="h-full w-full max-w-[920px] mx-auto pt-8 pb-10 flex flex-col">
             <div
               ref={viewportRef}
-              className={`relative flex-1 overflow-hidden transition-opacity duration-200 ${
+              onScroll={(e) => {
+                if (e.currentTarget.scrollLeft !== 0) e.currentTarget.scrollLeft = 0;
+                if (e.currentTarget.scrollTop !== 0) e.currentTarget.scrollTop = 0;
+              }}
+              className={`relative flex-1 overflow-clip transition-opacity duration-200 ${
                 readerSettings.bgImageDataUrl ? 'bg-transparent' : 'bg-[var(--reader-bg)]'
               } ${chapterTransitionHidden ? 'opacity-0' : 'opacity-100'}`}
             >
@@ -2317,7 +2328,7 @@ export function ReaderView({
               {crossTurn && pageSize.width > 0 && pageSize.height > 0 && crossTurn.direction === 'next' && nextChapter && (
                 <div
                   aria-hidden="true"
-                  className={`pointer-events-none absolute inset-0 overflow-hidden will-change-transform z-20 ${
+                  className={`pointer-events-none absolute inset-0 overflow-clip will-change-transform z-20 ${
                     readerSettings.bgImageDataUrl ? 'bg-transparent' : 'bg-[var(--reader-bg)]'
                   }`}
                   style={{
@@ -2344,7 +2355,7 @@ export function ReaderView({
               {crossTurn && pageSize.width > 0 && pageSize.height > 0 && crossTurn.direction === 'prev' && prevChapter && (
                 <div
                   aria-hidden="true"
-                  className={`pointer-events-none absolute inset-0 overflow-hidden will-change-transform z-20 ${
+                  className={`pointer-events-none absolute inset-0 overflow-clip will-change-transform z-20 ${
                     readerSettings.bgImageDataUrl ? 'bg-transparent' : 'bg-[var(--reader-bg)]'
                   }`}
                   style={{
@@ -2505,12 +2516,29 @@ export function ReaderView({
             <button
               type="button"
               onClick={() => setDrawer(drawer === 'logs' ? 'none' : 'logs')}
-              className={`min-h-[40px] px-2 rounded-lg text-xs hover:bg-[var(--bg-subtle)] flex items-center gap-1 whitespace-nowrap ${
-                drawer === 'logs' ? 'text-[var(--accent)]' : 'text-[var(--text-secondary)]'
+              className={`relative min-h-[40px] px-2 rounded-lg text-xs hover:bg-[var(--bg-subtle)] flex items-center gap-1 whitespace-nowrap ${
+                drawer === 'logs'
+                  ? 'text-[var(--accent)]'
+                  : failedJobsCount > 0
+                    ? 'text-[var(--danger)]'
+                    : activeJobsCount > 0
+                      ? 'text-[var(--accent)]'
+                      : 'text-[var(--text-secondary)]'
               }`}
             >
               <FileText className="w-4 h-4" />
               <span className="hidden sm:inline">日志</span>
+              {(failedJobsCount > 0 || activeJobsCount > 0) && (
+                <span
+                  className={`font-mono-tabular text-[10px] leading-none px-1 py-0.5 rounded ${
+                    failedJobsCount > 0
+                      ? 'bg-red-500/15 text-[var(--danger)]'
+                      : 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                  }`}
+                >
+                  {failedJobsCount > 0 ? failedJobsCount : activeJobsCount}
+                </span>
+              )}
             </button>
           </div>
         </div>
@@ -3548,13 +3576,45 @@ export function ReaderView({
                 </div>
               </div>
 
-              <div className="p-4 pb-safe border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] flex flex-wrap items-center gap-2 shrink-0">
+              {/* Persistent personal preference box */}
+              <div className="px-4 pt-3 pb-2 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] shrink-0 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="manual-gen-preference"
+                    className="text-[11px] font-medium text-[var(--text-secondary)]"
+                  >
+                    个人喜好（自动记住，下次沿用）
+                  </label>
+                  {(readerSettings.manualGenPreference || '').trim().length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onUpdateReaderSettings({ manualGenPreference: '' })}
+                      className="text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    >
+                      清空
+                    </button>
+                  )}
+                </div>
+                <textarea
+                  id="manual-gen-preference"
+                  rows={2}
+                  value={readerSettings.manualGenPreference || ''}
+                  onChange={(e) =>
+                    onUpdateReaderSettings({ manualGenPreference: e.target.value })
+                  }
+                  placeholder="例如：偏爱近景特写、清冷光影、不要路人、突出眼神和服饰细节..."
+                  className="w-full px-3 py-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-primary)] text-xs leading-relaxed resize-none focus:outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+
+              <div className="px-4 pb-4 pt-2 pb-safe bg-[var(--bg-surface)] flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   type="button"
                   disabled={!chosenText}
                   onClick={() => {
+                    const pref = (readerSettings.manualGenPreference || '').trim();
                     closeSelectionModal();
-                    onEnqueueFromSelection(chapter, anchorParaIdx, chosenText);
+                    onEnqueueFromSelection(chapter, anchorParaIdx, chosenText, pref || undefined);
                     showAutoToast('已转入后台自动生成');
                   }}
                   className="flex-1 min-w-[140px] h-11 px-4 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-medium flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40"

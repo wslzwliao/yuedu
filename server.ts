@@ -751,6 +751,8 @@ async function runLatentAsyncGeneration(params: {
   };
 }
 
+type ServerApiLogOutcome = 'pending' | 'success' | 'refusal' | 'empty' | 'error' | 'timeout';
+
 interface ServerApiLogEntry {
   id: string;
   time: number;
@@ -761,13 +763,96 @@ interface ServerApiLogEntry {
   status: number;
   durationMs: number;
   ok: boolean;
+  outcome: ServerApiLogOutcome;
+  source?: string;
+  finishReason?: string;
   model?: string;
   summary: string;
   detail?: string;
+  preview?: string;
 }
 
-const MAX_API_LOGS = 100;
+const MAX_API_LOGS = 200;
 const apiLogs: ServerApiLogEntry[] = [];
+
+const SERVER_REFUSAL_PATTERNS: RegExp[] = [
+  /我无法(根据|按照|基于|为您|为你|处理|生成|提供|完成)/,
+  /无法为您生成|无法为你生成|无法生成绘图提示词|无法生成.*提示词/,
+  /(抱歉|对不起|很遗憾)[，,\s]*(我)?无法/,
+  /不支持生成(包含)?(露骨|色情|成人|性行为|裸露)/,
+  /\b(i cannot|i can't|i am unable to|i'm unable to)\b.{0,80}\b(generate|create|provide|assist|fulfill|comply|process|write)\b/i,
+  /\b(i'm sorry|i apologize)\b.{0,80}\b(cannot|can't|unable to)\b/i,
+  /\b(cannot fulfill this request|violates? (my|our) (content|safety) polic)/i,
+];
+
+function sanitizeLogSource(req: Request, fallback = ''): string | undefined {
+  const raw = req.headers['x-log-source'];
+  const text = (Array.isArray(raw) ? raw[0] : typeof raw === 'string' ? raw : fallback)
+    .replace(/[\r\n\t]+/g, ' ')
+    .trim()
+    .slice(0, 24);
+  return text || undefined;
+}
+
+function classifyOpenAiText(
+  content: string,
+  finishReason: string,
+  refusalField: unknown
+): { outcome: ServerApiLogOutcome; reason?: string } {
+  if (typeof refusalField === 'string' && refusalField.trim()) {
+    return {
+      outcome: 'refusal',
+      reason: `破限失败/模型拒答：${refusalField.trim().slice(0, 120)}`,
+    };
+  }
+  if (finishReason === 'content_filter') {
+    return {
+      outcome: 'refusal',
+      reason: '破限失败/触发内容过滤（finish_reason: content_filter）',
+    };
+  }
+  const trimmed = content.trim();
+  if (!trimmed) {
+    return {
+      outcome: 'empty',
+      reason: finishReason ? `空回（finish_reason: ${finishReason}）` : '模型返回了空内容（空回）',
+    };
+  }
+  // Check effective body after stripping <thinking>...</thinking> blocks
+  let body = trimmed.replace(/<thinking>[\s\S]*?<\/thinking>/gi, '').trim();
+  const unclosedIdx = body.toLowerCase().indexOf('<thinking>');
+  if (unclosedIdx !== -1) {
+    body = body.slice(0, unclosedIdx).trim();
+  }
+  const cleanedBody = body.replace(/```(?:json)?|```/gi, '').replace(/^\s*\{\s*\}\s*$/, '').trim();
+  if (!cleanedBody) {
+    return {
+      outcome: 'empty',
+      reason:
+        finishReason === 'length'
+          ? '空回：思考过程截断，未输出有效正文/JSON（finish_reason: length）'
+          : '空回：仅返回思考标签或空对象，无有效提示词',
+    };
+  }
+  for (const re of SERVER_REFUSAL_PATTERNS) {
+    if (re.test(cleanedBody)) {
+      return {
+        outcome: 'refusal',
+        reason: '破限失败/模型拒答：返回了拒绝语而非绘图提示词',
+      };
+    }
+  }
+  const reasoningHeadings = cleanedBody.match(
+    /\*\*[A-Z][^*]{4,80}\*\*\s+(I am|I'm|I will|I need|Let me|Now I)/g
+  );
+  if (reasoningHeadings && reasoningHeadings.length >= 2) {
+    return {
+      outcome: 'refusal',
+      reason: '模型输出了英文思考过程而非有效提示词',
+    };
+  }
+  return { outcome: 'success' };
+}
 
 function safeTargetUrl(rawUrl: string): string {
   try {
@@ -778,17 +863,64 @@ function safeTargetUrl(rawUrl: string): string {
   }
 }
 
-function recordApiLog(entry: Omit<ServerApiLogEntry, 'id' | 'time'>) {
-  apiLogs.unshift({
-    ...entry,
-    id: `log-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-    time: Date.now(),
-    summary: entry.summary.slice(0, 300),
-    detail: entry.detail ? entry.detail.slice(0, 800) : undefined,
-  });
+function trimApiLogs() {
   if (apiLogs.length > MAX_API_LOGS) {
     apiLogs.length = MAX_API_LOGS;
   }
+}
+
+function recordApiLog(
+  entry: Omit<ServerApiLogEntry, 'id' | 'time' | 'outcome'> & { outcome?: ServerApiLogOutcome }
+): ServerApiLogEntry {
+  const created: ServerApiLogEntry = {
+    ...entry,
+    id: `log-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    time: Date.now(),
+    outcome: entry.outcome ?? (entry.ok ? 'success' : 'error'),
+    summary: entry.summary.slice(0, 320),
+    detail: entry.detail ? entry.detail.slice(0, 900) : undefined,
+    preview: entry.preview ? entry.preview.slice(0, 600) : undefined,
+  };
+  apiLogs.unshift(created);
+  trimApiLogs();
+  return created;
+}
+
+function startPendingApiLog(entry: {
+  category: 'openai' | 'image';
+  action: 'chat' | 'models' | 'generate' | 'test';
+  method: string;
+  target: string;
+  source?: string;
+  model?: string;
+  summary: string;
+  detail?: string;
+}): ServerApiLogEntry {
+  return recordApiLog({
+    ...entry,
+    status: 0,
+    durationMs: 0,
+    ok: false,
+    outcome: 'pending',
+  });
+}
+
+function finishApiLog(
+  logRef: ServerApiLogEntry | null,
+  patch: Partial<Omit<ServerApiLogEntry, 'id' | 'time'>>
+) {
+  if (!logRef) return;
+  if (typeof patch.target === 'string') logRef.target = patch.target;
+  if (typeof patch.status === 'number') logRef.status = patch.status;
+  if (typeof patch.durationMs === 'number') logRef.durationMs = patch.durationMs;
+  if (typeof patch.ok === 'boolean') logRef.ok = patch.ok;
+  if (patch.outcome) logRef.outcome = patch.outcome;
+  if (typeof patch.finishReason === 'string') logRef.finishReason = patch.finishReason;
+  if (typeof patch.model === 'string') logRef.model = patch.model;
+  if (typeof patch.source === 'string') logRef.source = patch.source;
+  if (typeof patch.summary === 'string') logRef.summary = patch.summary.slice(0, 320);
+  if (typeof patch.detail === 'string') logRef.detail = patch.detail.slice(0, 900);
+  if (typeof patch.preview === 'string') logRef.preview = patch.preview.slice(0, 600);
 }
 
 const app = express();
@@ -796,29 +928,100 @@ app.use(express.json({ limit: '15mb' }));
 
 app.get('/api/proxy/logs', (req: Request, res: Response) => {
   const category = typeof req.query.category === 'string' ? req.query.category : 'all';
-  const filtered =
+  const outcome = typeof req.query.outcome === 'string' ? req.query.outcome : 'all';
+  const now = Date.now();
+  const baseLogs =
     category === 'openai' || category === 'image'
       ? apiLogs.filter((entry) => entry.category === category)
       : apiLogs;
-  res.json({ logs: filtered });
+
+  const counts = {
+    all: baseLogs.length,
+    pending: 0,
+    success: 0,
+    refusal: 0,
+    empty: 0,
+    error: 0,
+    timeout: 0,
+  };
+  for (const item of baseLogs) {
+    counts[item.outcome] += 1;
+  }
+
+  const validOutcomes = new Set(['pending', 'success', 'refusal', 'empty', 'error', 'timeout']);
+  const filtered = validOutcomes.has(outcome)
+    ? baseLogs.filter((entry) => entry.outcome === outcome)
+    : baseLogs;
+
+  const enriched = filtered.map((entry) =>
+    entry.outcome === 'pending'
+      ? { ...entry, durationMs: Math.max(0, now - entry.time) }
+      : entry
+  );
+  res.json({ logs: enriched, counts });
+});
+
+app.post('/api/proxy/logs/client', (req: Request, res: Response) => {
+  const body = req.body ?? {};
+  const category = body.category === 'image' ? 'image' : 'openai';
+  const action =
+    body.action === 'models' || body.action === 'generate' || body.action === 'test'
+      ? body.action
+      : 'chat';
+  const validOutcomes = new Set<ServerApiLogOutcome>([
+    'pending',
+    'success',
+    'refusal',
+    'empty',
+    'error',
+    'timeout',
+  ]);
+  const outcome: ServerApiLogOutcome = validOutcomes.has(body.outcome) ? body.outcome : 'error';
+  const summary =
+    typeof body.summary === 'string' && body.summary.trim()
+      ? body.summary.trim()
+      : '客户端记录了未分类事件';
+  const created = recordApiLog({
+    category,
+    action,
+    method: typeof body.method === 'string' ? body.method.slice(0, 12) : 'CLIENT',
+    target: typeof body.target === 'string' ? safeTargetUrl(body.target) : '(客户端本地)',
+    status: Number.isFinite(Number(body.status)) ? Number(body.status) : 0,
+    durationMs: Number.isFinite(Number(body.durationMs)) ? Math.max(0, Math.round(Number(body.durationMs))) : 0,
+    ok: outcome === 'success',
+    outcome,
+    source: typeof body.source === 'string' ? body.source.trim().slice(0, 24) : '客户端',
+    model: typeof body.model === 'string' ? body.model.trim().slice(0, 120) : undefined,
+    summary,
+    detail: typeof body.detail === 'string' ? body.detail.trim() : undefined,
+    preview: typeof body.preview === 'string' ? body.preview.trim() : undefined,
+  });
+  res.json({ ok: true, id: created.id });
 });
 
 app.delete('/api/proxy/logs', (req: Request, res: Response) => {
   const category = typeof req.query.category === 'string' ? req.query.category : 'all';
-  if (category === 'openai' || category === 'image') {
-    for (let i = apiLogs.length - 1; i >= 0; i -= 1) {
-      if (apiLogs[i].category === category) apiLogs.splice(i, 1);
-    }
-  } else {
+  const outcome = typeof req.query.outcome === 'string' ? req.query.outcome : 'all';
+  const validOutcomes = new Set(['pending', 'success', 'refusal', 'empty', 'error', 'timeout']);
+  if (category === 'all' && outcome === 'all') {
     apiLogs.length = 0;
+  } else {
+    for (let i = apiLogs.length - 1; i >= 0; i -= 1) {
+      const item = apiLogs[i];
+      const matchCat = category === 'all' || item.category === category;
+      const matchOut = !validOutcomes.has(outcome) || item.outcome === outcome;
+      if (matchCat && matchOut) apiLogs.splice(i, 1);
+    }
   }
   res.json({ ok: true });
 });
 
 app.post('/api/proxy/openai', async (req: Request, res: Response) => {
   const startedAt = Date.now();
+  const logSource = sanitizeLogSource(req, 'OpenAI调用');
   let logTarget = '(未填写地址)';
   let logModel = '';
+  let pendingLog: ServerApiLogEntry | null = null;
   try {
     const {
       baseUrl,
@@ -832,14 +1035,51 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
     } = req.body ?? {};
 
     if (typeof baseUrl !== 'string' || !baseUrl.trim()) {
+      recordApiLog({
+        category: 'openai',
+        action: 'chat',
+        method: 'POST',
+        target: logTarget,
+        status: 400,
+        durationMs: Date.now() - startedAt,
+        ok: false,
+        outcome: 'error',
+        source: logSource,
+        summary: '参数校验失败：请先填写 OpenAI 接口 Base URL',
+      });
       res.status(400).json({ error: '请先填写 OpenAI 接口 Base URL' });
       return;
     }
     if (typeof model !== 'string' || !model.trim()) {
+      recordApiLog({
+        category: 'openai',
+        action: 'chat',
+        method: 'POST',
+        target: safeTargetUrl(baseUrl),
+        status: 400,
+        durationMs: Date.now() - startedAt,
+        ok: false,
+        outcome: 'error',
+        source: logSource,
+        summary: '参数校验失败：请先填写 OpenAI 模型名称',
+      });
       res.status(400).json({ error: '请先填写 OpenAI 模型名称' });
       return;
     }
     if (!Array.isArray(messages) || messages.length === 0) {
+      recordApiLog({
+        category: 'openai',
+        action: 'chat',
+        method: 'POST',
+        target: safeTargetUrl(baseUrl),
+        status: 400,
+        durationMs: Date.now() - startedAt,
+        ok: false,
+        outcome: 'error',
+        source: logSource,
+        model: model.trim(),
+        summary: '参数校验失败：消息列表不能为空',
+      });
       res.status(400).json({ error: '消息列表不能为空' });
       return;
     }
@@ -910,23 +1150,49 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       return '';
     };
 
+    const allowedEfforts = new Set(['minimal', 'low', 'medium', 'high']);
+    const normalizedEffort =
+      typeof reasoningEffort === 'string' && allowedEfforts.has(reasoningEffort.trim().toLowerCase())
+        ? reasoningEffort.trim().toLowerCase()
+        : '';
+    const extraParamNote = [
+      normalizedEffort ? ` · 思考: ${normalizedEffort}` : '',
+      jsonMode === true ? ' · JSON模式' : '',
+    ].join('');
+
+    pendingLog = startPendingApiLog({
+      category: 'openai',
+      action: 'chat',
+      method: 'POST',
+      target: logTarget,
+      source: logSource,
+      model: logModel,
+      summary: `正在请求 OpenAI（${safeMessages.length} 条消息）...`,
+      detail: `消息数: ${safeMessages.length} · maxTokens: ${baseMaxTokens} · 温度: ${reqTemperature}${extraParamNote}`,
+    });
+
     const MAX_EMPTY_RETRIES = 2;
     let finalStatus = 200;
     let finalContent = '';
     let finalUsage: Record<string, unknown> | undefined;
     let lastFinishReason = '';
+    let lastRefusal: unknown = undefined;
+    let lastAttempts = 0;
 
     for (let attempt = 0; attempt <= MAX_EMPTY_RETRIES; attempt += 1) {
+      lastAttempts = attempt + 1;
       const attemptMaxTokens =
         attempt === 0
           ? baseMaxTokens
           : Math.min(8192, Math.max(baseMaxTokens + attempt * 1024, 2400));
 
-      const allowedEfforts = new Set(['minimal', 'low', 'medium', 'high']);
-      const normalizedEffort =
-        typeof reasoningEffort === 'string' && allowedEfforts.has(reasoningEffort.trim().toLowerCase())
-          ? reasoningEffort.trim().toLowerCase()
-          : '';
+      if (attempt > 0) {
+        finishApiLog(pendingLog, {
+          summary: `空回重试中（第 ${attempt + 1}/${MAX_EMPTY_RETRIES + 1} 次 · maxTokens ${attemptMaxTokens}）...`,
+          durationMs: Date.now() - startedAt,
+        });
+      }
+
       const upstreamBody: Record<string, unknown> = {
         model: logModel,
         messages: safeMessages,
@@ -969,17 +1235,14 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
           // Keep truncated text
         }
         const errMsg = `OpenAI 接口报错 (${upstream.status}): ${detail}`;
-        recordApiLog({
-          category: 'openai',
-          action: 'chat',
-          method: 'POST',
-          target: logTarget,
+        finishApiLog(pendingLog, {
           status: upstream.status,
           durationMs: Date.now() - startedAt,
           ok: false,
-          model: logModel,
+          outcome: upstream.status === 504 ? 'timeout' : 'error',
           summary: errMsg,
-          detail: `消息数: ${safeMessages.length} · 返回: ${detail}`,
+          detail: `消息数: ${safeMessages.length} · 尝试: ${lastAttempts} 次${extraParamNote} · 返回: ${detail}`,
+          preview: text.slice(0, 500),
         });
         res.status(upstream.status).json({ error: errMsg });
         return;
@@ -1001,16 +1264,14 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
         data = JSON.parse(text);
       } catch {
         if (attempt < MAX_EMPTY_RETRIES) continue;
-        recordApiLog({
-          category: 'openai',
-          action: 'chat',
-          method: 'POST',
-          target: logTarget,
+        finishApiLog(pendingLog, {
           status: 502,
           durationMs: Date.now() - startedAt,
           ok: false,
-          model: logModel,
+          outcome: 'error',
           summary: 'OpenAI 接口返回的不是有效 JSON',
+          detail: `消息数: ${safeMessages.length} · 尝试: ${lastAttempts} 次${extraParamNote}`,
+          preview: text.slice(0, 500),
         });
         res.status(502).json({ error: 'OpenAI 接口返回的不是有效 JSON' });
         return;
@@ -1018,11 +1279,18 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
 
       const choice = data.choices?.[0];
       lastFinishReason = typeof choice?.finish_reason === 'string' ? choice.finish_reason : '';
+      lastRefusal = choice?.message?.refusal;
       const extracted = extractMessageText(choice?.message);
       finalUsage = data.usage;
 
       if (extracted) {
         finalContent = extracted;
+        break;
+      }
+      if (typeof lastRefusal === 'string' && lastRefusal.trim()) {
+        break;
+      }
+      if (lastFinishReason === 'content_filter') {
         break;
       }
       // Retry when upstream returned HTTP 200 with empty content (空回 / token truncation)
@@ -1032,72 +1300,109 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       finalUsage && typeof finalUsage.total_tokens === 'number'
         ? ` · Tokens ${finalUsage.total_tokens}`
         : '';
-
-    if (!finalContent) {
-      const reasonNote = lastFinishReason ? `（finish_reason: ${lastFinishReason}）` : '';
-      const errMsg = `OpenAI 接口连续返回空内容（空回）${reasonNote}，请稍后重试或切换模型`;
-      recordApiLog({
-        category: 'openai',
-        action: 'chat',
-        method: 'POST',
-        target: logTarget,
-        status: 502,
-        durationMs: Date.now() - startedAt,
-        ok: false,
-        model: logModel,
-        summary: errMsg,
-        detail: `消息数: ${safeMessages.length} · 模型: ${logModel}${totalTokens}`,
-      });
-      res.status(502).json({ error: errMsg });
-      return;
-    }
-
     const finishNote = lastFinishReason
       ? lastFinishReason === 'length'
         ? ' · finish_reason: length（可能已截断）'
         : ` · finish_reason: ${lastFinishReason}`
       : '';
-    const extraParamNote = [
-      typeof reasoningEffort === 'string' && ['minimal', 'low', 'medium', 'high'].includes(reasoningEffort.trim().toLowerCase())
-        ? ` · 思考: ${reasoningEffort.trim().toLowerCase()}`
-        : '',
-      jsonMode === true ? ' · JSON模式' : '',
-    ].join('');
+    const baseDetail = `消息数: ${safeMessages.length} · 模型: ${logModel} · 尝试: ${lastAttempts} 次${totalTokens}${finishNote}${extraParamNote}`;
 
-    recordApiLog({
-      category: 'openai',
-      action: 'chat',
-      method: 'POST',
-      target: logTarget,
+    const classification = classifyOpenAiText(finalContent, lastFinishReason, lastRefusal);
+
+    if (classification.outcome === 'refusal') {
+      const msg = classification.reason || '破限失败/模型拒答';
+      finishApiLog(pendingLog, {
+        status: finalStatus,
+        durationMs: Date.now() - startedAt,
+        ok: false,
+        outcome: 'refusal',
+        finishReason: lastFinishReason || undefined,
+        summary: msg,
+        detail: baseDetail,
+        preview: (typeof lastRefusal === 'string' && lastRefusal.trim() ? lastRefusal : finalContent).slice(0, 500),
+      });
+      res.json({
+        content: finalContent,
+        usage: finalUsage,
+        endpoint,
+        logOutcome: 'refusal',
+        finishReason: lastFinishReason || undefined,
+      });
+      return;
+    }
+
+    if (classification.outcome === 'empty') {
+      const errMsg = classification.reason || `OpenAI 接口连续返回空内容（空回），请稍后重试或切换模型`;
+      finishApiLog(pendingLog, {
+        status: finalContent ? finalStatus : 502,
+        durationMs: Date.now() - startedAt,
+        ok: false,
+        outcome: 'empty',
+        finishReason: lastFinishReason || undefined,
+        summary: errMsg,
+        detail: baseDetail,
+        preview: finalContent ? finalContent.slice(0, 500) : '(上游返回体无有效文本)',
+      });
+      if (!finalContent) {
+        res.status(502).json({ error: errMsg });
+        return;
+      }
+      res.json({
+        content: finalContent,
+        usage: finalUsage,
+        endpoint,
+        logOutcome: 'empty',
+        finishReason: lastFinishReason || undefined,
+      });
+      return;
+    }
+
+    finishApiLog(pendingLog, {
       status: finalStatus,
       durationMs: Date.now() - startedAt,
       ok: true,
-      model: logModel,
+      outcome: 'success',
+      finishReason: lastFinishReason || undefined,
       summary: `提炼成功（输出 ${finalContent.length} 字${totalTokens}${lastFinishReason === 'length' ? ' · 长度截断' : ''}）`,
-      detail: `消息数: ${safeMessages.length} · 模型: ${logModel}${totalTokens}${finishNote}${extraParamNote}`,
+      detail: baseDetail,
+      preview: finalContent.slice(0, 420),
     });
 
     res.json({
       content: finalContent,
       usage: finalUsage,
       endpoint,
+      logOutcome: 'success',
+      finishReason: lastFinishReason || undefined,
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : '请求失败';
     const isAbort = err instanceof Error && err.name === 'AbortError';
     const status = isAbort ? 504 : 500;
-    const summary = isAbort ? 'OpenAI 接口请求超时' : message;
-    recordApiLog({
-      category: 'openai',
-      action: 'chat',
-      method: 'POST',
-      target: logTarget,
-      status,
-      durationMs: Date.now() - startedAt,
-      ok: false,
-      model: logModel || undefined,
-      summary,
-    });
+    const summary = isAbort ? 'OpenAI 接口请求超时（60秒）' : message;
+    if (pendingLog) {
+      finishApiLog(pendingLog, {
+        status,
+        durationMs: Date.now() - startedAt,
+        ok: false,
+        outcome: isAbort ? 'timeout' : 'error',
+        summary,
+      });
+    } else {
+      recordApiLog({
+        category: 'openai',
+        action: 'chat',
+        method: 'POST',
+        target: logTarget,
+        status,
+        durationMs: Date.now() - startedAt,
+        ok: false,
+        outcome: isAbort ? 'timeout' : 'error',
+        source: logSource,
+        model: logModel || undefined,
+        summary,
+      });
+    }
     res.status(status).json({ error: summary });
   }
 });
@@ -1424,9 +1729,11 @@ app.post('/api/proxy/test-image', async (req: Request, res: Response) => {
 
 app.post('/api/proxy/image', async (req: Request, res: Response) => {
   const startedAt = Date.now();
+  const logSource = sanitizeLogSource(req, '生图调用');
   let logTarget = '(未填写地址)';
   let logModel = '';
   let logDetail = '';
+  let pendingLog: ServerApiLogEntry | null = null;
   try {
     const {
       endpointUrl,
@@ -1448,10 +1755,35 @@ app.post('/api/proxy/image', async (req: Request, res: Response) => {
     } = req.body ?? {};
 
     if (typeof endpointUrl !== 'string' || !endpointUrl.trim()) {
+      recordApiLog({
+        category: 'image',
+        action: 'generate',
+        method: 'POST',
+        target: logTarget,
+        status: 400,
+        durationMs: Date.now() - startedAt,
+        ok: false,
+        outcome: 'error',
+        source: logSource,
+        summary: '参数校验失败：请先配置生图接入点 URL',
+      });
       res.status(400).json({ error: '请先配置生图接入点 URL' });
       return;
     }
     if (typeof prompt !== 'string' || !prompt.trim()) {
+      recordApiLog({
+        category: 'image',
+        action: 'generate',
+        method: 'POST',
+        target: safeTargetUrl(endpointUrl),
+        status: 400,
+        durationMs: Date.now() - startedAt,
+        ok: false,
+        outcome: 'error',
+        source: logSource,
+        model: String(model),
+        summary: '参数校验失败：正面提示词不能为空',
+      });
       res.status(400).json({ error: '正面提示词不能为空' });
       return;
     }
@@ -1469,10 +1801,21 @@ app.post('/api/proxy/image', async (req: Request, res: Response) => {
         : Math.floor(Math.random() * 4294967295);
 
     logDetail = `格式: ${payloadFormat} · 尺寸: ${safeWidth}×${safeHeight} · 步数: ${safeSteps}`;
+    const promptPreview = prompt.trim().slice(0, 260);
 
     // Native Latent async queue mode: POST /api/generate -> poll -> GET /api/media/{id}
     if (payloadFormat === 'latent') {
       logTarget = `${normalizeLatentOrigin(endpointUrl)}/api/generate`;
+      pendingLog = startPendingApiLog({
+        category: 'image',
+        action: 'generate',
+        method: 'POST',
+        target: logTarget,
+        source: logSource,
+        model: logModel,
+        summary: `正在生成图片（${safeWidth}×${safeHeight} · Latent 队列）...`,
+        detail: `${logDetail} · 提示词预览: ${promptPreview}`,
+      });
       const result = await runLatentAsyncGeneration({
         endpointUrl: endpointUrl.trim(),
         apiKey: String(apiKey || ''),
@@ -1483,17 +1826,14 @@ app.post('/api/proxy/image', async (req: Request, res: Response) => {
         steps: safeSteps,
         seed: typeof seed === 'number' && Number.isFinite(seed) && seed >= 0 ? Math.floor(seed) : undefined,
       });
-      recordApiLog({
-        category: 'image',
-        action: 'generate',
-        method: 'POST',
-        target: logTarget,
+      finishApiLog(pendingLog, {
         status: 200,
         durationMs: Date.now() - startedAt,
         ok: true,
-        model: logModel,
+        outcome: 'success',
         summary: `生图成功（${result.mime} · seed ${result.seed}）`,
         detail: `${logDetail} · 任务: ${result.jobId} · 作品: ${result.artworkId}`,
+        preview: promptPreview,
       });
       res.json({
         imageDataUrl: result.dataUrl,
@@ -1652,6 +1992,17 @@ app.post('/api/proxy/image', async (req: Request, res: Response) => {
       }
     }
 
+    pendingLog = startPendingApiLog({
+      category: 'image',
+      action: 'generate',
+      method: 'POST',
+      target: logTarget,
+      source: logSource,
+      model: logModel,
+      summary: `正在生成图片（${safeWidth}×${safeHeight}）...`,
+      detail: logDetail,
+    });
+
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       Accept: 'application/x-zip-compressed, application/zip, image/png, image/webp, application/json, */*',
@@ -1678,17 +2029,14 @@ app.post('/api/proxy/image', async (req: Request, res: Response) => {
         upstream.headers.get('retry-after'),
         isLatentTarget ? 'latent' : 'novelai'
       );
-      recordApiLog({
-        category: 'image',
-        action: 'generate',
-        method: 'POST',
-        target: logTarget,
+      finishApiLog(pendingLog, {
         status: upstream.status,
         durationMs: Date.now() - startedAt,
         ok: false,
-        model: logModel,
+        outcome: upstream.status === 504 ? 'timeout' : 'error',
         summary: errMsg,
         detail: logDetail,
+        preview: promptPreview,
       });
       res.status(upstream.status).json({ error: errMsg });
       return;
@@ -1696,17 +2044,14 @@ app.post('/api/proxy/image', async (req: Request, res: Response) => {
 
     const extracted = await extractImageFromResponse(buf, contentType);
     const outSeed = extracted.extractedSeed ?? finalSeed;
-    recordApiLog({
-      category: 'image',
-      action: 'generate',
-      method: 'POST',
-      target: logTarget,
+    finishApiLog(pendingLog, {
       status: upstream.status,
       durationMs: Date.now() - startedAt,
       ok: true,
-      model: logModel,
+      outcome: 'success',
       summary: `生图成功（${extracted.mime} · seed ${outSeed}）`,
       detail: logDetail,
+      preview: promptPreview,
     });
     res.json({
       imageDataUrl: extracted.dataUrl,
@@ -1723,18 +2068,31 @@ app.post('/api/proxy/image', async (req: Request, res: Response) => {
         ? errWithStatus.statusCode
         : 500;
     const summary = isAbort ? '生图接口请求超时（150秒）' : message;
-    recordApiLog({
-      category: 'image',
-      action: 'generate',
-      method: 'POST',
-      target: logTarget,
-      status: statusCode,
-      durationMs: Date.now() - startedAt,
-      ok: false,
-      model: logModel || undefined,
-      summary,
-      detail: logDetail || undefined,
-    });
+    if (pendingLog) {
+      finishApiLog(pendingLog, {
+        status: statusCode,
+        durationMs: Date.now() - startedAt,
+        ok: false,
+        outcome: isAbort ? 'timeout' : 'error',
+        summary,
+        detail: logDetail || undefined,
+      });
+    } else {
+      recordApiLog({
+        category: 'image',
+        action: 'generate',
+        method: 'POST',
+        target: logTarget,
+        status: statusCode,
+        durationMs: Date.now() - startedAt,
+        ok: false,
+        outcome: isAbort ? 'timeout' : 'error',
+        source: logSource,
+        model: logModel || undefined,
+        summary,
+        detail: logDetail || undefined,
+      });
+    }
     res.status(statusCode).json({ error: summary });
   }
 });

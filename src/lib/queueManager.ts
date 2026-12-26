@@ -28,6 +28,7 @@ import {
   resolveDimensions,
 } from './promptBuilder';
 import { applyOutputReplaceRules, stripCustomXmlTags, transformNovelText } from './textEngine';
+import { prepareReaderPromptMessages } from './auditFilterReaderAdapter';
 
 type Listener = (tasks: QueueTask[], newIllustration?: Illustration) => void;
 
@@ -36,11 +37,32 @@ export interface BackgroundExtractInput {
   chapter: Chapter;
   paragraphIndex: number;
   selectedText: string;
+  userWish?: string;
   preset?: PromptPreset;
   scheme?: ImageScheme;
   endpoint?: ImageEndpoint;
   characters: CharacterCard[];
   replaceRules: ReplaceRule[];
+}
+
+function reportClientLog(payload: {
+  category: 'openai' | 'image';
+  action: 'chat' | 'models' | 'generate' | 'test';
+  outcome: 'pending' | 'success' | 'refusal' | 'empty' | 'error' | 'timeout';
+  source: string;
+  target?: string;
+  model?: string;
+  summary: string;
+  detail?: string;
+  preview?: string;
+}) {
+  void fetch('/api/proxy/logs/client', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }).catch(() => {
+    // Logging must never break the queue
+  });
 }
 
 class ImageQueueManager {
@@ -148,10 +170,15 @@ class ImageQueueManager {
       rawSelection,
       promptMode: initialMode,
       presetName: preset?.name,
+      ...(input.userWish?.trim() ? { userWish: input.userWish.trim() } : {}),
       createdAt: Date.now(),
     };
 
-    this.extractInputs.set(task.id, { ...input, selectedText: rawSelection });
+    this.extractInputs.set(task.id, {
+      ...input,
+      selectedText: rawSelection,
+      userWish: input.userWish?.trim() || undefined,
+    });
     this.tasks = [task, ...this.tasks];
     this.emit();
     void this.runExtraction(task);
@@ -171,6 +198,14 @@ class ImageQueueManager {
     if (!openaiConfig || !openaiConfig.baseUrl.trim() || !openaiConfig.model.trim()) {
       task.status = 'error';
       task.error = '请先在配置中填写 OpenAI Base URL 和模型名称';
+      reportClientLog({
+        category: 'openai',
+        action: 'chat',
+        outcome: 'error',
+        source: '手动选区',
+        summary: task.error,
+        detail: `${input.chapter.title} · P${input.paragraphIndex + 1}`,
+      });
       this.emit();
       return;
     }
@@ -187,6 +222,14 @@ class ImageQueueManager {
     if (!preset || !scheme || !endpoint) {
       task.status = 'error';
       task.error = '请先在配置中设置提示词预设、画风方案和生图接入点';
+      reportClientLog({
+        category: 'openai',
+        action: 'chat',
+        outcome: 'error',
+        source: '手动选区',
+        summary: task.error,
+        detail: `${chapter.title} · P${paragraphIndex + 1}`,
+      });
       this.emit();
       return;
     }
@@ -256,10 +299,14 @@ class ImageQueueManager {
       }
 
       const charSlotGuide = buildCharCaptionsInstruction(scheme.model);
+      const userWishText = (input.userWish || task.userWish || '').trim();
       compiledMessages.push({
         role: 'system',
         content: [
           '场景挑选要求：请在提供的多页正文范围（当前页及前后页）中，优先挑选最好看、最有画面感的女性角色出场场景（发色、眼眸、服饰、神态、动作或光影互动）；若该范围内确实没有女性角色，再挑选视觉效果最强的核心场景。',
+          ...(userWishText
+            ? [`用户个人喜好与额外要求（请优先遵循）：${userWishText}`]
+            : []),
           '务必直接输出有效英文绘图提示词，不要返回空内容、拒绝语或多余解释。',
           ...(charSlotGuide ? [charSlotGuide] : []),
           buildCharacterSyncInstruction(scopedCharacters, promptMode),
@@ -269,16 +316,22 @@ class ImageQueueManager {
       const callProxy = async (
         msgs: typeof compiledMessages,
         tokens: number,
-        allowJsonMode = true
+        allowJsonMode = true,
+        sourceLabel = '手动选区'
       ): Promise<string> => {
+        const filtered = prepareReaderPromptMessages(msgs);
+        if (filtered.stats.changedMessages > 0) console.info('[audit-filter]', filtered.summary);
         const res = await fetch('/api/proxy/openai', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'x-log-source': sourceLabel,
+          },
           body: JSON.stringify({
             baseUrl: openaiConfig.baseUrl,
             apiKey: openaiConfig.apiKey,
             model: openaiConfig.model,
-            messages: msgs,
+            messages: filtered.messages,
             temperature: openaiConfig.temperature,
             maxTokens: Math.max(openaiConfig.maxTokens || 1600, tokens),
             reasoningEffort: openaiConfig.reasoningEffort || '',
@@ -294,10 +347,12 @@ class ImageQueueManager {
 
       let rawOutput = '';
       let parsed = parseLlmPromptOutput('', stripTags);
+      let firstErrMessage = '';
       try {
-        rawOutput = await callProxy(compiledMessages, 2400);
+        rawOutput = await callProxy(compiledMessages, 2400, true, '手动选区');
         parsed = parseLlmPromptOutput(rawOutput, stripTags);
-      } catch {
+      } catch (firstErr) {
+        firstErrMessage = firstErr instanceof Error ? firstErr.message : '首次提炼失败';
         // Retry once with simplified direct prompt below
       }
 
@@ -313,14 +368,18 @@ class ImageQueueManager {
         const fallbackMessages: typeof compiledMessages = [
           {
             role: 'system',
-            content: `你是轻小说插画提示词师。请从以下多页正文中选出最好看的女性角色场景（无女性则选最强画面），${modeHint}。严禁返回空内容或解释。`,
+            content: [
+              `你是轻小说插画提示词师。请从以下多页正文中选出最好看的女性角色场景（无女性则选最强画面），${modeHint}。`,
+              ...(userWishText ? [`用户个人喜好：${userWishText}`] : []),
+              '严禁返回空内容或解释。',
+            ].join('\n'),
           },
           {
             role: 'user',
             content: `${matchedChars.length > 0 ? `【角色外观】\n${matchedChars.map((c) => `${c.name}: ${c.appearanceTags}`).join('\n')}\n\n` : ''}【正文】\n${rawSelection}\n${contextSnippet}`.slice(0, 3800),
           },
         ];
-        rawOutput = await callProxy(fallbackMessages, 2200, false);
+        rawOutput = await callProxy(fallbackMessages, 2200, false, '手动重试');
         parsed = parseLlmPromptOutput(rawOutput, stripTags);
       }
 
@@ -329,7 +388,11 @@ class ImageQueueManager {
       }
 
       if (!parsed.positive) {
-        throw new Error('模型多次返回空内容（空回），请稍后重试或切换模型');
+        throw new Error(
+          firstErrMessage
+            ? `模型多次返回空内容（首次原因：${firstErrMessage}）`
+            : '模型多次返回空内容（空回），请稍后重试或切换模型'
+        );
       }
 
       const charDrafts = parseCharacterUpdatesFromRaw(rawOutput, scopedCharacters);
@@ -455,7 +518,10 @@ class ImageQueueManager {
     try {
       const response = await fetch('/api/proxy/image', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-log-source': '生图队列',
+        },
         body: JSON.stringify({
           endpointUrl: endpoint.url,
           apiKey: endpoint.apiKey,
