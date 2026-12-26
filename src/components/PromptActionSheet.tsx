@@ -118,6 +118,7 @@ export function PromptActionSheet({
   const [error, setError] = useState('');
   const [auditConfig, setAuditConfig] = useState<AuditFilterConfig>(() => loadAuditFilterConfig());
   const [auditSummary, setAuditSummary] = useState('');
+  const [auditRulesText, setAuditRulesText] = useState(() => loadAuditFilterConfig().rules.map((rule) => rule.pattern).join('\\n'));
   const autoExtractKeyRef = useRef<string | null>(null);
 
   const availableCharacters = useMemo(() => {
@@ -745,6 +746,31 @@ export function PromptActionSheet({
                 </label>
               ))}
             </div>
+            <label className="block space-y-1">
+              <span className="text-xs text-[var(--text-secondary)]">自定义屏蔽词（每行一条，按普通文本匹配）</span>
+              <textarea
+                rows={3}
+                value={auditRulesText}
+                disabled={!auditConfig.enabled}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  setAuditRulesText(value);
+                  const rules = value.split('\\n').map((pattern) => pattern.trim()).filter(Boolean).map((pattern, index) => ({
+                    id: `custom-${index}-${pattern}`,
+                    name: pattern,
+                    pattern,
+                    kind: 'literal' as const,
+                    action: 'block' as const,
+                    enabled: true,
+                  }));
+                  const next = { ...auditConfig, rules };
+                  setAuditConfig(next);
+                  saveAuditFilterConfig(next);
+                }}
+                placeholder={'每行一个词或短语\\n例如：私人邮箱地址'}
+                className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2 text-xs"
+              />
+            </label>
             <p className="text-[10px] leading-relaxed text-[var(--text-muted)]">
               隐私值以请求级占位符替换，不改动书籍原文；本版本不会自动把隐私值恢复到生成提示词中。
             </p>
