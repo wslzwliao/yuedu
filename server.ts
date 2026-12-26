@@ -1205,6 +1205,28 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
         ) {
           out.tool_call_id = (m as { tool_call_id: string }).tool_call_id.trim().slice(0, 128);
         }
+        // Preserve assistant tool/function calls instead of silently dropping them.
+        if (role === 'assistant' && Array.isArray((m as { tool_calls?: unknown }).tool_calls)) {
+          const calls = ((m as { tool_calls: unknown[] }).tool_calls).slice(0, 32).flatMap((rawCall) => {
+            if (!rawCall || typeof rawCall !== 'object') return [];
+            const call = rawCall as Record<string, unknown>;
+            const fn = call.function as Record<string, unknown> | undefined;
+            if (typeof call.id !== 'string' || !fn || typeof fn.name !== 'string' || typeof fn.arguments !== 'string') return [];
+            return [{
+              id: call.id.slice(0, 128),
+              type: 'function',
+              function: { name: fn.name.slice(0, 128), arguments: fn.arguments.slice(0, 200000) },
+            }];
+          });
+          if (calls.length) out.tool_calls = calls;
+        }
+        if (role === 'assistant' && (m as { function_call?: unknown }).function_call &&
+            typeof (m as { function_call: unknown }).function_call === 'object') {
+          const fn = (m as { function_call: Record<string, unknown> }).function_call;
+          if (typeof fn.name === 'string' && typeof fn.arguments === 'string') {
+            out.function_call = { name: fn.name.slice(0, 128), arguments: fn.arguments.slice(0, 200000) };
+          }
+        }
         return out;
       })
       .filter((m): m is Record<string, unknown> => m !== null);
@@ -1280,6 +1302,7 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
     let finalUsage: Record<string, unknown> | undefined;
     let lastFinishReason = '';
     let lastRefusal: unknown = undefined;
+    let lastToolCalls: unknown[] = [];
     let lastAttempts = 0;
 
     for (let attempt = 0; attempt <= MAX_EMPTY_RETRIES; attempt += 1) {
@@ -1383,9 +1406,14 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       const choice = data.choices?.[0];
       lastFinishReason = typeof choice?.finish_reason === 'string' ? choice.finish_reason : '';
       lastRefusal = choice?.message?.refusal;
+      lastToolCalls = Array.isArray(choice?.message?.tool_calls) ? choice!.message!.tool_calls as unknown[] : [];
       const extracted = extractMessageText(choice?.message);
       finalUsage = data.usage;
 
+      if (lastToolCalls.length > 0 || choice?.message?.function_call) {
+        finalContent = extracted;
+        break;
+      }
       if (extracted) {
         finalContent = extracted;
         break;
@@ -1409,6 +1437,27 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
         : ` · finish_reason: ${lastFinishReason}`
       : '';
     const baseDetail = `消息数: ${safeMessages.length} · 模型: ${logModel} · 尝试: ${lastAttempts} 次${totalTokens}${finishNote}${extraParamNote}`;
+
+    if (lastToolCalls.length > 0) {
+      finishApiLog(pendingLog, {
+        status: finalStatus,
+        durationMs: Date.now() - startedAt,
+        ok: true,
+        outcome: 'success',
+        finishReason: lastFinishReason || undefined,
+        summary: `模型返回工具调用（${lastToolCalls.length} 项）`,
+        detail: baseDetail,
+      });
+      res.json({
+        content: finalContent,
+        toolCalls: lastToolCalls,
+        usage: finalUsage,
+        endpoint,
+        logOutcome: 'tool-call',
+        finishReason: lastFinishReason || undefined,
+      });
+      return;
+    }
 
     const classification = classifyOpenAiText(finalContent, lastFinishReason, lastRefusal);
 
