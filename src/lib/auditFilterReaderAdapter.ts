@@ -7,7 +7,22 @@ import {
   type AuditRuleAction,
 } from './auditFilter';
 
+import {
+  DEFAULT_AGE_TERMS,
+  DEFAULT_SCHOOL_TERMS,
+  DEFAULT_OCCUPATION_TERMS,
+  DEFAULT_SENSITIVE_TERMS,
+} from './auditFilterLexicon';
+
 export const AUDIT_FILTER_STORAGE_KEY = 'yuedu:audit-filter:v1';
+
+function normalizeTerms(value: unknown, fallback: readonly string[]): string[] {
+  if (!Array.isArray(value)) return [...fallback];
+  return Array.from(new Set(value
+    .filter((term): term is string => typeof term === 'string')
+    .map((term) => term.trim())
+    .filter(Boolean)));
+}
 
 function normalizeAction(value: unknown, fallback: AuditRuleAction): AuditRuleAction {
   return value === 'mask' || value === 'remove' || value === 'block' || value === 'flag'
@@ -34,21 +49,25 @@ function normalizeConfig(input: Partial<AuditFilterConfig>): AuditFilterConfig {
         threshold: Number.isFinite(Number(input.lexicon?.age?.threshold))
           ? Math.max(1, Math.min(99, Math.floor(Number(input.lexicon?.age?.threshold))))
           : DEFAULT_AUDIT_FILTER_CONFIG.lexicon.age.threshold,
+        terms: normalizeTerms(input.lexicon?.age?.terms, DEFAULT_AGE_TERMS),
       },
       school: {
         ...DEFAULT_AUDIT_FILTER_CONFIG.lexicon.school,
         ...(input.lexicon?.school || {}),
         action: normalizeAction(input.lexicon?.school?.action, DEFAULT_AUDIT_FILTER_CONFIG.lexicon.school.action),
+        terms: normalizeTerms(input.lexicon?.school?.terms, DEFAULT_SCHOOL_TERMS),
       },
       occupation: {
         ...DEFAULT_AUDIT_FILTER_CONFIG.lexicon.occupation,
         ...(input.lexicon?.occupation || {}),
         action: normalizeAction(input.lexicon?.occupation?.action, DEFAULT_AUDIT_FILTER_CONFIG.lexicon.occupation.action),
+        terms: normalizeTerms(input.lexicon?.occupation?.terms, DEFAULT_OCCUPATION_TERMS),
       },
       sensitive: {
         ...DEFAULT_AUDIT_FILTER_CONFIG.lexicon.sensitive,
         ...(input.lexicon?.sensitive || {}),
         action: normalizeAction(input.lexicon?.sensitive?.action, DEFAULT_AUDIT_FILTER_CONFIG.lexicon.sensitive.action),
+        terms: normalizeTerms(input.lexicon?.sensitive?.terms, DEFAULT_SENSITIVE_TERMS),
       },
     },
     privacy: { ...DEFAULT_AUDIT_FILTER_CONFIG.privacy, ...(input.privacy || {}) },
