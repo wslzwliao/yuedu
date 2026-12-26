@@ -28,7 +28,7 @@ import {
   resolveDimensions,
 } from './promptBuilder';
 import { applyOutputReplaceRules, stripCustomXmlTags, transformNovelText } from './textEngine';
-import { loadAuditFilterConfig, sanitizePromptMessages, summarizeAuditStats } from './auditFilter';
+import { prepareReaderPromptMessages } from './auditFilterReaderAdapter';
 
 type Listener = (tasks: QueueTask[], newIllustration?: Illustration) => void;
 
@@ -272,8 +272,8 @@ class ImageQueueManager {
         tokens: number,
         allowJsonMode = true
       ): Promise<string> => {
-        const filtered = sanitizePromptMessages(msgs, loadAuditFilterConfig());
-        if (filtered.stats.changedMessages > 0) console.info('[audit-filter]', summarizeAuditStats(filtered.stats));
+        const filtered = prepareReaderPromptMessages(msgs);
+        if (filtered.stats.changedMessages > 0) console.info('[audit-filter]', filtered.summary);
         const res = await fetch('/api/proxy/openai', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -281,7 +281,7 @@ class ImageQueueManager {
             baseUrl: openaiConfig.baseUrl,
             apiKey: openaiConfig.apiKey,
             model: openaiConfig.model,
-            messages: filtered.value,
+            messages: filtered.messages,
             temperature: openaiConfig.temperature,
             maxTokens: Math.max(openaiConfig.maxTokens || 1600, tokens),
             reasoningEffort: openaiConfig.reasoningEffort || '',
