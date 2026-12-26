@@ -94,10 +94,6 @@ export function parseExtractedCharacters(
     const personality = typeof rec.personality === 'string' ? rec.personality.trim() : '';
     const history = typeof rec.history === 'string' ? rec.history.trim() : '';
     const status = typeof rec.status === 'string' ? rec.status.trim() : '';
-    const gender = typeof rec.gender === 'string' ? rec.gender.trim() : '';
-    const personality = typeof rec.personality === 'string' ? rec.personality.trim() : '';
-    const history = typeof rec.history === 'string' ? rec.history.trim() : '';
-    const status = typeof rec.status === 'string' ? rec.status.trim() : '';
 
     const matched = existingCharacters.find(
       (c) =>
@@ -190,6 +186,10 @@ export function parseCharacterUpdatesFromRaw(
       ? rec.aliases.map((a) => (typeof a === 'string' ? a.trim() : '')).filter(Boolean)
       : [];
     const note = typeof rec.note === 'string' ? rec.note.trim() : '';
+    const gender = typeof rec.gender === 'string' ? rec.gender.trim() : '';
+    const personality = typeof rec.personality === 'string' ? rec.personality.trim() : '';
+    const history = typeof rec.history === 'string' ? rec.history.trim() : '';
+    const status = typeof rec.status === 'string' ? rec.status.trim() : '';
 
     const nameLower = name.toLowerCase();
     const aliasLowers = aliases.map((a) => a.toLowerCase());
@@ -208,6 +208,10 @@ export function parseCharacterUpdatesFromRaw(
       aliases: Array.from(new Set(aliases.filter((a) => a !== name))),
       appearanceTags,
       note,
+      ...(gender ? { gender } : {}),
+      ...(personality ? { personality } : {}),
+      ...(history ? { history } : {}),
+      ...(status ? { status } : {}),
       matchedExistingId: matched?.id,
     });
   }
