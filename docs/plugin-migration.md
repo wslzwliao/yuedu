@@ -23,7 +23,7 @@ The adapters preserve system/developer messages, text and supported image parts,
 - Empty responses continue to use the existing retry behavior.
 - responseRecovery.ts removes known internal helper tail blocks and closes JSON only when the truncated structure can be parsed after closure.
 - Prompt and character JSON parsers use the same truncated-JSON recovery helper.
-- Tool-call responses are returned as structured toolCalls instead of being treated as empty text.
+- Tool-call responses are returned as structured toolCalls instead of being treated as empty text; structurally recoverable truncated JSON arguments are closed before return.
 - The route remains non-streaming. SSE delta assembly and incremental partial tool-argument recovery are not implemented in this branch.
 
 ## Character continuity memory
