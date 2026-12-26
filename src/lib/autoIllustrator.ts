@@ -18,6 +18,7 @@ import {
 import { DEFAULT_MAX_CHAPTER_CHARS, DEFAULT_STRIP_TAGS } from '../defaults';
 import { applyOutputReplaceRules, stripCustomXmlTags, transformNovelText } from './textEngine';
 import { prepareReaderPromptMessages } from './auditFilterReaderAdapter';
+import { createRunRecord, finishRunRecord, loadRunHistory, saveRunHistory } from './runHistory';
 import type {
   AspectPreset,
   AutoSceneFocus,
@@ -262,6 +263,11 @@ async function callOpenAiProxy(
   allowJsonMode = true
 ): Promise<string> {
   const maxAttempts = 2;
+  const runStart = createRunRecord(loadRunHistory(), {
+    kind: 'illustration-prompt', model: openaiConfig.model, endpoint: openaiConfig.baseUrl,
+    inputPreview: messages.map((message) => typeof message.content === 'string' ? message.content : '').join('\n'),
+  });
+  saveRunHistory(runStart.history);
   let lastError = '模型返回为空，请稍后重试';
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     const filtered = prepareReaderPromptMessages(messages);
@@ -275,6 +281,7 @@ async function callOpenAiProxy(
         },
         body: JSON.stringify({
           baseUrl: openaiConfig.baseUrl,
+          protocol: openaiConfig.protocol || 'openai',
           apiKey: openaiConfig.apiKey,
           model: openaiConfig.model,
           messages: filtered.messages,
@@ -293,15 +300,22 @@ async function callOpenAiProxy(
         throw new Error(lastError);
       }
       const text = filtered.restoreText((data.content || '').trim());
-      if (text) return text;
+      if (text) {
+        saveRunHistory(finishRunRecord(loadRunHistory(), runStart.record.id, { status: 'success', outputPreview: text, attempts: attempt + 1 }));
+        return text;
+      }
       lastError = '模型返回了空内容（空回）';
     } catch (err) {
       lastError = err instanceof Error ? err.message : '提炼提示词失败';
-      if (attempt >= maxAttempts - 1) throw new Error(lastError);
+      if (attempt >= maxAttempts - 1) {
+        saveRunHistory(finishRunRecord(loadRunHistory(), runStart.record.id, { status: 'error', error: lastError, attempts: attempt + 1 }));
+        throw new Error(lastError);
+      }
     } finally {
       filtered.dispose();
     }
   }
+  saveRunHistory(finishRunRecord(loadRunHistory(), runStart.record.id, { status: 'error', error: lastError, attempts: maxAttempts }));
   throw new Error(lastError);
 }
 

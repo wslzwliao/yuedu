@@ -129,7 +129,10 @@ export interface ImageEndpoint {
 
 export type ReasoningEffort = '' | 'minimal' | 'low' | 'medium' | 'high';
 
+export type AiProtocol = 'openai' | 'responses' | 'gemini' | 'anthropic';
+
 export interface OpenAiConfig {
+  protocol?: AiProtocol;
   baseUrl: string;
   apiKey: string;
   model: string;

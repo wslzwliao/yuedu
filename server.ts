@@ -8,6 +8,9 @@ import JSZip from 'jszip';
 import dns from 'dns/promises';
 import net from 'net';
 import path from 'path';
+import { extractProviderResponse } from './src/lib/requestPipeline';
+import { buildProviderRequest, type ProviderProtocol } from './src/lib/providerProtocols';
+import { recoverReaderOutput } from './src/lib/responseRecovery';
 import { fileURLToPath } from 'url';
 
 dotenv.config();
@@ -1081,7 +1084,7 @@ app.delete('/api/proxy/logs', (req: Request, res: Response) => {
 
 app.post('/api/proxy/openai', async (req: Request, res: Response) => {
   const startedAt = Date.now();
-  const logSource = sanitizeLogSource(req, 'OpenAI调用');
+  const logSource = sanitizeLogSource(req, 'AI模型调用');
   let logTarget = '(未填写地址)';
   let logModel = '';
   let pendingLog: ServerApiLogEntry | null = null;
@@ -1089,6 +1092,7 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
     const {
       baseUrl,
       apiKey = '',
+      protocol = 'openai',
       model,
       messages,
       temperature = 0.7,
@@ -1108,9 +1112,9 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
         ok: false,
         outcome: 'error',
         source: logSource,
-        summary: '参数校验失败：请先填写 OpenAI 接口 Base URL',
+        summary: '参数校验失败：请先填写 AI 接口 Base URL',
       });
-      res.status(400).json({ error: '请先填写 OpenAI 接口 Base URL' });
+      res.status(400).json({ error: '请先填写 AI 接口 Base URL' });
       return;
     }
     if (typeof model !== 'string' || !model.trim()) {
@@ -1124,9 +1128,9 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
         ok: false,
         outcome: 'error',
         source: logSource,
-        summary: '参数校验失败：请先填写 OpenAI 模型名称',
+        summary: '参数校验失败：请先填写模型名称',
       });
-      res.status(400).json({ error: '请先填写 OpenAI 模型名称' });
+      res.status(400).json({ error: '请先填写模型名称' });
       return;
     }
     if (!Array.isArray(messages) || messages.length === 0) {
@@ -1147,13 +1151,12 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       return;
     }
 
-    const endpoint = normalizeOpenAiEndpoint(baseUrl);
+    const providerProtocol: ProviderProtocol = ['openai', 'responses', 'gemini', 'anthropic'].includes(String(protocol))
+      ? protocol as ProviderProtocol
+      : 'openai';
+    let endpoint = baseUrl.trim();
     logTarget = safeTargetUrl(endpoint);
     logModel = model.trim();
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      ...createAuthHeaders(String(apiKey || ''), 'bearer'),
-    };
 
     const ALLOWED_ROLES = new Set(['system', 'developer', 'user', 'assistant', 'tool', 'function']);
 
@@ -1190,11 +1193,14 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
     const safeMessages = messages
       .map((m): Record<string, unknown> | null => {
         if (!m || typeof m !== 'object' || typeof m.role !== 'string') return null;
-        const content = sanitizeMessageContent(m.content);
-        if (content === null) return null;
         const normalizedRole = m.role.toLowerCase();
         const role = ALLOWED_ROLES.has(normalizedRole) ? normalizedRole : 'user';
-        const out: Record<string, unknown> = { role, content };
+        const content = sanitizeMessageContent(m.content);
+        const hasAssistantCall = role === 'assistant' &&
+          (Array.isArray((m as { tool_calls?: unknown }).tool_calls) ||
+           Boolean((m as { function_call?: unknown }).function_call));
+        if (content === null && !hasAssistantCall) return null;
+        const out: Record<string, unknown> = { role, content: content ?? '' };
         if (typeof (m as { name?: unknown }).name === 'string' && (m as { name: string }).name.trim()) {
           out.name = (m as { name: string }).name.trim().slice(0, 64);
         }
@@ -1204,6 +1210,28 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
           (m as { tool_call_id: string }).tool_call_id.trim()
         ) {
           out.tool_call_id = (m as { tool_call_id: string }).tool_call_id.trim().slice(0, 128);
+        }
+        // Preserve assistant tool/function calls instead of silently dropping them.
+        if (role === 'assistant' && Array.isArray((m as { tool_calls?: unknown }).tool_calls)) {
+          const calls = ((m as { tool_calls: unknown[] }).tool_calls).slice(0, 32).flatMap((rawCall) => {
+            if (!rawCall || typeof rawCall !== 'object') return [];
+            const call = rawCall as Record<string, unknown>;
+            const fn = call.function as Record<string, unknown> | undefined;
+            if (typeof call.id !== 'string' || !fn || typeof fn.name !== 'string' || typeof fn.arguments !== 'string') return [];
+            return [{
+              id: call.id.slice(0, 128),
+              type: 'function',
+              function: { name: fn.name.slice(0, 128), arguments: fn.arguments.slice(0, 200000) },
+            }];
+          });
+          if (calls.length) out.tool_calls = calls;
+        }
+        if (role === 'assistant' && (m as { function_call?: unknown }).function_call &&
+            typeof (m as { function_call: unknown }).function_call === 'object') {
+          const fn = (m as { function_call: Record<string, unknown> }).function_call;
+          if (typeof fn.name === 'string' && typeof fn.arguments === 'string') {
+            out.function_call = { name: fn.name.slice(0, 128), arguments: fn.arguments.slice(0, 200000) };
+          }
         }
         return out;
       })
@@ -1270,7 +1298,7 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       target: logTarget,
       source: logSource,
       model: logModel,
-      summary: `正在请求 OpenAI（${safeMessages.length} 条消息）...`,
+      summary: `正在请求模型接口（${safeMessages.length} 条消息）...`,
       detail: `消息数: ${safeMessages.length} · maxTokens: ${baseMaxTokens} · 温度: ${reqTemperature}${extraParamNote}`,
     });
 
@@ -1280,6 +1308,7 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
     let finalUsage: Record<string, unknown> | undefined;
     let lastFinishReason = '';
     let lastRefusal: unknown = undefined;
+    let lastToolCalls: unknown[] = [];
     let lastAttempts = 0;
 
     for (let attempt = 0; attempt <= MAX_EMPTY_RETRIES; attempt += 1) {
@@ -1291,31 +1320,30 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
 
       if (attempt > 0) {
         finishApiLog(pendingLog, {
-          summary: `空回重试中（第 ${attempt + 1}/${MAX_EMPTY_RETRIES + 1} 次 · maxTokens ${attemptMaxTokens}）...`,
+          summary: `响应重试中（空回/截断 · 第 ${attempt + 1}/${MAX_EMPTY_RETRIES + 1} 次 · maxTokens ${attemptMaxTokens}）...`,
           durationMs: Date.now() - startedAt,
         });
       }
 
-      const upstreamBody: Record<string, unknown> = {
+      const providerRequest = buildProviderRequest({
+        protocol: providerProtocol,
+        baseUrl,
+        apiKey: String(apiKey || ''),
         model: logModel,
-        messages: safeMessages,
+        messages: safeMessages as unknown as import('./src/lib/requestPipeline').PipelineMessage[],
         temperature: reqTemperature,
-        max_tokens: attemptMaxTokens,
-        stream: false,
-      };
-      if (normalizedEffort) {
-        upstreamBody.reasoning_effort = normalizedEffort;
-      }
-      if (jsonMode === true) {
-        upstreamBody.response_format = { type: 'json_object' };
-      }
-
+        maxTokens: attemptMaxTokens,
+        reasoningEffort: normalizedEffort,
+        jsonMode: jsonMode === true,
+      });
+      endpoint = providerRequest.endpoint;
+      logTarget = safeTargetUrl(endpoint);
       const upstream = await safeFetch(
         endpoint,
         {
           method: 'POST',
-          headers,
-          body: JSON.stringify(upstreamBody),
+          headers: providerRequest.headers,
+          body: JSON.stringify(providerRequest.body),
         },
         60000
       );
@@ -1337,7 +1365,7 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
         } catch {
           // Keep truncated text
         }
-        const errMsg = `OpenAI 接口报错 (${upstream.status}): ${detail}`;
+        const errMsg = `AI 接口报错 (${upstream.status}): ${detail}`;
         finishApiLog(pendingLog, {
           status: upstream.status,
           durationMs: Date.now() - startedAt,
@@ -1359,8 +1387,17 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
             reasoning_content?: unknown;
             reasoning?: unknown;
             refusal?: unknown;
+            tool_calls?: unknown[];
+            function_call?: unknown;
           };
         }>;
+        candidates?: Array<{ finishReason?: string; content?: { parts?: unknown[] } }>;
+        content?: unknown;
+        stop_reason?: string;
+        output?: unknown[];
+        output_text?: string;
+        status?: string;
+        refusal?: string;
         usage?: Record<string, unknown>;
       };
       try {
@@ -1372,22 +1409,31 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
           durationMs: Date.now() - startedAt,
           ok: false,
           outcome: 'error',
-          summary: 'OpenAI 接口返回的不是有效 JSON',
+          summary: 'AI 接口返回的不是有效 JSON',
           detail: `消息数: ${safeMessages.length} · 尝试: ${lastAttempts} 次${extraParamNote}`,
           preview: text.slice(0, 500),
         });
-        res.status(502).json({ error: 'OpenAI 接口返回的不是有效 JSON' });
+        res.status(502).json({ error: 'AI 接口返回的不是有效 JSON' });
         return;
       }
 
       const choice = data.choices?.[0];
-      lastFinishReason = typeof choice?.finish_reason === 'string' ? choice.finish_reason : '';
-      lastRefusal = choice?.message?.refusal;
-      const extracted = extractMessageText(choice?.message);
+      const normalizedResponse = extractProviderResponse(data);
+      lastFinishReason = normalizedResponse.finishReason || (typeof choice?.finish_reason === 'string' ? choice.finish_reason : '');
+      lastRefusal = normalizedResponse.refusal || choice?.message?.refusal;
+      lastToolCalls = normalizedResponse.toolCalls;
+      const extracted = normalizedResponse.text || extractMessageText(choice?.message);
       finalUsage = data.usage;
 
+      if (lastToolCalls.length > 0 || choice?.message?.function_call) {
+        finalContent = extracted;
+        break;
+      }
       if (extracted) {
         finalContent = extracted;
+        // A length/max-token finish is retried with a larger budget before returning
+        // a potentially incomplete chapter/prompt result.
+        if (lastFinishReason === 'length' && attempt < MAX_EMPTY_RETRIES) continue;
         break;
       }
       if (typeof lastRefusal === 'string' && lastRefusal.trim()) {
@@ -1399,6 +1445,9 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       // Retry when upstream returned HTTP 200 with empty content (空回 / token truncation)
     }
 
+    const recoveredOutput = recoverReaderOutput(finalContent);
+    if (recoveredOutput.changed) finalContent = recoveredOutput.text;
+
     const totalTokens =
       finalUsage && typeof finalUsage.total_tokens === 'number'
         ? ` · Tokens ${finalUsage.total_tokens}`
@@ -1409,6 +1458,27 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
         : ` · finish_reason: ${lastFinishReason}`
       : '';
     const baseDetail = `消息数: ${safeMessages.length} · 模型: ${logModel} · 尝试: ${lastAttempts} 次${totalTokens}${finishNote}${extraParamNote}`;
+
+    if (lastToolCalls.length > 0) {
+      finishApiLog(pendingLog, {
+        status: finalStatus,
+        durationMs: Date.now() - startedAt,
+        ok: true,
+        outcome: 'success',
+        finishReason: lastFinishReason || undefined,
+        summary: `模型返回工具调用（${lastToolCalls.length} 项）`,
+        detail: baseDetail,
+      });
+      res.json({
+        content: finalContent,
+        toolCalls: lastToolCalls,
+        usage: finalUsage,
+        endpoint,
+        logOutcome: 'tool-call',
+        finishReason: lastFinishReason || undefined,
+      });
+      return;
+    }
 
     const classification = classifyOpenAiText(finalContent, lastFinishReason, lastRefusal);
 
@@ -1435,7 +1505,7 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
     }
 
     if (classification.outcome === 'empty') {
-      const errMsg = classification.reason || `OpenAI 接口连续返回空内容（空回），请稍后重试或切换模型`;
+      const errMsg = classification.reason || `AI 接口连续返回空内容（空回），请稍后重试或切换模型`;
       finishApiLog(pendingLog, {
         status: finalContent ? finalStatus : 502,
         durationMs: Date.now() - startedAt,
@@ -1482,7 +1552,7 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
     const message = err instanceof Error ? err.message : '请求失败';
     const isAbort = err instanceof Error && err.name === 'AbortError';
     const status = isAbort ? 504 : 500;
-    const summary = isAbort ? 'OpenAI 接口请求超时（60秒）' : message;
+    const summary = isAbort ? 'AI 接口请求超时（60秒）' : message;
     if (pendingLog) {
       finishApiLog(pendingLog, {
         status,
@@ -1514,68 +1584,56 @@ app.post('/api/proxy/openai-models', async (req: Request, res: Response) => {
   const startedAt = Date.now();
   let logTarget = '(未填写地址)';
   try {
-    const { baseUrl, apiKey = '' } = req.body ?? {};
+    const { baseUrl, apiKey = '', protocol = 'openai' } = req.body ?? {};
     if (typeof baseUrl !== 'string' || !baseUrl.trim()) {
       res.status(400).json({ error: '请先填写 Base URL' });
       return;
     }
-    const endpoint = normalizeOpenAiModelsEndpoint(baseUrl);
+    const provider = ['openai','responses','gemini','anthropic'].includes(String(protocol))
+      ? String(protocol) : 'openai';
+    const base = baseUrl.trim().replace(/\/+$/,'');
+    const endpoint = provider === 'gemini'
+      ? (base.endsWith('/models') ? base : base.endsWith('/v1beta') ? base + '/models' : base + '/v1beta/models')
+      : provider === 'anthropic'
+        ? (base.endsWith('/models') ? base : base.endsWith('/v1') ? base + '/models' : base + '/v1/models')
+        : normalizeOpenAiModelsEndpoint(base);
     logTarget = safeTargetUrl(endpoint);
-    const upstream = await safeFetch(
-      endpoint,
-      {
-        method: 'GET',
-        headers: createAuthHeaders(String(apiKey || ''), 'bearer'),
-      },
-      15000
-    );
+    const key = String(apiKey || '').trim();
+    const headers: Record<string,string> = provider === 'gemini'
+      ? (key ? { 'x-goog-api-key': key } : {})
+      : provider === 'anthropic'
+        ? { ...(key ? { 'x-api-key': key } : {}), 'anthropic-version': '2023-06-01' }
+        : createAuthHeaders(key, 'bearer');
+    const upstream = await safeFetch(endpoint, { method:'GET', headers }, 15000);
     const buf = await readBufferWithLimit(upstream);
-    const text = buf.toString('utf8');
+    const responseText = buf.toString('utf8');
     if (!upstream.ok) {
-      const errMsg = `拉取模型列表失败 (${upstream.status}): ${text.slice(0, 200)}`;
-      recordApiLog({
-        category: 'openai',
-        action: 'models',
-        method: 'GET',
-        target: logTarget,
-        status: upstream.status,
-        durationMs: Date.now() - startedAt,
-        ok: false,
-        summary: errMsg,
-      });
-      res.status(upstream.status).json({ error: errMsg });
+      const errMsg = `拉取模型列表失败 (${upstream.status}): ${responseText.slice(0, 200)}`;
+      recordApiLog({ category:'openai', action:'models', method:'GET', target:logTarget,
+        status:upstream.status, durationMs:Date.now()-startedAt, ok:false, summary:errMsg });
+      res.status(upstream.status).json({ error:errMsg });
       return;
     }
-    const parsed = JSON.parse(text) as { data?: Array<{ id?: string }> };
-    const models = Array.isArray(parsed.data)
-      ? parsed.data
-          .map((item) => (typeof item?.id === 'string' ? item.id : ''))
-          .filter(Boolean)
-      : [];
-    recordApiLog({
-      category: 'openai',
-      action: 'models',
-      method: 'GET',
-      target: logTarget,
-      status: upstream.status,
-      durationMs: Date.now() - startedAt,
-      ok: true,
-      summary: `已拉取 ${models.length} 个模型`,
-    });
-    res.json({ models, endpoint });
+    const parsed = JSON.parse(responseText) as {
+      data?: Array<{ id?: string }>;
+      models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+    };
+    const models = provider === 'gemini'
+      ? (Array.isArray(parsed.models) ? parsed.models
+          .filter((item) => !Array.isArray(item.supportedGenerationMethods) || item.supportedGenerationMethods.includes('generateContent'))
+          .map((item) => typeof item.name === 'string' ? item.name.replace(/^models\//,'') : '')
+          .filter(Boolean) : [])
+      : (Array.isArray(parsed.data) ? parsed.data
+          .map((item) => typeof item?.id === 'string' ? item.id : '')
+          .filter(Boolean) : []);
+    recordApiLog({ category:'openai', action:'models', method:'GET', target:logTarget,
+      status:upstream.status, durationMs:Date.now()-startedAt, ok:true, summary:`已拉取 ${models.length} 个模型` });
+    res.json({ models, endpoint, protocol:provider });
   } catch (err) {
     const message = err instanceof Error ? err.message : '拉取模型列表失败';
-    recordApiLog({
-      category: 'openai',
-      action: 'models',
-      method: 'GET',
-      target: logTarget,
-      status: 500,
-      durationMs: Date.now() - startedAt,
-      ok: false,
-      summary: message,
-    });
-    res.status(500).json({ error: message });
+    recordApiLog({ category:'openai', action:'models', method:'GET', target:logTarget,
+      status:500, durationMs:Date.now()-startedAt, ok:false, summary:message });
+    res.status(500).json({ error:message });
   }
 });
 

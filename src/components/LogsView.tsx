@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ApiLogsPanel } from './ApiLogsPanel';
 import type { ApiLogCounts } from '../types';
+import { RunHistoryPanel } from './RunHistoryPanel';
 
 interface LogsViewProps {
   activeQueueCount: number;
@@ -18,6 +19,7 @@ const EMPTY_COUNTS: ApiLogCounts = {
 
 export function LogsView({ activeQueueCount }: LogsViewProps) {
   const [counts, setCounts] = useState<ApiLogCounts>(EMPTY_COUNTS);
+  const [view, setView] = useState<'api' | 'runs'>('api');
   const issueCount = counts.refusal + counts.empty + counts.error + counts.timeout;
 
   return (
@@ -28,7 +30,7 @@ export function LogsView({ activeQueueCount }: LogsViewProps) {
             接口日志
           </h1>
           <p className="text-xs sm:text-sm text-[var(--text-secondary)] mt-1">
-            实时记录所有生图与 OpenAI 请求（进行中、成功、破限失败/拒答、空回、超时与错误），密钥不会记录
+            实时记录所有生图与 AI 模型请求（进行中、成功、破限失败/拒答、空回、超时与错误），密钥不会记录
           </p>
         </div>
 
@@ -54,7 +56,11 @@ export function LogsView({ activeQueueCount }: LogsViewProps) {
         </div>
       </div>
 
-      <ApiLogsPanel onCountsChange={setCounts} />
+      <div className="flex gap-1 rounded-lg bg-[var(--bg-subtle)] p-1 w-fit">
+        <button type="button" onClick={() => setView('api')} className={'rounded-md px-3 py-1.5 text-xs ' + (view === 'api' ? 'bg-[var(--bg-surface)] shadow-sm' : 'text-[var(--text-secondary)]')}>接口日志</button>
+        <button type="button" onClick={() => setView('runs')} className={'rounded-md px-3 py-1.5 text-xs ' + (view === 'runs' ? 'bg-[var(--bg-surface)] shadow-sm' : 'text-[var(--text-secondary)]')}>任务历史</button>
+      </div>
+      {view === 'api' ? <ApiLogsPanel onCountsChange={setCounts} /> : <RunHistoryPanel />}
     </div>
   );
 }

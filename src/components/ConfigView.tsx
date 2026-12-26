@@ -30,7 +30,10 @@ import {
   parseExtractedCharacters,
   type ExtractedCharacterDraft,
 } from '../lib/characterExtractor';
-import { getChaptersByBook } from '../lib/db';
+import { getChaptersByBook, loadCharacterMemory, saveCharacterMemory } from '../lib/db';
+import { recallCharacterMemories, renderCharacterMemoryContext, upsertCharacterMemory } from '../lib/characterMemory';
+import { CharacterMemoryPanel } from './CharacterMemoryPanel';
+import { createRunRecord, finishRunRecord, loadRunHistory, saveRunHistory } from '../lib/runHistory';
 import {
   buildPresetFromSillyTavernSelection,
   isSillyTavernPresetJson,
@@ -190,7 +193,7 @@ export function ConfigView(props: ConfigViewProps) {
 
   const handleFetchModels = async () => {
     if (!openaiConfig.baseUrl.trim()) {
-      notify('请先填写 OpenAI Base URL');
+      notify('请先填写 AI 接口 Base URL');
       return;
     }
     setModelsLoading(true);
@@ -200,6 +203,7 @@ export function ConfigView(props: ConfigViewProps) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           baseUrl: openaiConfig.baseUrl,
+          protocol: openaiConfig.protocol || 'openai',
           apiKey: openaiConfig.apiKey,
         }),
       });
@@ -275,7 +279,7 @@ export function ConfigView(props: ConfigViewProps) {
     setExtractError('');
     setExtractDrafts([]);
     if (!openaiConfig.baseUrl.trim() || !openaiConfig.model.trim()) {
-      setExtractError('请先在“接口与队列”中配置 OpenAI Base URL 和模型名称');
+      setExtractError('请先在“接口与队列”中配置 AI 接口 Base URL 和模型名称');
       return;
     }
     const selectedRealBook =
@@ -288,6 +292,7 @@ export function ConfigView(props: ConfigViewProps) {
       return;
     }
     setExtractLoading(true);
+    let extractionRunId: string | undefined;
     try {
       const chapters = await getChaptersByBook(targetBook.id);
       if (chapters.length === 0) throw new Error('该小说没有可读取的章节');
@@ -317,8 +322,24 @@ export function ConfigView(props: ConfigViewProps) {
         existingCharacters: existingForBook,
         promptMode: openaiConfig.promptMode,
       });
+      const memoryStore = await loadCharacterMemory();
+      const memoryContext = renderCharacterMemoryContext(
+        recallCharacterMemories(memoryStore, targetBook.id, targetBook.progress.chapterIndex, 30)
+      );
+      if (memoryContext.trim()) {
+        messages.push({
+          role: 'system',
+          content: '【本书角色连续性记忆】\n' + memoryContext + '\n请结合本次正文判断是否有明确变化；不得凭空覆盖既有设定。',
+        });
+      }
 
       const filtered = prepareReaderPromptMessages(messages);
+      const runStart = createRunRecord(loadRunHistory(), {
+        kind: 'character-extraction', bookId: targetBook.id, model: openaiConfig.model,
+        endpoint: openaiConfig.baseUrl, inputPreview: cleaned.slice(0, 3000),
+      });
+      extractionRunId = runStart.record.id;
+      saveRunHistory(runStart.history);
       let drafts: ExtractedCharacterDraft[] = [];
       try {
         if (filtered.stats.changedMessages > 0) console.info('[audit-filter]', filtered.summary);
@@ -327,6 +348,7 @@ export function ConfigView(props: ConfigViewProps) {
           headers: { 'Content-Type': 'application/json', 'x-log-source': encodeURIComponent('角色提取') },
           body: JSON.stringify({
             baseUrl: openaiConfig.baseUrl,
+            protocol: openaiConfig.protocol || 'openai',
             apiKey: openaiConfig.apiKey,
             model: openaiConfig.model,
             messages: filtered.messages,
@@ -337,6 +359,7 @@ export function ConfigView(props: ConfigViewProps) {
         const data = (await res.json()) as { content?: string; error?: string };
         if (!res.ok) throw new Error(data.error || `提取失败 (${res.status})`);
         drafts = parseExtractedCharacters(filtered.restoreText(data.content || ''), existingForBook);
+        if (extractionRunId) saveRunHistory(finishRunRecord(loadRunHistory(), extractionRunId, { status: 'success', outputPreview: JSON.stringify(drafts).slice(0, 3000), attempts: 1 }));
       } finally {
         filtered.dispose();
       }
@@ -346,13 +369,15 @@ export function ConfigView(props: ConfigViewProps) {
         setExtractDrafts(drafts.map((d) => ({ ...d, selected: true })));
       }
     } catch (err) {
-      setExtractError(err instanceof Error ? err.message : '自动提取角色失败');
+      const message = err instanceof Error ? err.message : '自动提取角色失败';
+      if (extractionRunId) saveRunHistory(finishRunRecord(loadRunHistory(), extractionRunId, { status: 'error', error: message, attempts: 1 }));
+      setExtractError(message);
     } finally {
       setExtractLoading(false);
     }
   };
 
-  const handleApplyExtractedCharacters = () => {
+  const handleApplyExtractedCharacters = async () => {
     const selectedRealBook =
       charSelectedBookId && charSelectedBookId !== '__global__' && charSelectedBookId !== '__orphan__'
         ? charSelectedBookId
@@ -394,6 +419,32 @@ export function ConfigView(props: ConfigViewProps) {
     }
 
     onSetCharacters(nextChars);
+    if (targetBookId) {
+      let nextMemory = await loadCharacterMemory();
+      for (const draft of chosen) {
+        const name = draft.name.trim().toLowerCase();
+        const character = nextChars.find((c) =>
+          c.id === draft.matchedExistingId ||
+          c.name.trim().toLowerCase() === name ||
+          c.aliases.some((alias) => alias.trim().toLowerCase() === name)
+        );
+        if (!character) continue;
+        nextMemory = upsertCharacterMemory(nextMemory, {
+          bookId: targetBookId,
+          character,
+          source: 'extraction',
+          changes: {
+              appearance: draft.appearanceTags,
+              ...(draft.gender ? { gender: draft.gender } : {}),
+              ...(draft.personality ? { personality: draft.personality } : {}),
+              ...(draft.history ? { history: draft.history } : draft.note ? { history: draft.note } : {}),
+              ...(draft.status ? { status: draft.status } : {}),
+            },
+          summary: '手动应用角色提取结果',
+        });
+      }
+      await saveCharacterMemory(nextMemory);
+    }
     setExtractDrafts([]);
     notify(`角色卡已更新：新增 ${added} 位，合并更新 ${updated} 位`);
   };
@@ -543,16 +594,33 @@ export function ConfigView(props: ConfigViewProps) {
       {/* 1. Endpoints & OpenAI */}
       {section === 'endpoints' && (
         <div className="space-y-10 pt-6">
-          {/* OpenAI Base URL config */}
+          {/* AI 接口 Base URL config */}
           <section className="space-y-4">
             <div>
-              <h2 className="text-base font-semibold">OpenAI 兼容接口（用于提炼提示词）</h2>
+              <h2 className="text-base font-semibold">AI 接口（用于提炼提示词）</h2>
               <p className="text-xs text-[var(--text-secondary)] mt-1">
-                填入你的 Base URL 后，后端代理会自动转发到 /v1/chat/completions，避免浏览器跨域拦截
+                支持 OpenAI Chat Completions、OpenAI Responses、Gemini 原生 generateContent 和 Anthropic Messages 协议；请求由后端代理转发。
               </p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)]">
+              <label className="block sm:col-span-2">
+                <span className="text-xs text-[var(--text-muted)] block mb-1">接口协议</span>
+                <select
+                  value={openaiConfig.protocol || 'openai'}
+                  onChange={(e) => onSetOpenaiConfig({ ...openaiConfig, protocol: e.target.value as OpenAiConfig['protocol'] })}
+                  className="w-full h-11 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
+                >
+                  <option value="openai">OpenAI Chat Completions（兼容接口）</option>
+                  <option value="responses">OpenAI Responses API</option>
+                  <option value="gemini">Google Gemini 原生 API</option>
+                  <option value="anthropic">Anthropic Messages API</option>
+                </select>
+                <span className="text-[11px] text-[var(--text-muted)] mt-1 block">
+                  切换协议后请确认 Base URL；模型列表会按所选协议拉取，部分中转服务可能不支持模型列表接口。
+                </span>
+              </label>
+
               <label className="block sm:col-span-2">
                 <span className="text-xs text-[var(--text-muted)] block mb-1">Base URL</span>
                 <input
@@ -2119,6 +2187,7 @@ export function ConfigView(props: ConfigViewProps) {
             ) : (
               <div className="space-y-3">{scopedChars.map(renderCharacterCard)}</div>
             )}
+            {activeCharBook && <CharacterMemoryPanel bookId={activeCharBook.id} />}
           </div>
         );
       })()}

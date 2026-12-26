@@ -41,6 +41,7 @@ export const DEFAULT_STRIP_TAGS =
 export const DEFAULT_MAX_CHAPTER_CHARS = 12000;
 
 export const DEFAULT_OPENAI_CONFIG: OpenAiConfig = {
+  protocol: 'openai',
   baseUrl: 'https://api.openai.com/v1',
   apiKey: '',
   model: 'gpt-4o-mini',

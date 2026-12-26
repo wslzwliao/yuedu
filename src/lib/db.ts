@@ -10,6 +10,7 @@ import {
   SAMPLE_BOOKS,
   SAMPLE_CHAPTERS,
 } from '../defaults';
+import type { CharacterMemoryStore } from './characterMemory';
 import type {
   Book,
   BookAsset,
@@ -83,6 +84,7 @@ function getDb() {
 
 const LS_OPENAI_BACKUP_KEY = 'inkframe-backup:openaiConfig';
 const LS_ENDPOINTS_BACKUP_KEY = 'inkframe-backup:endpoints';
+const LS_CHARACTER_MEMORY_BACKUP_KEY = 'inkframe-backup:characterMemory';
 
 function writeLocalBackup(key: string, value: unknown): void {
   if (typeof window === 'undefined' || !window.localStorage) return;
@@ -91,6 +93,8 @@ function writeLocalBackup(key: string, value: unknown): void {
       window.localStorage.setItem(LS_OPENAI_BACKUP_KEY, JSON.stringify(value));
     } else if (key === 'endpoints') {
       window.localStorage.setItem(LS_ENDPOINTS_BACKUP_KEY, JSON.stringify(value));
+    } else if (key === 'characterMemory:v1') {
+      window.localStorage.setItem(LS_CHARACTER_MEMORY_BACKUP_KEY, JSON.stringify(value));
     }
   } catch {
     // Ignore storage quota or private mode failures
@@ -239,6 +243,9 @@ export async function hydrateDatabase(): Promise<HydratedState> {
       ? (rawEffort as OpenAiConfig['reasoningEffort'])
       : '',
     jsonMode: Boolean(idbOpenAi.jsonMode),
+    protocol: ['openai', 'responses', 'gemini', 'anthropic'].includes(String(idbOpenAi.protocol))
+      ? idbOpenAi.protocol as OpenAiConfig['protocol']
+      : 'openai',
   };
   let restoredOpenAi = false;
   if (!mergedOpenAi.apiKey && openaiBackup?.apiKey) {
@@ -410,6 +417,7 @@ export async function deleteBookAndData(bookId: string): Promise<void> {
   const illKeys = await tx.objectStore('illustrations').index('by-book').getAllKeys(bookId);
   for (const k of illKeys) await tx.objectStore('illustrations').delete(k);
   await tx.done;
+  await deleteCharacterMemoriesForBook(bookId);
 }
 
 export async function saveIllustration(illustration: Illustration): Promise<void> {
@@ -430,4 +438,37 @@ export async function deleteIllustrations(ids: string[]): Promise<void> {
     await tx.store.delete(id);
   }
   await tx.done;
+}
+
+const CHARACTER_MEMORY_KEY = 'characterMemory:v1';
+
+export async function loadCharacterMemory(): Promise<CharacterMemoryStore> {
+  const db = await getDb();
+  let value = await db.get('kv', CHARACTER_MEMORY_KEY);
+  if (value == null && typeof window !== 'undefined' && window.localStorage) {
+    try {
+      const backup = window.localStorage.getItem(LS_CHARACTER_MEMORY_BACKUP_KEY);
+      if (backup) {
+        value = JSON.parse(backup);
+        await db.put('kv', value, CHARACTER_MEMORY_KEY);
+      }
+    } catch {
+      // Ignore corrupt or unavailable local backup; IndexedDB remains authoritative.
+    }
+  }
+  const { normalizeCharacterMemoryStore } = await import('./characterMemory');
+  return normalizeCharacterMemoryStore(value);
+}
+
+export async function saveCharacterMemory(value: CharacterMemoryStore): Promise<void> {
+  await saveKV(CHARACTER_MEMORY_KEY, value);
+}
+
+export async function deleteCharacterMemoriesForBook(bookId: string): Promise<void> {
+  const current = await loadCharacterMemory();
+  const next = {
+    version: 1 as const,
+    records: current.records.filter((record) => record.bookId !== bookId),
+  };
+  await saveCharacterMemory(next);
 }

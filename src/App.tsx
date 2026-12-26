@@ -49,6 +49,7 @@ import {
   updateBook,
 } from './lib/db';
 import { imageQueue } from './lib/queueManager';
+import { loadRunHistory, saveRunHistory } from './lib/runHistory';
 import type {
   AppTab,
   Book,
@@ -117,6 +118,12 @@ export default function App() {
     if (readerSettings.uiDark) root.classList.add('dark');
     else root.classList.remove('dark');
   }, [readerSettings.uiDark]);
+
+  // Recover only runs left active by a previous app session.
+  useEffect(() => {
+    const recovered = loadRunHistory(true);
+    saveRunHistory(recovered);
+  }, []);
 
   // Initial IndexedDB hydration
   useEffect(() => {
