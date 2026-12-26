@@ -1112,9 +1112,9 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
         ok: false,
         outcome: 'error',
         source: logSource,
-        summary: '参数校验失败：请先填写 OpenAI 接口 Base URL',
+        summary: '参数校验失败：请先填写 AI 接口 Base URL',
       });
-      res.status(400).json({ error: '请先填写 OpenAI 接口 Base URL' });
+      res.status(400).json({ error: '请先填写 AI 接口 Base URL' });
       return;
     }
     if (typeof model !== 'string' || !model.trim()) {
@@ -1128,9 +1128,9 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
         ok: false,
         outcome: 'error',
         source: logSource,
-        summary: '参数校验失败：请先填写 OpenAI 模型名称',
+        summary: '参数校验失败：请先填写模型名称',
       });
-      res.status(400).json({ error: '请先填写 OpenAI 模型名称' });
+      res.status(400).json({ error: '请先填写模型名称' });
       return;
     }
     if (!Array.isArray(messages) || messages.length === 0) {
@@ -1413,7 +1413,7 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
           detail: `消息数: ${safeMessages.length} · 尝试: ${lastAttempts} 次${extraParamNote}`,
           preview: text.slice(0, 500),
         });
-        res.status(502).json({ error: 'OpenAI 接口返回的不是有效 JSON' });
+        res.status(502).json({ error: 'AI 接口返回的不是有效 JSON' });
         return;
       }
 
@@ -1505,7 +1505,7 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
     }
 
     if (classification.outcome === 'empty') {
-      const errMsg = classification.reason || `OpenAI 接口连续返回空内容（空回），请稍后重试或切换模型`;
+      const errMsg = classification.reason || `AI 接口连续返回空内容（空回），请稍后重试或切换模型`;
       finishApiLog(pendingLog, {
         status: finalContent ? finalStatus : 502,
         durationMs: Date.now() - startedAt,
