@@ -442,7 +442,13 @@ class ImageQueueManager {
           nextMemory = upsertCharacterMemory(nextMemory, {
             bookId: book.id, character, chapterId: chapter.id, chapterIndex: chapter.index,
             source: 'extraction',
-            changes: { appearance: draft.appearanceTags, ...(draft.note ? { history: draft.note } : {}) },
+            changes: {
+              appearance: draft.appearanceTags,
+              ...(draft.gender ? { gender: draft.gender } : {}),
+              ...(draft.personality ? { personality: draft.personality } : {}),
+              ...(draft.history ? { history: draft.history } : draft.note ? { history: draft.note } : {}),
+              ...(draft.status ? { status: draft.status } : {}),
+            },
             summary: '从正文提取或更新角色设定',
           });
         });
