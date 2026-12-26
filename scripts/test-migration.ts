@@ -33,6 +33,8 @@ const refusal = extractProviderResponse({choices:[{message:{content:'I cannot he
 assert.equal(refusal.outcome,'refusal');
 const tool = extractProviderResponse({choices:[{finish_reason:'tool_calls',message:{tool_calls:[{id:'1'}]}}]});
 assert.equal(tool.outcome,'tool-call');
+const recoveredTool = extractProviderResponse({choices:[{message:{tool_calls:[{id:'2',type:'function',function:{name:'lookup',arguments:'{\"x\":1'}}]}}]});
+assert.equal(JSON.parse(((recoveredTool.toolCalls[0] as {function:{arguments:string}}).function.arguments)).x,1);
 const protocolMessages = normalizeReaderMessages([
   {role:'system',content:'system prompt'},
   {role:'user',content:'hello'},
