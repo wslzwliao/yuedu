@@ -142,7 +142,7 @@ function redactPrivacy(
 }
 
 function escapeRegExp(value: string): string {
-  return value.replace(/[|\\{}()[\\]^$+*?.]/g, '\\\\function applyRules(text: string, config: AuditFilterConfig, stats: AuditStats): string {');
+  return value.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&');
 }
 
 function applyRules(text: string, config: AuditFilterConfig, stats: AuditStats): string {
@@ -154,16 +154,15 @@ function applyRules(text: string, config: AuditFilterConfig, stats: AuditStats):
       const flags = Array.from(new Set((rule.flags || 'gi').replace(/[^gimsuy]/g, '').split(''))).join('');
       regex = rule.kind === 'regex'
         ? new RegExp(rule.pattern, flags.includes('g') ? flags : `${flags}g`)
-        : new RegExp(rule.pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+        : new RegExp(escapeRegExp(rule.pattern), 'gi');
     } catch {
       continue;
     }
     let hits = 0;
-    result = result.replace(regex, (match) => {
+    result = result.replace(regex, () => {
       hits += 1;
-      return rule.action === 'remove' ? '' : rule.action === 'block'
-        ? config.blockedPlaceholder
-        : config.maskPlaceholder;
+      if (rule.action === 'remove') return '';
+      return rule.action === 'block' ? config.blockedPlaceholder : config.maskPlaceholder;
     });
     if (hits > 0) {
       stats.ruleHits += hits;
@@ -172,7 +171,6 @@ function applyRules(text: string, config: AuditFilterConfig, stats: AuditStats):
   }
   return result;
 }
-
 function sanitizeText(
   text: string,
   config: AuditFilterConfig,
