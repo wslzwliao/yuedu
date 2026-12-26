@@ -197,7 +197,7 @@ export function ConfigView(props: ConfigViewProps) {
       return;
     }
     if (!openaiConfig.baseUrl.trim()) {
-      notify('请先填写 OpenAI Base URL');
+      notify('请先填写 AI 接口 Base URL');
       return;
     }
     setModelsLoading(true);
@@ -283,7 +283,7 @@ export function ConfigView(props: ConfigViewProps) {
     setExtractError('');
     setExtractDrafts([]);
     if (!openaiConfig.baseUrl.trim() || !openaiConfig.model.trim()) {
-      setExtractError('请先在“接口与队列”中配置 OpenAI Base URL 和模型名称');
+      setExtractError('请先在“接口与队列”中配置 AI 接口 Base URL 和模型名称');
       return;
     }
     const selectedRealBook =
@@ -598,7 +598,7 @@ export function ConfigView(props: ConfigViewProps) {
       {/* 1. Endpoints & OpenAI */}
       {section === 'endpoints' && (
         <div className="space-y-10 pt-6">
-          {/* OpenAI Base URL config */}
+          {/* AI 接口 Base URL config */}
           <section className="space-y-4">
             <div>
               <h2 className="text-base font-semibold">AI 接口（用于提炼提示词）</h2>
