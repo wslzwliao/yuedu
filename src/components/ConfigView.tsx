@@ -33,6 +33,7 @@ import {
 import { getChaptersByBook, loadCharacterMemory, saveCharacterMemory } from '../lib/db';
 import { recallCharacterMemories, renderCharacterMemoryContext, upsertCharacterMemory } from '../lib/characterMemory';
 import { CharacterMemoryPanel } from './CharacterMemoryPanel';
+import { createRunRecord, finishRunRecord, loadRunHistory, saveRunHistory } from '../lib/runHistory';
 import {
   buildPresetFromSillyTavernSelection,
   isSillyTavernPresetJson,
@@ -295,6 +296,7 @@ export function ConfigView(props: ConfigViewProps) {
       return;
     }
     setExtractLoading(true);
+    let extractionRunId: string | undefined;
     try {
       const chapters = await getChaptersByBook(targetBook.id);
       if (chapters.length === 0) throw new Error('该小说没有可读取的章节');
@@ -336,6 +338,12 @@ export function ConfigView(props: ConfigViewProps) {
       }
 
       const filtered = prepareReaderPromptMessages(messages);
+      const runStart = createRunRecord(loadRunHistory(), {
+        kind: 'character-extraction', bookId: targetBook.id, model: openaiConfig.model,
+        endpoint: openaiConfig.baseUrl, inputPreview: cleaned.slice(0, 3000),
+      });
+      extractionRunId = runStart.record.id;
+      saveRunHistory(runStart.history);
       let drafts: ExtractedCharacterDraft[] = [];
       try {
         if (filtered.stats.changedMessages > 0) console.info('[audit-filter]', filtered.summary);
@@ -355,6 +363,7 @@ export function ConfigView(props: ConfigViewProps) {
         const data = (await res.json()) as { content?: string; error?: string };
         if (!res.ok) throw new Error(data.error || `提取失败 (${res.status})`);
         drafts = parseExtractedCharacters(filtered.restoreText(data.content || ''), existingForBook);
+        if (extractionRunId) saveRunHistory(finishRunRecord(loadRunHistory(), extractionRunId, { status: 'success', outputPreview: JSON.stringify(drafts).slice(0, 3000), attempts: 1 }));
       } finally {
         filtered.dispose();
       }
@@ -364,7 +373,9 @@ export function ConfigView(props: ConfigViewProps) {
         setExtractDrafts(drafts.map((d) => ({ ...d, selected: true })));
       }
     } catch (err) {
-      setExtractError(err instanceof Error ? err.message : '自动提取角色失败');
+      const message = err instanceof Error ? err.message : '自动提取角色失败';
+      if (extractionRunId) saveRunHistory(finishRunRecord(loadRunHistory(), extractionRunId, { status: 'error', error: message, attempts: 1 }));
+      setExtractError(message);
     } finally {
       setExtractLoading(false);
     }
