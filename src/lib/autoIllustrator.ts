@@ -271,7 +271,7 @@ async function callOpenAiProxy(
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-log-source': '自动生图',
+          'x-log-source': encodeURIComponent('自动生图'),
         },
         body: JSON.stringify({
           baseUrl: openaiConfig.baseUrl,

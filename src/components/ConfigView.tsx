@@ -324,7 +324,7 @@ export function ConfigView(props: ConfigViewProps) {
         if (filtered.stats.changedMessages > 0) console.info('[audit-filter]', filtered.summary);
         const res = await fetch('/api/proxy/openai', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-log-source': '角色提取' },
+          headers: { 'Content-Type': 'application/json', 'x-log-source': encodeURIComponent('角色提取') },
           body: JSON.stringify({
             baseUrl: openaiConfig.baseUrl,
             apiKey: openaiConfig.apiKey,

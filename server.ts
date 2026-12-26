@@ -809,7 +809,13 @@ const SERVER_REFUSAL_PATTERNS: RegExp[] = [
 
 function sanitizeLogSource(req: Request, fallback = ''): string | undefined {
   const raw = req.headers['x-log-source'];
-  const text = (Array.isArray(raw) ? raw[0] : typeof raw === 'string' ? raw : fallback)
+  let value = Array.isArray(raw) ? raw[0] : typeof raw === 'string' ? raw : fallback;
+  try {
+    value = decodeURIComponent(value);
+  } catch {
+    // Keep raw value if not valid percent-encoding
+  }
+  const text = value
     .replace(/[\r\n\t]+/g, ' ')
     .trim()
     .slice(0, 24);

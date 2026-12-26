@@ -326,7 +326,7 @@ class ImageQueueManager {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
-              'x-log-source': sourceLabel,
+              'x-log-source': encodeURIComponent(sourceLabel),
             },
             body: JSON.stringify({
               baseUrl: openaiConfig.baseUrl,
@@ -524,7 +524,7 @@ class ImageQueueManager {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-log-source': '生图队列',
+          'x-log-source': encodeURIComponent('生图队列'),
         },
         body: JSON.stringify({
           endpointUrl: endpoint.url,
