@@ -46,19 +46,20 @@ function geminiParts(content:unknown):Record<string,unknown>[] {
 function anthropicContent(content:unknown):unknown {
   if(typeof content==='string')return content;
   if(!Array.isArray(content))return '';
-  return content.flatMap(raw=>{
-    if(!raw||typeof raw!=='object')return [];
+  const result: Record<string,unknown>[] = [];
+  for(const raw of content){
+    if(!raw||typeof raw!=='object')continue;
     const p=raw as Record<string,unknown>;
-    if(typeof p.text==='string')return [{type:'text',text:p.text}];
+    if(typeof p.text==='string'){result.push({type:'text',text:p.text});continue;}
     if(p.type==='image_url'&&p.image_url&&typeof p.image_url==='object'){
       const url=(p.image_url as Record<string,unknown>).url;
       if(typeof url==='string'){
         const m=url.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([\s\S]+)$/);
-        if(m)return [{type:'image',source:{type:'base64',media_type:m[1],data:m[2]}}];
+        if(m)result.push({type:'image',source:{type:'base64',media_type:m[1],data:m[2]}});
       }
     }
-    return [];
-  });
+  }
+  return result;
 }
 function bearer(apiKey:string):Record<string,string>{
   return apiKey.trim()?{Authorization:'Bearer '+apiKey.trim().replace(/^Bearer\s+/i,'')}:{};
