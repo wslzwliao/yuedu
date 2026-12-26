@@ -351,6 +351,7 @@ class ImageQueueManager {
             },
             body: JSON.stringify({
               baseUrl: openaiConfig.baseUrl,
+            protocol: openaiConfig.protocol || 'openai',
               apiKey: openaiConfig.apiKey,
               model: openaiConfig.model,
               messages: filtered.messages,
