@@ -20,13 +20,13 @@ function normalize(value:unknown):ReaderRunRecord|null {
     inputPreview:str(r.inputPreview),outputPreview:str(r.outputPreview),error:str(r.error,1000),
     metadata:r.metadata&&typeof r.metadata==='object'?r.metadata as Record<string,unknown>:undefined};
 }
-export function loadRunHistory():ReaderRunHistory {
+export function loadRunHistory(recoverInterrupted = false):ReaderRunHistory {
   if(typeof localStorage==='undefined')return {version:1,nextSerial:1,records:[]};
   try {
     const raw=localStorage.getItem(KEY);if(!raw)return {version:1,nextSerial:1,records:[]};
     const parsed=JSON.parse(raw) as Record<string,unknown>;
     const records=(Array.isArray(parsed.records)?parsed.records:[]).map(normalize).filter((r):r is ReaderRunRecord=>!!r)
-      .map(r=>r.status==='pending'||r.status==='running'?{...r,status:'interrupted' as const,finishedAt:Date.now(),error:r.error||'应用关闭前任务未完成'}:r).slice(0,MAX_RECORDS);
+      .map(r=>recoverInterrupted&&(r.status==='pending'||r.status==='running')?{...r,status:'interrupted' as const,finishedAt:Date.now(),error:r.error||'应用关闭前任务未完成'}:r).slice(0,MAX_RECORDS);
     return {version:1,nextSerial:Math.max(1,Number(parsed.nextSerial)||records.length+1),records};
   }catch{return {version:1,nextSerial:1,records:[]};}
 }
