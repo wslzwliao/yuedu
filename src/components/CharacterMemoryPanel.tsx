@@ -69,6 +69,7 @@ export function CharacterMemoryPanel({ bookId }: { bookId: string }) {
               </button>
             </div>
           </div>
+          {record.gender && <p className="whitespace-pre-wrap text-xs"><span className="text-[var(--text-muted)]">性别：</span>{record.gender}</p>}
           {record.appearance && <p className="whitespace-pre-wrap text-xs"><span className="text-[var(--text-muted)]">外观：</span>{record.appearance}</p>}
           {record.personality && <p className="whitespace-pre-wrap text-xs"><span className="text-[var(--text-muted)]">性格：</span>{record.personality}</p>}
           {record.history && <p className="whitespace-pre-wrap text-xs"><span className="text-[var(--text-muted)]">经历：</span>{record.history}</p>}
