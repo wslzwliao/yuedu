@@ -119,6 +119,7 @@ export function PromptActionSheet({
   const [error, setError] = useState('');
   const [auditConfig, setAuditConfig] = useState<AuditFilterConfig>(() => loadAuditFilterConfig());
   const [auditSummary, setAuditSummary] = useState('');
+  const [auditRuleAction, setAuditRuleAction] = useState<AuditRuleAction>(() => loadAuditFilterConfig().rules[0]?.action || 'block');
   const [auditRulesText, setAuditRulesText] = useState(() => loadAuditFilterConfig().rules.map((rule) => rule.pattern).join('\n'));
   const autoExtractKeyRef = useRef<string | null>(null);
 
