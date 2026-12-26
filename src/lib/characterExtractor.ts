@@ -6,6 +6,10 @@ export interface ExtractedCharacterDraft {
   aliases: string[];
   appearanceTags: string;
   note: string;
+  gender?: string;
+  personality?: string;
+  history?: string;
+  status?: string;
   matchedExistingId?: string;
 }
 
@@ -35,8 +39,9 @@ export function buildCharacterExtractionMessages(params: {
         '请阅读提供的小说文本，提取或更新有视觉描写的重要角色（忽略一笔带过的路人）。',
         formatInstruction,
         '如果某角色已存在于“已有角色档案”中且文本补充/更新了外貌或服饰，请保留原有合理特征并合并更新；没有变化的已有角色无需重复输出。',
-        '请严格返回 JSON 数组（不要包含 Markdown 以外的多余文字），每项格式：',
-        '[{"name":"角色全名","aliases":["常见简称"],"appearanceTags":"英文外貌标签或短语","note":"一句中文简介"}]',
+        '请严格返回 JSON 数组（不要包含多余说明），每项格式：',
+        '[{"name":"角色全名","aliases":["常见简称"],"appearanceTags":"英文外貌标签或短语","gender":"明确时填写","personality":"正文明确体现的稳定性格","history":"正文明确交代的经历背景","status":"本次正文结束时的状态","note":"简短中文说明"}]',
+        'gender、personality、history、status 均为可选字段；正文没有明确依据时留空或省略，不要推测、补写。',
       ].join('\n'),
     },
     {
@@ -85,6 +90,14 @@ export function parseExtractedCharacters(
       ? rec.aliases.map((a) => (typeof a === 'string' ? a.trim() : '')).filter(Boolean)
       : [];
     const note = typeof rec.note === 'string' ? rec.note.trim() : '';
+    const gender = typeof rec.gender === 'string' ? rec.gender.trim() : '';
+    const personality = typeof rec.personality === 'string' ? rec.personality.trim() : '';
+    const history = typeof rec.history === 'string' ? rec.history.trim() : '';
+    const status = typeof rec.status === 'string' ? rec.status.trim() : '';
+    const gender = typeof rec.gender === 'string' ? rec.gender.trim() : '';
+    const personality = typeof rec.personality === 'string' ? rec.personality.trim() : '';
+    const history = typeof rec.history === 'string' ? rec.history.trim() : '';
+    const status = typeof rec.status === 'string' ? rec.status.trim() : '';
 
     const matched = existingCharacters.find(
       (c) =>
@@ -98,6 +111,10 @@ export function parseExtractedCharacters(
       aliases: Array.from(new Set(aliases.filter((a) => a !== name))),
       appearanceTags,
       note,
+      ...(gender ? { gender } : {}),
+      ...(personality ? { personality } : {}),
+      ...(history ? { history } : {}),
+      ...(status ? { status } : {}),
       matchedExistingId: matched?.id,
     });
   }
@@ -130,7 +147,8 @@ export function buildCharacterSyncInstruction(
     `1. 若正文出现尚未录入且有明确视觉描写的命名角色（忽略路人），新增一条；appearanceTags 使用${formatHint}。`,
     '2. 若已有角色在本次正文中出现新的外貌、发型、服饰等变化，请结合原特征输出**最新且完整**的 appearanceTags（保留未变的发色/瞳色等固有特征，以最新描写替换已变化部分）。',
     '3. 若已有角色外貌无变化，请勿重复输出。',
-    '格式示例："characters": [{"name":"角色全名","aliases":["简称"],"appearanceTags":"最新完整英文外貌","note":"简短中文说明"}]',
+    '格式示例："characters": [{"name":"角色全名","aliases":["简称"],"appearanceTags":"最新完整英文外貌","gender":"明确时填写","personality":"稳定性格","history":"明确经历","status":"当前状态","note":"简短中文说明"}]',
+    'personality、history、status、gender 仅在正文明确提供依据时填写；不得推测或把暂时行为当成稳定性格。',
     `已有角色档案参考：\n${summary}`,
   ].join('\n');
 }
