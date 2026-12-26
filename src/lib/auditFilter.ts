@@ -3,6 +3,8 @@
  * This module has no browser, storage, or reader dependencies.
  * Privacy restoration is explicit and request-scoped. Content blocks are never reversible.
  */
+import { DEFAULT_AGE_TERMS, DEFAULT_SCHOOL_TERMS, DEFAULT_OCCUPATION_TERMS, DEFAULT_SENSITIVE_TERMS } from './auditFilterLexicon';
+
 export type AuditRuleAction = 'mask' | 'remove' | 'block' | 'flag';
 export type AuditRuleKind = 'literal' | 'regex';
 export interface AuditRule {
@@ -48,8 +50,6 @@ export const DEFAULT_AUDIT_FILTER_CONFIG: AuditFilterConfig = {
   maskPlaceholder: '[已替换]',
   privacyPlaceholder: '[隐私信息]',
 };
-
-import { DEFAULT_AGE_TERMS, DEFAULT_SCHOOL_TERMS, DEFAULT_OCCUPATION_TERMS, DEFAULT_SENSITIVE_TERMS } from './auditFilterLexicon';
 
 function createStats(): AuditStats {
   return {
