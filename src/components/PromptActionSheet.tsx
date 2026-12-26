@@ -722,7 +722,7 @@ export function PromptActionSheet({
                     saveAuditFilterConfig(next);
                   }}
                 />
-                提示词隐私过滤器
+                提示词审核与隐私过滤器
               </label>
               <span className="text-[10px] text-[var(--text-muted)]">仅处理发给提炼模型的消息副本</span>
             </div>
@@ -845,7 +845,7 @@ export function PromptActionSheet({
               >复制配置 JSON</button>
             </div>
             <p className="text-[10px] leading-relaxed text-[var(--text-muted)]">
-              隐私值以请求级占位符替换，不改动书籍原文；本版本不会自动把隐私值恢复到生成提示词中。
+              只过滤发送给模型的消息副本，不改动书籍原文；JSON/XML/YAML/KV 尽量只处理值，不改字段名；隐私值不会自动恢复到模型输出。
             </p>
             {auditSummary && <p className="text-[10px] text-[var(--text-secondary)]">{auditSummary}</p>}
           </div>
