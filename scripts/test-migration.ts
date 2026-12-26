@@ -8,6 +8,7 @@ import {
   setCharacterMemoryLocked, deleteCharacterMemory,
 } from '../src/lib/characterMemory';
 import type { CharacterCard } from '../src/types';
+import { parseExtractedCharacters, parseCharacterUpdatesFromRaw } from '../src/lib/characterExtractor';
 import { buildProviderRequest } from '../src/lib/providerProtocols';
 import { createRunRecord, finishRunRecord, loadRunHistory, saveRunHistory } from '../src/lib/runHistory';
 
@@ -61,12 +62,19 @@ assert.equal(recovered.changed,true);
 assert.deepEqual(JSON.parse(recovered.text),{ok:true});
 assert.equal(stripKnownTrailingBlocks('正文\n<xxs-npc-memo>memo</xxs-npc-memo>').text,'正文');
 
+const extracted = parseExtractedCharacters('[{"name":"Alice","aliases":["A"],"appearanceTags":"silver hair","gender":"female","personality":"calm","history":"grew up in the north","status":"travelling"}]',[]);
+assert.equal(extracted[0].personality,'calm');
+assert.equal(extracted[0].status,'travelling');
+const updated = parseCharacterUpdatesFromRaw('{"characters":[{"name":"Alice","aliases":["A"],"appearanceTags":"silver hair","gender":"female","personality":"calm","history":"grew up in the north","status":"travelling"}]}',[]);
+assert.equal(updated[0].history,'grew up in the north');
 const card:CharacterCard={id:'c1',name:'Alice',aliases:['A'],appearanceTags:'silver hair',bookId:'book1',note:'heroine'};
-let memory=upsertCharacterMemory(EMPTY_CHARACTER_MEMORY,{bookId:'book1',character:card,chapterIndex:1,changes:{personality:'calm'},summary:'first appearance'});
+let memory=upsertCharacterMemory(EMPTY_CHARACTER_MEMORY,{bookId:'book1',character:card,chapterIndex:1,changes:{personality:'calm',gender:'female',history:'grew up in the north',status:'travelling'},summary:'first appearance'});
 assert.equal(recallCharacterMemories(memory,'book1',2).length,1);
 memory=setCharacterMemoryLocked(memory,'book1','c1',true);
 memory=upsertCharacterMemory(memory,{bookId:'book1',character:card,chapterIndex:3,changes:{personality:'angry'}});
 assert.equal(memory.records[0].personality,'calm');
+assert.equal(memory.records[0].gender,'female');
+assert.equal(memory.records[0].status,'travelling');
 memory=deleteCharacterMemory(memory,'book1','c1');
 assert.equal(memory.records.length,0);
 const storage = new Map<string,string>();
