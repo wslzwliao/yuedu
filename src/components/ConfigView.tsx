@@ -192,10 +192,6 @@ export function ConfigView(props: ConfigViewProps) {
   };
 
   const handleFetchModels = async () => {
-    if ((openaiConfig.protocol || 'openai') !== 'openai') {
-      notify('模型列表拉取目前仅支持 OpenAI 兼容接口，请手动填写模型名称');
-      return;
-    }
     if (!openaiConfig.baseUrl.trim()) {
       notify('请先填写 AI 接口 Base URL');
       return;
@@ -207,7 +203,7 @@ export function ConfigView(props: ConfigViewProps) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           baseUrl: openaiConfig.baseUrl,
-            protocol: openaiConfig.protocol || 'openai',
+          protocol: openaiConfig.protocol || 'openai',
           apiKey: openaiConfig.apiKey,
         }),
       });
@@ -621,7 +617,7 @@ export function ConfigView(props: ConfigViewProps) {
                   <option value="anthropic">Anthropic Messages API</option>
                 </select>
                 <span className="text-[11px] text-[var(--text-muted)] mt-1 block">
-                  切换协议后请确认 Base URL 和模型名称对应所选服务；Gemini/Anthropic 的模型列表需手动填写。
+                  切换协议后请确认 Base URL；模型列表会按所选协议拉取，部分中转服务可能不支持模型列表接口。
                 </span>
               </label>
 
@@ -662,7 +658,7 @@ export function ConfigView(props: ConfigViewProps) {
                     <button
                       type="button"
                       onClick={handleFetchModels}
-                      disabled={modelsLoading || (openaiConfig.protocol || 'openai') !== 'openai'}
+                      disabled={modelsLoading}
                       className="h-11 px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-xs font-medium hover:bg-[var(--bg-subtle)] whitespace-nowrap shrink-0 flex items-center gap-1"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${modelsLoading ? 'animate-spin' : ''}`} />
