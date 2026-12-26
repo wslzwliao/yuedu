@@ -1,0 +1,214 @@
+/**
+ * Generic prompt audit and privacy filtering core.
+ * This module has no browser, storage, or reader dependencies.
+ * Privacy restoration is explicit and request-scoped. Content blocks are never reversible.
+ */
+export type AuditRuleAction = 'mask' | 'remove' | 'block';
+export type AuditRuleKind = 'literal' | 'regex';
+export interface AuditRule {
+  id: string; name: string; pattern: string; flags?: string;
+  action: AuditRuleAction; enabled: boolean; kind: AuditRuleKind; category?: string;
+}
+export interface AuditFilterConfig {
+  enabled: boolean;
+  privacy: { email: boolean; phone: boolean; apiKey: boolean; };
+  structure: { json: boolean; xml: boolean; yaml: boolean; keyValue: boolean; };
+  rules: AuditRule[];
+  blockedPlaceholder: string; maskPlaceholder: string; privacyPlaceholder: string;
+}
+export interface AuditStats {
+  scannedMessages: number; changedMessages: number; privacyHits: number;
+  ruleHits: number; blockedHits: number; structuredValues: number;
+}
+export interface AuditLedger {
+  requestId: string;
+  entries: Array<{ token: string; original: string; category: string }>;
+}
+export interface AuditResult<T> { value: T; stats: AuditStats; ledger: AuditLedger; }
+
+export const DEFAULT_AUDIT_FILTER_CONFIG: AuditFilterConfig = {
+  enabled: true,
+  privacy: { email: true, phone: true, apiKey: true },
+  structure: { json: true, xml: true, yaml: true, keyValue: true },
+  rules: [],
+  blockedPlaceholder: '[内容已屏蔽]',
+  maskPlaceholder: '[已替换]',
+  privacyPlaceholder: '[隐私信息]',
+};
+
+function createStats(): AuditStats {
+  return { scannedMessages: 0, changedMessages: 0, privacyHits: 0, ruleHits: 0, blockedHits: 0, structuredValues: 0 };
+}
+function createLedger(requestId: string): AuditLedger { return { requestId, entries: [] }; }
+function makeToken(index: number): string { return '[[YUE_DU_PRIVATE_' + index + '_END]]'; }
+function replaceMatches(text: string, regex: RegExp, replacement: (match: string) => string): string {
+  return text.replace(regex, (match) => replacement(match));
+}
+function redactPrivacy(text: string, config: AuditFilterConfig, ledger: AuditLedger, stats: AuditStats): string {
+  let result = text;
+  const add = (category: string) => (match: string) => {
+    const token = makeToken(ledger.entries.length + 1);
+    ledger.entries.push({ token, original: match, category });
+    stats.privacyHits += 1;
+    return token;
+  };
+  if (config.privacy.email) result = replaceMatches(result, /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, add('email'));
+  if (config.privacy.apiKey) result = replaceMatches(result, /\b(?:sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{25,}|gh[pousr]_[A-Za-z0-9]{20,})\b/g, add('api-key'));
+  if (config.privacy.phone) {
+    result = replaceMatches(result, /(?<!\d)(?:\+?\d{1,3}[ -]?)?(?:\(?\d{2,4}\)?[ -]?)?\d{3,4}[ -]?\d{4}(?!\d)/g, (match) => {
+      const digits = match.replace(/\D/g, '');
+      return digits.length >= 10 && digits.length <= 15 ? add('phone')(match) : match;
+    });
+  }
+  return result;
+}
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^\${}()|[\]\\]/g, '\\$&');
+}
+function applyRules(text: string, config: AuditFilterConfig, stats: AuditStats): string {
+  let result = text;
+  for (const rule of config.rules) {
+    if (!rule.enabled || !rule.pattern) continue;
+    let regex: RegExp;
+    try {
+      const rawFlags = (rule.flags || 'gi').replace(/[^gimsuy]/g, '');
+      const flags = Array.from(new Set(rawFlags.split(''))).join('');
+      regex = rule.kind === 'regex'
+        ? new RegExp(rule.pattern, flags.includes('g') ? flags : flags + 'g')
+        : new RegExp(escapeRegExp(rule.pattern), 'gi');
+    } catch { continue; }
+    let hits = 0;
+    result = result.replace(regex, () => {
+      hits += 1;
+      if (rule.action === 'remove') return '';
+      return rule.action === 'block' ? config.blockedPlaceholder : config.maskPlaceholder;
+    });
+    stats.ruleHits += hits;
+    if (rule.action === 'block') stats.blockedHits += hits;
+  }
+  return result;
+}
+function sanitizeScalar(value: string, config: AuditFilterConfig, ledger: AuditLedger, stats: AuditStats): string {
+  const before = value;
+  const filtered = applyRules(redactPrivacy(value, config, ledger, stats), config, stats);
+  if (filtered !== before) stats.structuredValues += 1;
+  return filtered;
+}
+function sanitizeJson(text: string, config: AuditFilterConfig, ledger: AuditLedger, stats: AuditStats): string | null {
+  if (!config.structure.json || !/^\s*[\[{]/.test(text)) return null;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    const walk = (value: unknown): unknown => {
+      if (typeof value === 'string') return sanitizeScalar(value, config, ledger, stats);
+      if (Array.isArray(value)) return value.map(walk);
+      if (value && typeof value === 'object') {
+        const output: Record<string, unknown> = {};
+        for (const [key, child] of Object.entries(value as Record<string, unknown>)) output[key] = walk(child);
+        return output;
+      }
+      return value;
+    };
+    const newline = text.match(/\n([ \t]+)["}]/);
+    const indent = newline ? newline[1].length : 0;
+    return JSON.stringify(walk(parsed), null, indent || undefined);
+  } catch { return null; }
+}
+function sanitizeXmlTextNodes(text: string, config: AuditFilterConfig, ledger: AuditLedger, stats: AuditStats): string {
+  if (!config.structure.xml || !/<[A-Za-z_!?/]/.test(text)) return text;
+  return text.replace(/>([^<>]+)(?=<)/g, (whole, value: string) => {
+    if (/^\s*(?:<!--|<!\[CDATA\[)/.test(value)) return whole;
+    return '>' + sanitizeScalar(value, config, ledger, stats);
+  });
+}
+function sanitizeYamlAndKeyValue(text: string, config: AuditFilterConfig, ledger: AuditLedger, stats: AuditStats): string {
+  if (!config.structure.yaml && !config.structure.keyValue) return text;
+  return text.split('\n').map((line) => {
+    if (/^\s*(?:#|\/\/|;)/.test(line) || !line.trim()) return line;
+    const yaml = config.structure.yaml ? line.match(/^(\s*(?:-\s*)?(?:[^:#\n][^:\n]*?)\s*:\s*)(.*)$/) : null;
+    const kv = config.structure.keyValue ? line.match(/^(\s*[^=\n]+?=)(.*)$/) : null;
+    const match = yaml || kv;
+    if (!match || !match[2]) return line;
+    const value = match[2];
+    const quote = value.match(/^(['"])([\s\S]*)\1$/);
+    const nextValue = quote ? quote[1] + sanitizeScalar(quote[2], config, ledger, stats) + quote[1] : sanitizeScalar(value, config, ledger, stats);
+    return match[1] + nextValue;
+  }).join('\n');
+}
+function sanitizeText(text: string, config: AuditFilterConfig, ledger: AuditLedger, stats: AuditStats): string {
+  if (!config.enabled || !text) return text;
+  const before = text;
+  const json = sanitizeJson(text, config, ledger, stats);
+  let result = json === null ? text : json;
+  if (json === null) {
+    result = sanitizeXmlTextNodes(result, config, ledger, stats);
+    result = sanitizeYamlAndKeyValue(result, config, ledger, stats);
+    if (result === text) result = sanitizeScalar(text, config, ledger, stats);
+  }
+  if (result !== before) stats.changedMessages += 1;
+  return result;
+}
+export function sanitizePromptMessages<T extends { role: string; content: unknown }>(
+  messages: T[],
+  config: AuditFilterConfig = DEFAULT_AUDIT_FILTER_CONFIG,
+  requestId = 'audit-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8),
+): AuditResult<T[]> {
+  const stats = createStats();
+  const ledger = createLedger(requestId);
+  if (!config.enabled) return { value: messages, stats, ledger };
+  const value = messages.map((message) => {
+    stats.scannedMessages += 1;
+    if (typeof message.content === 'string') return { ...message, content: sanitizeText(message.content, config, ledger, stats) };
+    if (Array.isArray(message.content)) {
+      const content = message.content.map((part) => {
+        if (!part || typeof part !== 'object') return part;
+        const item = part as Record<string, unknown>;
+        if (typeof item.text !== 'string') return part;
+        return { ...item, text: sanitizeText(item.text, config, ledger, stats) };
+      });
+      return { ...message, content };
+    }
+    return message;
+  });
+  return { value, stats, ledger };
+}
+export function restorePrivacyPlaceholders(text: string, ledger: AuditLedger): string {
+  let result = text;
+  for (const entry of ledger.entries) result = result.split(entry.token).join(entry.original);
+  return result;
+}
+export function createPrivacyStreamBuffer(ledger: AuditLedger) {
+  let pending = '';
+  const maxTokenLength = ledger.entries.reduce((max, entry) => Math.max(max, entry.token.length), 0);
+  return {
+    push(chunk: string, restore = false): string {
+      const combined = pending + chunk;
+      let boundary = combined.length;
+      if (restore && maxTokenLength > 1) {
+        for (const entry of ledger.entries) {
+          const token = entry.token;
+          const limit = Math.min(token.length - 1, combined.length);
+          for (let size = 1; size <= limit; size += 1) {
+            if (combined.endsWith(token.slice(0, size))) {
+              boundary = Math.min(boundary, combined.length - size);
+            }
+          }
+        }
+      }
+      let safe = combined.slice(0, boundary);
+      pending = combined.slice(boundary);
+      if (restore) safe = restorePrivacyPlaceholders(safe, ledger);
+      return safe;
+    },
+    flush(restore = false): string {
+      let safe = pending;
+      pending = '';
+      if (restore) safe = restorePrivacyPlaceholders(safe, ledger);
+      return safe;
+    },
+  };
+}
+export function summarizeAuditStats(stats: AuditStats): string {
+  return '扫描 ' + stats.scannedMessages + ' 条消息 · 修改 ' + stats.changedMessages +
+    ' 条 · 隐私脱敏 ' + stats.privacyHits + ' 处 · 规则命中 ' + stats.ruleHits +
+    ' 处 · 结构化字段 ' + stats.structuredValues + ' 处';
+}

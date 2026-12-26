@@ -1,0 +1,62 @@
+import {
+  DEFAULT_AUDIT_FILTER_CONFIG,
+  sanitizePromptMessages,
+  summarizeAuditStats,
+  type AuditFilterConfig,
+  type AuditRule,
+} from './auditFilter';
+
+export const AUDIT_FILTER_STORAGE_KEY = 'yuedu:audit-filter:v1';
+
+function normalizeConfig(input: Partial<AuditFilterConfig>): AuditFilterConfig {
+  const rules = Array.isArray(input.rules) ? input.rules.filter((rule): rule is AuditRule =>
+    !!rule && typeof rule.id === 'string' && typeof rule.name === 'string' &&
+    typeof rule.pattern === 'string' &&
+    (rule.action === 'mask' || rule.action === 'remove' || rule.action === 'block') &&
+    (rule.kind === 'literal' || rule.kind === 'regex') &&
+    typeof rule.enabled === 'boolean'
+  ) : [];
+  return {
+    ...DEFAULT_AUDIT_FILTER_CONFIG,
+    ...input,
+    privacy: { ...DEFAULT_AUDIT_FILTER_CONFIG.privacy, ...(input.privacy || {}) },
+    structure: { ...DEFAULT_AUDIT_FILTER_CONFIG.structure, ...(input.structure || {}) },
+    rules,
+    blockedPlaceholder: typeof input.blockedPlaceholder === 'string' ? input.blockedPlaceholder : DEFAULT_AUDIT_FILTER_CONFIG.blockedPlaceholder,
+    maskPlaceholder: typeof input.maskPlaceholder === 'string' ? input.maskPlaceholder : DEFAULT_AUDIT_FILTER_CONFIG.maskPlaceholder,
+    privacyPlaceholder: typeof input.privacyPlaceholder === 'string' ? input.privacyPlaceholder : DEFAULT_AUDIT_FILTER_CONFIG.privacyPlaceholder,
+  };
+}
+
+export function loadAuditFilterConfig(): AuditFilterConfig {
+  if (typeof localStorage === 'undefined') return DEFAULT_AUDIT_FILTER_CONFIG;
+  try {
+    const raw = localStorage.getItem(AUDIT_FILTER_STORAGE_KEY);
+    if (!raw) return DEFAULT_AUDIT_FILTER_CONFIG;
+    return normalizeConfig(JSON.parse(raw) as Partial<AuditFilterConfig>);
+  } catch {
+    return DEFAULT_AUDIT_FILTER_CONFIG;
+  }
+}
+
+export function saveAuditFilterConfig(config: AuditFilterConfig): void {
+  if (typeof localStorage === 'undefined') return;
+  localStorage.setItem(AUDIT_FILTER_STORAGE_KEY, JSON.stringify(normalizeConfig(config)));
+}
+
+export function serializeAuditFilterConfig(config: AuditFilterConfig): string {
+  return JSON.stringify(normalizeConfig(config), null, 2);
+}
+
+export function parseAuditFilterConfig(source: string): AuditFilterConfig {
+  const parsed: unknown = JSON.parse(source);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('配置文件必须是 JSON 对象');
+  }
+  return normalizeConfig(parsed as Partial<AuditFilterConfig>);
+}
+
+export function prepareReaderPromptMessages<T extends { role: string; content: unknown }>(messages: T[]) {
+  const result = sanitizePromptMessages(messages, loadAuditFilterConfig());
+  return { messages: result.value, stats: result.stats, ledger: result.ledger, summary: summarizeAuditStats(result.stats) };
+}
