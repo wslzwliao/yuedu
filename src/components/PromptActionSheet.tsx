@@ -25,6 +25,7 @@ import { applyOutputReplaceRules, stripCustomXmlTags, transformNovelText } from 
 import { DEFAULT_STRIP_TAGS, isNaturalLanguageModel } from '../defaults';
 import { type AuditFilterConfig, type AuditRuleAction, type ContentFilterMode } from '../lib/auditFilter';
 import { loadAuditFilterConfig, saveAuditFilterConfig, prepareReaderPromptMessages, parseAuditFilterConfig, serializeAuditFilterConfig } from '../lib/auditFilterReaderAdapter';
+import { createRunRecord, finishRunRecord, loadRunHistory, saveRunHistory } from '../lib/runHistory';
 
 export interface ParagraphTarget {
   book: Book;
@@ -416,6 +417,11 @@ export function PromptActionSheet({
     }
     setLlmLoading(true);
     const filteredRequest = prepareReaderPromptMessages(compiledMessages, auditConfig);
+    const runStart = createRunRecord(loadRunHistory(), {
+      kind: 'illustration-prompt', bookId: target?.book.id, chapterId: target?.chapter.id,
+      model: openaiConfig.model, endpoint: openaiConfig.baseUrl, inputPreview: rawSelection,
+    });
+    saveRunHistory(runStart.history);
     try {
       setAuditSummary(filteredRequest.summary);
       let parsed = parseLlmPromptOutput('', stripTags);
@@ -479,8 +485,13 @@ export function PromptActionSheet({
       if (autoEnqueueAfter) {
         enqueueNow(cleanedPositive, mergedNeg, parsed.aspect, cleanedSlots);
       }
+      saveRunHistory(finishRunRecord(loadRunHistory(), runStart.record.id, {
+        status: 'success', outputPreview: cleanedPositive, attempts: 1,
+      }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : '提炼提示词失败');
+      const message = err instanceof Error ? err.message : '提炼提示词失败';
+      saveRunHistory(finishRunRecord(loadRunHistory(), runStart.record.id, { status: 'error', error: message, attempts: 2 }));
+      setError(message);
     } finally {
       filteredRequest.dispose();
       setLlmLoading(false);
