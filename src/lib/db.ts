@@ -240,6 +240,9 @@ export async function hydrateDatabase(): Promise<HydratedState> {
       ? (rawEffort as OpenAiConfig['reasoningEffort'])
       : '',
     jsonMode: Boolean(idbOpenAi.jsonMode),
+    protocol: ['openai', 'responses', 'gemini', 'anthropic'].includes(String(idbOpenAi.protocol))
+      ? idbOpenAi.protocol as OpenAiConfig['protocol']
+      : 'openai',
   };
   let restoredOpenAi = false;
   if (!mergedOpenAi.apiKey && openaiBackup?.apiKey) {
