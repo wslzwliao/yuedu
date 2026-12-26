@@ -426,7 +426,13 @@ export function ConfigView(props: ConfigViewProps) {
           bookId: targetBookId,
           character,
           source: 'extraction',
-          changes: { appearance: draft.appearanceTags, ...(draft.note ? { history: draft.note } : {}) },
+          changes: {
+              appearance: draft.appearanceTags,
+              ...(draft.gender ? { gender: draft.gender } : {}),
+              ...(draft.personality ? { personality: draft.personality } : {}),
+              ...(draft.history ? { history: draft.history } : draft.note ? { history: draft.note } : {}),
+              ...(draft.status ? { status: draft.status } : {}),
+            },
           summary: '手动应用角色提取结果',
         });
       }
