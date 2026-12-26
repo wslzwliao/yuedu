@@ -9,6 +9,7 @@ import {
 } from '../src/lib/characterMemory';
 import type { CharacterCard } from '../src/types';
 import { buildProviderRequest } from '../src/lib/providerProtocols';
+import { createRunRecord, finishRunRecord, loadRunHistory, saveRunHistory } from '../src/lib/runHistory';
 
 const normalized = normalizeReaderMessages([
   { role:'assistant', content:null, tool_calls:[{id:'call-1',type:'function',function:{name:'lookup',arguments:'{"q":"x"}'}}] },
@@ -68,4 +69,20 @@ memory=upsertCharacterMemory(memory,{bookId:'book1',character:card,chapterIndex:
 assert.equal(memory.records[0].personality,'calm');
 memory=deleteCharacterMemory(memory,'book1','c1');
 assert.equal(memory.records.length,0);
+const storage = new Map<string,string>();
+Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{
+  getItem:(key:string)=>storage.get(key)??null,
+  setItem:(key:string,value:string)=>{storage.set(key,value);},
+  removeItem:(key:string)=>{storage.delete(key);},
+}});
+let history=loadRunHistory();
+const runA=createRunRecord(history,{kind:'test',attempts:0});
+history=runA.history;
+const runB=createRunRecord(history,{kind:'test',attempts:0});
+history=runB.history;
+saveRunHistory(history);
+assert.equal(loadRunHistory().records.find(r=>r.id===runA.record.id)?.status,'running');
+assert.equal(loadRunHistory(true).records.find(r=>r.id===runA.record.id)?.status,'interrupted');
+history=finishRunRecord(loadRunHistory(),runA.record.id,{status:'success'});
+assert.equal(history.records.find(r=>r.id===runB.record.id)?.status,'running');
 console.log('request pipeline, response recovery, and character memory tests passed');
