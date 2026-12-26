@@ -785,6 +785,86 @@ export function PromptActionSheet({
                 </label>
               ))}
             </div>
+            <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2.5 space-y-2">
+              <div className="text-xs font-medium">分类词表识别</div>
+              <p className="text-[10px] leading-relaxed text-[var(--text-muted)]">
+                使用年龄、校园、职业和敏感词词表识别正文。标记只统计命中，不改写原文；屏蔽、替换和删除只作用于发给模型的消息副本。
+              </p>
+              {([
+                ['age', '年龄', auditConfig.lexicon.age],
+                ['school', '校园', auditConfig.lexicon.school],
+                ['occupation', '职业', auditConfig.lexicon.occupation],
+                ['sensitive', '敏感词', auditConfig.lexicon.sensitive],
+              ] as const).map(([key, label, setting]) => (
+                <div key={key} className="flex flex-wrap items-center gap-2 text-xs">
+                  <label className="flex min-w-16 items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      checked={setting.enabled}
+                      disabled={!auditConfig.enabled}
+                      onChange={(e) => {
+                        const next = {
+                          ...auditConfig,
+                          lexicon: {
+                            ...auditConfig.lexicon,
+                            [key]: { ...auditConfig.lexicon[key], enabled: e.target.checked },
+                          },
+                        };
+                        setAuditConfig(next);
+                        saveAuditFilterConfig(next);
+                      }}
+                    />
+                    {label}
+                  </label>
+                  <select
+                    value={setting.action}
+                    disabled={!auditConfig.enabled || !setting.enabled}
+                    onChange={(e) => {
+                      const next = {
+                        ...auditConfig,
+                        lexicon: {
+                          ...auditConfig.lexicon,
+                          [key]: { ...auditConfig.lexicon[key], action: e.target.value as AuditRuleAction },
+                        },
+                      };
+                      setAuditConfig(next);
+                      saveAuditFilterConfig(next);
+                    }}
+                    className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 py-1"
+                  >
+                    <option value="flag">仅标记</option>
+                    <option value="block">屏蔽命中词</option>
+                    <option value="mask">替换命中词</option>
+                    <option value="remove">删除命中词</option>
+                  </select>
+                  {key === 'age' && (
+                    <label className="flex items-center gap-1 text-[var(--text-secondary)]">
+                      年龄阈值
+                      <input
+                        type="number"
+                        min={1}
+                        max={99}
+                        value={auditConfig.lexicon.age.threshold}
+                        disabled={!auditConfig.enabled || !setting.enabled}
+                        onChange={(e) => {
+                          const threshold = Math.max(1, Math.min(99, Number(e.target.value) || 18));
+                          const next = {
+                            ...auditConfig,
+                            lexicon: {
+                              ...auditConfig.lexicon,
+                              age: { ...auditConfig.lexicon.age, threshold },
+                            },
+                          };
+                          setAuditConfig(next);
+                          saveAuditFilterConfig(next);
+                        }}
+                        className="w-14 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-1.5 py-1"
+                      />
+                    </label>
+                  )}
+                </div>
+              ))}
+            </div>
             {hasAdvancedAuditRules ? (
               <p className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-2 text-[11px] text-[var(--text-secondary)] leading-relaxed">
                 当前含 {auditConfig.rules.length} 条逐条/正则规则，为避免覆盖单条设置，请前往「配置 → 审核过滤」进行细项管理。
