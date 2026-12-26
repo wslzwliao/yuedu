@@ -1,4 +1,5 @@
 import type { CharacterCard, PromptMode } from '../types';
+import { closeTruncatedJson } from './responseRecovery';
 
 export interface ExtractedCharacterDraft {
   name: string;
@@ -54,7 +55,9 @@ export function parseExtractedCharacters(
     .replace(/<thinking>[\s\S]*?<\/thinking>/gi, '')
     .trim();
   const fenceMatch = stripped.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
-  const candidate = fenceMatch ? fenceMatch[1].trim() : stripped;
+  let candidate = fenceMatch ? fenceMatch[1].trim() : stripped;
+  const recoveredJson = closeTruncatedJson(candidate);
+  if (recoveredJson.changed) candidate = recoveredJson.text;
   const start = candidate.indexOf('[');
   const end = candidate.lastIndexOf(']');
   if (start === -1 || end <= start) {
@@ -141,7 +144,9 @@ export function parseCharacterUpdatesFromRaw(
     .replace(/<thinking>[\s\S]*?<\/thinking>/gi, '')
     .trim();
   const fenceMatch = stripped.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
-  const candidate = fenceMatch ? fenceMatch[1].trim() : stripped;
+  let candidate = fenceMatch ? fenceMatch[1].trim() : stripped;
+  const recoveredJson = closeTruncatedJson(candidate);
+  if (recoveredJson.changed) candidate = recoveredJson.text;
   const start = candidate.indexOf('{');
   const end = candidate.lastIndexOf('}');
   if (start === -1 || end <= start) return [];
