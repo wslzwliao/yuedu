@@ -13,7 +13,7 @@ Supported protocols:
 - gemini: native Gemini generateContent
 - anthropic: native Anthropic Messages (/v1/messages)
 
-ConfigView persists the protocol alongside the existing base URL, key and model. Model-list discovery remains limited to OpenAI-compatible endpoints; other providers use a manually entered model name.
+ConfigView persists the protocol alongside the existing base URL, key and model. Model-list discovery supports OpenAI-compatible, Gemini and Anthropic model-list endpoints; some third-party relays may not expose these endpoints.
 
 Suggested Base URLs: OpenAI Chat Completions / Responses use https://api.openai.com/v1; Gemini uses https://generativelanguage.googleapis.com/v1beta; Anthropic uses https://api.anthropic.com.
 
