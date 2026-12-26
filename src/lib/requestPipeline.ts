@@ -98,16 +98,52 @@ export function extractProviderResponse(raw: unknown): ResponseClassification {
   const choices = Array.isArray(data.choices) ? data.choices : [];
   const choice = choices[0] as Record<string, unknown> | undefined;
   const message = choice?.message as Record<string, unknown> | undefined;
-  const finishReason = String(choice?.finish_reason ?? data.stop_reason ?? data.status ?? '');
+  const candidates = Array.isArray(data.candidates) ? data.candidates : [];
+  const candidate = candidates[0] as Record<string, unknown> | undefined;
+  const candidateContent = candidate?.content as Record<string, unknown> | undefined;
+  const candidateParts = Array.isArray(candidateContent?.parts) ? candidateContent.parts : [];
+  const finishRaw = String(choice?.finish_reason ?? data.stop_reason ?? candidate?.finishReason ?? data.status ?? '');
+  const finishReason = ['MAX_TOKENS','max_tokens','max_output_tokens'].includes(finishRaw) ? 'length' : finishRaw;
   let text = extractTextFromContent(message?.content ?? data.content);
-  if (!text && data.candidates) text = extractGeminiText(data);
+  if (!text && candidates.length) text = candidateParts.map(safeTextPart).filter(Boolean).join('').trim();
   if (!text && (data.output || data.output_text)) text = extractResponsesText(data);
   const reasoning = String(message?.reasoning_content ?? message?.reasoning ?? data.reasoning ?? '');
   const refusal = String(message?.refusal ?? data.refusal ?? '');
-  const toolCalls = Array.isArray(message?.tool_calls) ? message!.tool_calls as unknown[] : [];
-  if (refusal.trim() || REFUSAL_PATTERNS.some(re => re.test(text))) return { outcome:'refusal', finishReason, text, reasoning, refusal, toolCalls };
-  if (toolCalls.length || message?.function_call) return { outcome:'tool-call', finishReason, text, reasoning, refusal, toolCalls };
-  if (['length','max_tokens','max_output_tokens'].includes(finishReason)) return { outcome:'truncated', finishReason, text, reasoning, refusal, toolCalls };
+  const toolCalls: unknown[] = Array.isArray(message?.tool_calls) ? [...message!.tool_calls as unknown[]] : [];
+  if (message?.function_call && typeof message.function_call === 'object') {
+    const fn = message.function_call as Record<string, unknown>;
+    if (typeof fn.name === 'string') toolCalls.push({ id:'legacy-function-call', type:'function', function:{name:fn.name,arguments:typeof fn.arguments==='string'?fn.arguments:JSON.stringify(fn.arguments ?? {})} });
+  }
+  for (const part of candidateParts) {
+    if (!part || typeof part !== 'object') continue;
+    const call = (part as Record<string, unknown>).functionCall;
+    if (call && typeof call === 'object') {
+      const fn = call as Record<string, unknown>;
+      if (typeof fn.name === 'string') toolCalls.push({id:typeof fn.id==='string'?fn.id:'gemini-function-call',type:'function',function:{name:fn.name,arguments:JSON.stringify(fn.args ?? {})}});
+    }
+  }
+  if (Array.isArray(data.content)) {
+    for (const block of data.content) {
+      if (!block || typeof block !== 'object') continue;
+      const item = block as Record<string, unknown>;
+      if (item.type === 'tool_use' && typeof item.name === 'string') {
+        toolCalls.push({id:typeof item.id==='string'?item.id:'anthropic-tool-use',type:'function',function:{name:item.name,arguments:JSON.stringify(item.input ?? {})}});
+      }
+    }
+  }
+  if (Array.isArray(data.output)) {
+    for (const item of data.output) {
+      if (!item || typeof item !== 'object') continue;
+      const call = item as Record<string, unknown>;
+      if (call.type === 'function_call' && typeof call.name === 'string') {
+        toolCalls.push({id:typeof call.call_id==='string'?call.call_id:'responses-function-call',type:'function',function:{name:call.name,arguments:typeof call.arguments==='string'?call.arguments:JSON.stringify(call.arguments ?? {})}});
+      }
+    }
+  }
+  const isRefusal = refusal.trim() || finishRaw === 'refusal' || finishRaw === 'SAFETY' || REFUSAL_PATTERNS.some(re => re.test(text));
+  if (isRefusal) return { outcome:'refusal', finishReason, text, reasoning, refusal:refusal || finishRaw, toolCalls };
+  if (toolCalls.length) return { outcome:'tool-call', finishReason, text, reasoning, refusal, toolCalls };
+  if (finishReason === 'length') return { outcome:'truncated', finishReason, text, reasoning, refusal, toolCalls };
   return { outcome: text ? 'success' : 'empty', finishReason, text, reasoning, refusal, toolCalls };
 }
 /** Output hygiene: remove known internal helper tails, not ordinary prose. */
