@@ -118,7 +118,7 @@ function applyTermLexicon(
   const sorted = [...terms].sort((a, b) => b.length - a.length);
   const regex = new RegExp(sorted.map(escapeRegExp).join('|'), 'giu');
   return text.replace(regex, (match) => {
-    stats[category + 'Hits'] += 1;
+    if (category === 'age') stats.ageHits += 1;\n    else if (category === 'school') stats.schoolHits += 1;\n    else if (category === 'occupation') stats.occupationHits += 1;\n    else stats.sensitiveHits += 1;
     if (action === 'block') stats.blockedHits += 1;
     return applyLexiconAction(match, action, config);
   });
