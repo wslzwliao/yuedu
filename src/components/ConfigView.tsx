@@ -30,7 +30,9 @@ import {
   parseExtractedCharacters,
   type ExtractedCharacterDraft,
 } from '../lib/characterExtractor';
-import { getChaptersByBook } from '../lib/db';
+import { getChaptersByBook, loadCharacterMemory, saveCharacterMemory } from '../lib/db';
+import { recallCharacterMemories, renderCharacterMemoryContext, upsertCharacterMemory } from '../lib/characterMemory';
+import { CharacterMemoryPanel } from './CharacterMemoryPanel';
 import {
   buildPresetFromSillyTavernSelection,
   isSillyTavernPresetJson,
