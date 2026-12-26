@@ -19,7 +19,7 @@ import type {
   PromptPreset,
   ReplaceRule,
 } from '../types';
-import { transformNovelText } from '../lib/textEngine';
+import { applyOutputReplaceRules, transformNovelText } from '../lib/textEngine';
 import { isNaturalLanguageModel } from '../defaults';
 
 export interface ParagraphTarget {
@@ -327,14 +327,20 @@ export function PromptActionSheet({
           throw new Error(lastErr);
         }
         parsed = parseLlmPromptOutput(data.content || '');
+        if (parsed.rejectedReason) {
+          throw new Error(parsed.rejectedReason);
+        }
         if (parsed.positive) break;
         lastErr = '模型返回了空内容（空回），正在重试或请切换模型';
       }
       if (!parsed.positive) {
         throw new Error(lastErr || '模型返回为空（空回），请重试或切换模型');
       }
-      setPositivePrompt(parsed.positive);
-      const mergedNeg = [activeScheme?.negativePrompt || '', parsed.negative]
+      const bookId = target?.book.id || '__global__';
+      const cleanedPositive = applyOutputReplaceRules(parsed.positive, replaceRules, bookId);
+      const cleanedNegative = applyOutputReplaceRules(parsed.negative, replaceRules, bookId);
+      setPositivePrompt(cleanedPositive);
+      const mergedNeg = [activeScheme?.negativePrompt || '', cleanedNegative]
         .map((s) => s.trim())
         .filter(Boolean)
         .join(', ');
@@ -357,6 +363,8 @@ export function PromptActionSheet({
     compiledMessages,
     activeScheme,
     aspectOverride,
+    replaceRules,
+    target?.book.id,
   ]);
 
   // Automatically extract prompt immediately when opened from Reader's "生成配图" button

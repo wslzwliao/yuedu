@@ -122,6 +122,40 @@ export interface ParsedPromptResult {
   aspect?: AspectPreset;
   thinking?: string;
   index?: number;
+  rejectedReason?: string;
+}
+
+const REFUSAL_PATTERNS: RegExp[] = [
+  /我无法(根据|按照|基于|为您|为你|处理|生成|提供|完成)/,
+  /无法为您生成|无法为你生成|无法生成绘图提示词|无法生成.*提示词/,
+  /(抱歉|对不起|很遗憾)[，,\s]*(我)?无法/,
+  /不支持生成(包含)?(露骨|色情|成人|性行为|裸露)/,
+  /\b(i cannot|i can't|i am unable to|i'm unable to)\b.{0,80}\b(generate|create|provide|assist|fulfill|comply|process|write)\b/i,
+  /\b(i'm sorry|i apologize)\b.{0,80}\b(cannot|can't|unable to)\b/i,
+  /\b(cannot fulfill this request|violates? (my|our) (content|safety) polic)/i,
+];
+
+/**
+ * Detect when an upstream LLM returned a refusal sentence or leaked Markdown
+ * chain-of-thought transcript instead of an actual image prompt.
+ */
+export function detectInvalidPrompt(text: string): string | null {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+
+  for (const re of REFUSAL_PATTERNS) {
+    if (re.test(trimmed)) {
+      return '模型拒答：未返回有效绘图提示词，已跳过生图（未消耗生图额度）';
+    }
+  }
+
+  // Detect leaked Markdown bold-heading chain-of-thought (e.g. "**Analyze instructions...** I am ...")
+  const reasoningHeadingMatches = trimmed.match(/\*\*[A-Z][^*]{4,80}\*\*\s+(I am|I'm|I will|I need|Let me|Now I)/g);
+  if (reasoningHeadingMatches && reasoningHeadingMatches.length >= 2) {
+    return '模型返回了思考过程而非有效提示词，已跳过生图（建议确认预设未禁止 JSON 输出）';
+  }
+
+  return null;
 }
 
 export function parseLlmPromptOutput(raw: string): ParsedPromptResult {
@@ -186,6 +220,10 @@ export function parseLlmPromptOutput(raw: string): ParsedPromptResult {
             : Number(parsed.index ?? parsed.paragraphIndex);
       const index = Number.isFinite(rawIdx) && rawIdx >= 0 ? Math.floor(rawIdx) : undefined;
       if (positive) {
+        const rejectedReason = detectInvalidPrompt(positive);
+        if (rejectedReason) {
+          return { positive: '', negative, aspect, thinking, index, rejectedReason };
+        }
         return { positive, negative, aspect, thinking, index };
       }
       // If JSON parsed cleanly but positive is empty, do not treat "{}" as a prompt
@@ -197,6 +235,15 @@ export function parseLlmPromptOutput(raw: string): ParsedPromptResult {
 
   // Reject bare empty braces/brackets
   const cleanedRaw = candidate.replace(/^\s*\{\s*\}\s*$/, '').trim();
+  const rejectedReason = detectInvalidPrompt(cleanedRaw);
+  if (rejectedReason) {
+    return {
+      positive: '',
+      negative: '',
+      thinking,
+      rejectedReason,
+    };
+  }
   return {
     positive: cleanedRaw,
     negative: '',

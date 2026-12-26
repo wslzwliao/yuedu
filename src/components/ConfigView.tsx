@@ -24,7 +24,12 @@ import {
   type ExtractedCharacterDraft,
 } from '../lib/characterExtractor';
 import { getChaptersByBook } from '../lib/db';
-import { applyReplaceRules, transformNovelText } from '../lib/textEngine';
+import {
+  applyOutputReplaceRules,
+  applyReplaceRules,
+  transformNovelText,
+  type ReplaceRuleScope,
+} from '../lib/textEngine';
 import { ApiLogsPanel } from './ApiLogsPanel';
 import { SystemUpdatePanel } from './SystemUpdatePanel';
 import type {
@@ -131,6 +136,7 @@ export function ConfigView(props: ConfigViewProps) {
   const [editingPresetId, setEditingPresetId] = useState(activePresetId || presets[0]?.id || '');
   const [ruleTestInput, setRuleTestInput] = useState('这是一个【广告示例】静静地站著的测试句子。');
   const [ruleTestBookId, setRuleTestBookId] = useState('');
+  const [ruleTestScope, setRuleTestScope] = useState<ReplaceRuleScope>('promptInput');
 
   // Endpoint test probe state
   const [endpointTests, setEndpointTests] = useState<
@@ -1815,9 +1821,11 @@ export function ConfigView(props: ConfigViewProps) {
                       name: '新替换规则',
                       pattern: '',
                       replacement: '',
-                      isRegex: false,
+                      isRegex: true,
                       enabled: true,
+                      applyToReader: true,
                       applyToPrompt: true,
+                      applyToOutput: false,
                     },
                     ...replaceRules,
                   ])
@@ -1911,7 +1919,7 @@ export function ConfigView(props: ConfigViewProps) {
                       type="text"
                       value={rule.pattern}
                       onChange={(e) => updateRule({ pattern: e.target.value })}
-                      placeholder="查找文本或正则表达式"
+                      placeholder="查找文本或正则（支持 /词/gi）"
                       className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular"
                     />
                     <input
@@ -1923,7 +1931,7 @@ export function ConfigView(props: ConfigViewProps) {
                     />
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-5 text-xs text-[var(--text-secondary)]">
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-[var(--text-secondary)]">
                     <label className="flex items-center gap-1.5 cursor-pointer">
                       <input
                         type="checkbox"
@@ -1936,11 +1944,29 @@ export function ConfigView(props: ConfigViewProps) {
                     <label className="flex items-center gap-1.5 cursor-pointer">
                       <input
                         type="checkbox"
+                        checked={rule.applyToReader !== false}
+                        onChange={(e) => updateRule({ applyToReader: e.target.checked })}
+                        className="accent-[var(--accent)]"
+                      />
+                      <span>用于阅读显示</span>
+                    </label>
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
                         checked={rule.applyToPrompt}
                         onChange={(e) => updateRule({ applyToPrompt: e.target.checked })}
                         className="accent-[var(--accent)]"
                       />
-                      <span>同步用于 AI 提示词提炼</span>
+                      <span>发送 AI 前替换正文</span>
+                    </label>
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(rule.applyToOutput)}
+                        onChange={(e) => updateRule({ applyToOutput: e.target.checked })}
+                        className="accent-[var(--accent)]"
+                      />
+                      <span>AI 输出后替换/删除</span>
                     </label>
                   </div>
                 </div>
@@ -1950,20 +1976,31 @@ export function ConfigView(props: ConfigViewProps) {
 
           {/* Live test bench */}
           <div className="p-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-3">
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-medium text-[var(--text-secondary)]">规则效果实时测试</span>
-              <select
-                value={ruleTestBookId}
-                onChange={(e) => setRuleTestBookId(e.target.value)}
-                className="h-8 px-2 rounded-md bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
-              >
-                <option value="">仅全局规则</option>
-                {books.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    含《{b.title}》规则
-                  </option>
-                ))}
-              </select>
+              <div className="flex items-center gap-2">
+                <select
+                  value={ruleTestScope}
+                  onChange={(e) => setRuleTestScope(e.target.value as ReplaceRuleScope)}
+                  className="h-8 px-2 rounded-md bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
+                >
+                  <option value="reader">阅读显示</option>
+                  <option value="promptInput">发送前正文</option>
+                  <option value="promptOutput">AI 输出后</option>
+                </select>
+                <select
+                  value={ruleTestBookId}
+                  onChange={(e) => setRuleTestBookId(e.target.value)}
+                  className="h-8 px-2 rounded-md bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
+                >
+                  <option value="">仅全局规则</option>
+                  {books.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      含《{b.title}》规则
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
             <input
               type="text"
@@ -1971,8 +2008,10 @@ export function ConfigView(props: ConfigViewProps) {
               onChange={(e) => setRuleTestInput(e.target.value)}
               className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
             />
-            <p className="text-sm text-[var(--text-primary)] bg-[var(--bg-canvas)] px-3 py-2.5 rounded-lg border border-[var(--border-hairline)]">
-              {applyReplaceRules(ruleTestInput, replaceRules, ruleTestBookId || '__global__', false)}
+            <p className="text-sm text-[var(--text-primary)] bg-[var(--bg-canvas)] px-3 py-2.5 rounded-lg border border-[var(--border-hairline)] break-words">
+              {ruleTestScope === 'promptOutput'
+                ? applyOutputReplaceRules(ruleTestInput, replaceRules, ruleTestBookId || '__global__')
+                : applyReplaceRules(ruleTestInput, replaceRules, ruleTestBookId || '__global__', ruleTestScope)}
             </p>
           </div>
         </div>

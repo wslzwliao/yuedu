@@ -30,22 +30,44 @@ export function applyConversion(text: string, mode: ConversionMode): string {
   return conv ? conv(text) : text;
 }
 
+export type ReplaceRuleScope = 'reader' | 'promptInput' | 'promptOutput';
+
+function compileRuleRegex(pattern: string): RegExp {
+  // Support optional /pattern/flags literal syntax (e.g. /word/gi)
+  const literalMatch = pattern.match(/^\/([\s\S]+)\/([dgimsuvy]*)$/);
+  if (literalMatch) {
+    const rawFlags = literalMatch[2];
+    const flags = rawFlags.includes('g') ? rawFlags : `${rawFlags}g`;
+    return new RegExp(literalMatch[1], flags);
+  }
+  return new RegExp(pattern, 'g');
+}
+
 export function applyReplaceRules(
   text: string,
   rules: ReplaceRule[],
   bookId: string,
-  forPrompt = false
+  forPromptOrScope: boolean | ReplaceRuleScope = false
 ): string {
+  const scope: ReplaceRuleScope =
+    typeof forPromptOrScope === 'boolean'
+      ? forPromptOrScope
+        ? 'promptInput'
+        : 'reader'
+      : forPromptOrScope;
+
   let out = text;
   for (const rule of rules) {
     if (!rule.enabled) continue;
     if (rule.bookId && rule.bookId !== bookId) continue;
-    if (forPrompt && !rule.applyToPrompt) continue;
+    if (scope === 'reader' && rule.applyToReader === false) continue;
+    if (scope === 'promptInput' && !rule.applyToPrompt) continue;
+    if (scope === 'promptOutput' && !rule.applyToOutput) continue;
     if (!rule.pattern) continue;
 
     if (rule.isRegex) {
       try {
-        const regex = new RegExp(rule.pattern, 'g');
+        const regex = compileRuleRegex(rule.pattern);
         out = out.replace(regex, rule.replacement);
       } catch {
         // Ignore invalid user regex safely
@@ -57,6 +79,26 @@ export function applyReplaceRules(
   return out;
 }
 
+/**
+ * Apply output-scoped replacement/deletion rules to AI-extracted image prompts,
+ * tidying up leftover empty comma slots when a tag is deleted.
+ */
+export function applyOutputReplaceRules(
+  text: string,
+  rules: ReplaceRule[],
+  bookId: string
+): string {
+  if (!text) return text;
+  const replaced = applyReplaceRules(text, rules, bookId, 'promptOutput');
+  if (replaced === text) return text;
+  // Clean up dangling commas left behind after deleting tags
+  return replaced
+    .replace(/,\s*,+/g, ', ')
+    .replace(/^\s*,\s*|\s*,\s*$/g, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
 export function transformNovelText(
   text: string,
   rules: ReplaceRule[],
@@ -64,7 +106,7 @@ export function transformNovelText(
   bookId: string,
   forPrompt = false
 ): string {
-  const replaced = applyReplaceRules(text, rules, bookId, forPrompt);
+  const replaced = applyReplaceRules(text, rules, bookId, forPrompt ? 'promptInput' : 'reader');
   return applyConversion(replaced, conversionMode);
 }
 

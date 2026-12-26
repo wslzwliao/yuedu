@@ -181,7 +181,9 @@ export interface ReplaceRule {
   isRegex: boolean;
   enabled: boolean;
   bookId?: string; // undefined = global
-  applyToPrompt: boolean;
+  applyToPrompt: boolean; // apply to novel text sent to AI (promptInput)
+  applyToReader?: boolean; // undefined treated as true for backward compatibility
+  applyToOutput?: boolean; // apply to AI-extracted prompt output before image generation
 }
 
 export interface ReaderSettings {

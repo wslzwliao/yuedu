@@ -26,7 +26,7 @@ import {
   parseLlmPromptOutput,
   resolveDimensions,
 } from './promptBuilder';
-import { transformNovelText } from './textEngine';
+import { applyOutputReplaceRules, transformNovelText } from './textEngine';
 
 type Listener = (tasks: QueueTask[], newIllustration?: Illustration) => void;
 
@@ -282,6 +282,10 @@ class ImageQueueManager {
         // Retry once with simplified direct prompt below
       }
 
+      if (parsed.rejectedReason) {
+        throw new Error(parsed.rejectedReason);
+      }
+
       if (!parsed.positive) {
         const modeHint =
           promptMode === 'tags'
@@ -301,6 +305,10 @@ class ImageQueueManager {
         parsed = parseLlmPromptOutput(rawOutput);
       }
 
+      if (parsed.rejectedReason) {
+        throw new Error(parsed.rejectedReason);
+      }
+
       if (!parsed.positive) {
         throw new Error('模型多次返回空内容（空回），请稍后重试或切换模型');
       }
@@ -312,8 +320,10 @@ class ImageQueueManager {
         new Set([...matchedChars.map((c) => c.id), ...syncedCharIds])
       );
 
-      const finalPositive = combineFullPrompt(parsed.positive, scheme);
-      const finalNegative = [scheme.negativePrompt, parsed.negative]
+      const cleanedPositive = applyOutputReplaceRules(parsed.positive, replaceRules, book.id);
+      const cleanedNegative = applyOutputReplaceRules(parsed.negative, replaceRules, book.id);
+      const finalPositive = combineFullPrompt(cleanedPositive, scheme);
+      const finalNegative = [scheme.negativePrompt, cleanedNegative]
         .map((s) => s.trim())
         .filter(Boolean)
         .join(', ');

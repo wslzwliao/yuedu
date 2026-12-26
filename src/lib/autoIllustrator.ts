@@ -7,12 +7,13 @@ import {
   combineFullPrompt,
   compilePresetMessages,
   compilePresetPrefixMessages,
+  detectInvalidPrompt,
   matchCharactersInText,
   parseLlmPromptOutput,
   resolveDimensions,
   type CompiledMessage,
 } from './promptBuilder';
-import { transformNovelText } from './textEngine';
+import { applyOutputReplaceRules, transformNovelText } from './textEngine';
 import type {
   AspectPreset,
   AutoSceneFocus,
@@ -198,7 +199,7 @@ function parseChapterPicks(
           : typeof item.prompt === 'string'
             ? item.prompt.trim()
             : '';
-      if (!positive) continue;
+      if (!positive || detectInvalidPrompt(positive)) continue;
       const negative = typeof item.negative === 'string' ? item.negative.trim() : '';
       const aspectRaw = typeof item.aspect === 'string' ? item.aspect.toLowerCase() : '';
       const aspect: AspectPreset | undefined =
@@ -407,6 +408,10 @@ export async function generateAutoParagraphPayload(params: {
     // Fall through to simplified direct retry below
   }
 
+  if (parsed.rejectedReason) {
+    throw new Error(parsed.rejectedReason);
+  }
+
   // Anti-empty-response fallback retry: simplified direct prompt
   if (!parsed.positive) {
     const fallbackParaIdx =
@@ -432,6 +437,10 @@ export async function generateAutoParagraphPayload(params: {
     }
   }
 
+  if (parsed.rejectedReason) {
+    throw new Error(parsed.rejectedReason);
+  }
+
   if (!parsed.positive) {
     throw new Error('模型多次返回空内容，未能生成有效提示词');
   }
@@ -451,8 +460,10 @@ export async function generateAutoParagraphPayload(params: {
     new Set([...matchedChars.map((c) => c.id), ...syncedCharIds])
   );
 
-  const finalPositive = combineFullPrompt(parsed.positive, scheme);
-  const finalNegative = [scheme.negativePrompt, parsed.negative]
+  const cleanedPositive = applyOutputReplaceRules(parsed.positive, replaceRules, book.id);
+  const cleanedNegative = applyOutputReplaceRules(parsed.negative, replaceRules, book.id);
+  const finalPositive = combineFullPrompt(cleanedPositive, scheme);
+  const finalNegative = [scheme.negativePrompt, cleanedNegative]
     .map((s) => s.trim())
     .filter(Boolean)
     .join(', ');
@@ -661,8 +672,17 @@ export async function generateAutoChapterPayloads(params: {
       endpointId: endpoint.id,
       endpointName: endpoint.name,
       characterIds: finalCharIds,
-      positivePrompt: combineFullPrompt(pick.positive, scheme),
-      negativePrompt: [scheme.negativePrompt, pick.negative].map((s) => s.trim()).filter(Boolean).join(', '),
+      positivePrompt: combineFullPrompt(
+        applyOutputReplaceRules(pick.positive, replaceRules, book.id),
+        scheme
+      ),
+      negativePrompt: [
+        scheme.negativePrompt,
+        applyOutputReplaceRules(pick.negative, replaceRules, book.id),
+      ]
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .join(', '),
       schemeName: scheme.name,
       model: scheme.model,
       sampler: scheme.sampler,
