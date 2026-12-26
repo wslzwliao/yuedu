@@ -8,6 +8,7 @@ import {
   setCharacterMemoryLocked, deleteCharacterMemory,
 } from '../src/lib/characterMemory';
 import type { CharacterCard } from '../src/types';
+import { buildProviderRequest } from '../src/lib/providerProtocols';
 
 const normalized = normalizeReaderMessages([
   { role:'assistant', content:null, tool_calls:[{id:'call-1',type:'function',function:{name:'lookup',arguments:'{"q":"x"}'}}] },
@@ -30,6 +31,25 @@ const refusal = extractProviderResponse({choices:[{message:{content:'I cannot he
 assert.equal(refusal.outcome,'refusal');
 const tool = extractProviderResponse({choices:[{finish_reason:'tool_calls',message:{tool_calls:[{id:'1'}]}}]});
 assert.equal(tool.outcome,'tool-call');
+const protocolMessages = normalizeReaderMessages([
+  {role:'system',content:'system prompt'},
+  {role:'user',content:'hello'},
+  {role:'assistant',content:null,tool_calls:[{id:'tool-1',type:'function',function:{name:'lookup',arguments:'{"x":1}'}}]},
+  {role:'tool',tool_call_id:'tool-1',name:'lookup',content:'result'},
+]);
+const openaiRequest = buildProviderRequest({protocol:'openai',baseUrl:'https://example.com/v1',apiKey:'key',model:'m',messages:protocolMessages,temperature:0.2,maxTokens:100});
+assert.equal(openaiRequest.endpoint,'https://example.com/v1/chat/completions');
+assert.equal((openaiRequest.body.messages as unknown[]).length,4);
+const responsesRequest = buildProviderRequest({protocol:'responses',baseUrl:'https://example.com/v1',apiKey:'key',model:'m',messages:protocolMessages,temperature:0.2,maxTokens:100});
+assert.equal(responsesRequest.endpoint,'https://example.com/v1/responses');
+assert.ok((responsesRequest.body.input as unknown[]).some((item) => (item as {type?:string}).type === 'function_call_output'));
+const geminiRequest = buildProviderRequest({protocol:'gemini',baseUrl:'https://generativelanguage.googleapis.com',apiKey:'key',model:'gemini-test',messages:protocolMessages,temperature:0.2,maxTokens:100});
+assert.match(geminiRequest.endpoint,/models\/gemini-test:generateContent$/);
+assert.equal((geminiRequest.body.contents as unknown[]).length,3);
+const anthropicRequest = buildProviderRequest({protocol:'anthropic',baseUrl:'https://api.anthropic.com',apiKey:'key',model:'claude-test',messages:protocolMessages,temperature:0.2,maxTokens:100});
+assert.equal(anthropicRequest.endpoint,'https://api.anthropic.com/v1/messages');
+assert.ok((anthropicRequest.body.messages as unknown[]).length >= 2);
+
 const retry = buildRetryPlan({attempt:0,maxTokens:1000,outcome:'truncated'});
 assert.equal(retry.retry,true);
 assert.ok(retry.maxTokens>1000);
