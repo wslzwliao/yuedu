@@ -322,6 +322,16 @@ export function ConfigView(props: ConfigViewProps) {
         existingCharacters: existingForBook,
         promptMode: openaiConfig.promptMode,
       });
+      const memoryStore = await loadCharacterMemory();
+      const memoryContext = renderCharacterMemoryContext(
+        recallCharacterMemories(memoryStore, targetBook.id, targetBook.progress.chapterIndex, 30)
+      );
+      if (memoryContext.trim()) {
+        messages.push({
+          role: 'system',
+          content: '【本书角色连续性记忆】\\n' + memoryContext + '\\n请结合本次正文判断是否有明确变化；不得凭空覆盖既有设定。',
+        });
+      }
 
       const filtered = prepareReaderPromptMessages(messages);
       let drafts: ExtractedCharacterDraft[] = [];
@@ -358,7 +368,7 @@ export function ConfigView(props: ConfigViewProps) {
     }
   };
 
-  const handleApplyExtractedCharacters = () => {
+  const handleApplyExtractedCharacters = async () => {
     const selectedRealBook =
       charSelectedBookId && charSelectedBookId !== '__global__' && charSelectedBookId !== '__orphan__'
         ? charSelectedBookId
@@ -400,6 +410,26 @@ export function ConfigView(props: ConfigViewProps) {
     }
 
     onSetCharacters(nextChars);
+    if (targetBookId) {
+      let nextMemory = await loadCharacterMemory();
+      for (const draft of chosen) {
+        const name = draft.name.trim().toLowerCase();
+        const character = nextChars.find((c) =>
+          c.id === draft.matchedExistingId ||
+          c.name.trim().toLowerCase() === name ||
+          c.aliases.some((alias) => alias.trim().toLowerCase() === name)
+        );
+        if (!character) continue;
+        nextMemory = upsertCharacterMemory(nextMemory, {
+          bookId: targetBookId,
+          character,
+          source: 'extraction',
+          changes: { appearance: draft.appearanceTags, ...(draft.note ? { history: draft.note } : {}) },
+          summary: '手动应用角色提取结果',
+        });
+      }
+      await saveCharacterMemory(nextMemory);
+    }
     setExtractDrafts([]);
     notify(`角色卡已更新：新增 ${added} 位，合并更新 ${updated} 位`);
   };
