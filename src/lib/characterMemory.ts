@@ -3,7 +3,7 @@ import type { CharacterCard } from '../types';
 export interface CharacterMemoryRevision {
   id: string; at: number; chapterId?: string; chapterIndex?: number;
   source: 'extraction' | 'manual' | 'reader'; summary: string;
-  changes: Partial<Pick<CharacterMemoryRecord, 'appearance' | 'personality' | 'history' | 'status'>>;
+  changes: Partial<Pick<CharacterMemoryRecord, 'appearance' | 'personality' | 'history' | 'status' | 'gender'>>;
 }
 export interface CharacterMemoryRecord {
   id: string; bookId: string; characterId: string; name: string; aliases: string[];
