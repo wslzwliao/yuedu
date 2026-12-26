@@ -9,6 +9,7 @@ import dns from 'dns/promises';
 import net from 'net';
 import path from 'path';
 import { extractProviderResponse } from './src/lib/requestPipeline';
+import { buildProviderRequest, type ProviderProtocol } from './src/lib/providerProtocols';
 import { fileURLToPath } from 'url';
 
 dotenv.config();
@@ -1090,6 +1091,7 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
     const {
       baseUrl,
       apiKey = '',
+      protocol = 'openai',
       model,
       messages,
       temperature = 0.7,
@@ -1148,13 +1150,12 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       return;
     }
 
-    const endpoint = normalizeOpenAiEndpoint(baseUrl);
+    const providerProtocol: ProviderProtocol = ['openai', 'responses', 'gemini', 'anthropic'].includes(String(protocol))
+      ? protocol as ProviderProtocol
+      : 'openai';
+    let endpoint = baseUrl.trim();
     logTarget = safeTargetUrl(endpoint);
     logModel = model.trim();
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      ...createAuthHeaders(String(apiKey || ''), 'bearer'),
-    };
 
     const ALLOWED_ROLES = new Set(['system', 'developer', 'user', 'assistant', 'tool', 'function']);
 
@@ -1323,26 +1324,25 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
         });
       }
 
-      const upstreamBody: Record<string, unknown> = {
+      const providerRequest = buildProviderRequest({
+        protocol: providerProtocol,
+        baseUrl,
+        apiKey: String(apiKey || ''),
         model: logModel,
-        messages: safeMessages,
+        messages: safeMessages as unknown as import('./src/lib/requestPipeline').PipelineMessage[],
         temperature: reqTemperature,
-        max_tokens: attemptMaxTokens,
-        stream: false,
-      };
-      if (normalizedEffort) {
-        upstreamBody.reasoning_effort = normalizedEffort;
-      }
-      if (jsonMode === true) {
-        upstreamBody.response_format = { type: 'json_object' };
-      }
-
+        maxTokens: attemptMaxTokens,
+        reasoningEffort: normalizedEffort,
+        jsonMode: jsonMode === true,
+      });
+      endpoint = providerRequest.endpoint;
+      logTarget = safeTargetUrl(endpoint);
       const upstream = await safeFetch(
         endpoint,
         {
           method: 'POST',
-          headers,
-          body: JSON.stringify(upstreamBody),
+          headers: providerRequest.headers,
+          body: JSON.stringify(providerRequest.body),
         },
         60000
       );
@@ -1390,6 +1390,13 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
             function_call?: unknown;
           };
         }>;
+        candidates?: Array<{ finishReason?: string; content?: { parts?: unknown[] } }>;
+        content?: unknown;
+        stop_reason?: string;
+        output?: unknown[];
+        output_text?: string;
+        status?: string;
+        refusal?: string;
         usage?: Record<string, unknown>;
       };
       try {
