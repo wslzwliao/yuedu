@@ -50,6 +50,15 @@ export interface AuditResult<T> {
   ledger: AuditLedger;
 }
 
+export const DEFAULT_AUDIT_FILTER_CONFIG: AuditFilterConfig = {
+  enabled: true,
+  privacy: { email: true, phone: true, apiKey: true },
+  rules: [],
+  blockedPlaceholder: '[内容已屏蔽]',
+  maskPlaceholder: '[已替换]',
+  privacyPlaceholder: '[隐私信息]',
+};
+
 function createStats(): AuditStats {
   return { scannedMessages: 0, changedMessages: 0, privacyHits: 0, ruleHits: 0, blockedHits: 0 };
 }
@@ -154,7 +163,7 @@ function sanitizeText(
 
 export function sanitizePromptMessages<T extends { role: string; content: unknown }>(
   messages: T[],
-  config: AuditFilterConfig = loadAuditFilterConfig(),
+  config: AuditFilterConfig = DEFAULT_AUDIT_FILTER_CONFIG,
   requestId = `audit-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 ): AuditResult<T[]> {
   const stats = createStats();
