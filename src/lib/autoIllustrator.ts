@@ -257,7 +257,8 @@ function parseChapterPicks(
 async function callOpenAiProxy(
   openaiConfig: OpenAiConfig,
   messages: CompiledMessage[],
-  minMaxTokens = 1600
+  minMaxTokens = 1600,
+  allowJsonMode = true
 ): Promise<string> {
   const maxAttempts = 2;
   let lastError = '模型返回为空，请稍后重试';
@@ -273,6 +274,8 @@ async function callOpenAiProxy(
           messages,
           temperature: openaiConfig.temperature,
           maxTokens: Math.max(openaiConfig.maxTokens || 1600, minMaxTokens + attempt * 600),
+          reasoningEffort: openaiConfig.reasoningEffort || '',
+          jsonMode: allowJsonMode && Boolean(openaiConfig.jsonMode),
         }),
       });
       const data = (await res.json()) as { content?: string; error?: string };
@@ -494,7 +497,7 @@ export async function generateAutoParagraphPayload(params: {
         content: `请从上述多页正文中选出一个最适合插画的女性角色精彩画面（无女性则选最强画面），${formatInstruction} 只输出英文绘图提示词，不要输出空内容或解释。`,
       },
     ];
-    rawContent = await callOpenAiProxy(openaiConfig, directMessages, 1800);
+    rawContent = await callOpenAiProxy(openaiConfig, directMessages, 1800, false);
     parsed = parseLlmPromptOutput(rawContent, stripTags);
     if (parsed.index === undefined) {
       parsed.index = fallbackParaIdx;

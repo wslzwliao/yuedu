@@ -100,6 +100,7 @@ export interface IllustrationRecipe {
   seed: number;
   promptMode: PromptMode;
   presetName?: string;
+  userWish?: string;
 }
 
 export interface Illustration {
@@ -126,6 +127,8 @@ export interface ImageEndpoint {
   enabled: boolean;
 }
 
+export type ReasoningEffort = '' | 'minimal' | 'low' | 'medium' | 'high';
+
 export interface OpenAiConfig {
   baseUrl: string;
   apiKey: string;
@@ -137,6 +140,8 @@ export interface OpenAiConfig {
   promptMode: PromptMode;
   customStripTags?: string;
   maxChapterChars?: number;
+  reasoningEffort?: ReasoningEffort;
+  jsonMode?: boolean;
 }
 
 export interface PromptBlock {
@@ -249,6 +254,7 @@ export interface QueueTask {
   contextSnippet?: string;
   promptMode: PromptMode;
   presetName?: string;
+  userWish?: string;
   error?: string;
   createdAt: number;
   resultId?: string;

@@ -306,6 +306,9 @@ export default function App() {
       characterIds: ill.characterIds,
       positivePrompt: ill.recipe.positivePrompt,
       negativePrompt: ill.recipe.negativePrompt,
+      ...(ill.recipe.charCaptions && ill.recipe.charCaptions.length > 0
+        ? { charCaptions: ill.recipe.charCaptions }
+        : {}),
       schemeName: ill.recipe.schemeName,
       model: ill.recipe.model,
       sampler: ill.recipe.sampler,
@@ -318,6 +321,7 @@ export default function App() {
       contextSnippet: ill.recipe.contextSnippet,
       promptMode: ill.recipe.promptMode,
       presetName: ill.recipe.presetName,
+      ...(ill.recipe.userWish ? { userWish: ill.recipe.userWish } : {}),
     });
   };
 
@@ -331,8 +335,11 @@ export default function App() {
       book,
       chapter: ch,
       paragraphIndex: ill.paragraphIndex,
+      initialSelectedText: ill.recipe.rawSelection,
       initialPositivePrompt: ill.recipe.positivePrompt,
       initialNegativePrompt: ill.recipe.negativePrompt,
+      initialCharCaptions: ill.recipe.charCaptions,
+      initialUserWish: ill.recipe.userWish,
       initialCharacterIds: ill.characterIds,
       initialSeed: ill.recipe.seed,
     });

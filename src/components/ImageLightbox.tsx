@@ -119,6 +119,11 @@ export function ImageLightbox({
                   关联角色：{charNames.join(' / ')}
                 </p>
               )}
+              {recipe.userWish && (
+                <p className="mt-2 text-xs leading-relaxed text-[var(--accent)] bg-[var(--accent-soft)] px-2.5 py-1.5 rounded-lg">
+                  画面要求：{recipe.userWish}
+                </p>
+              )}
               <blockquote className="mt-2.5 text-sm font-serif-editorial leading-relaxed text-[var(--text-secondary)]">
                 {recipe.rawSelection}
               </blockquote>
@@ -140,6 +145,38 @@ export function ImageLightbox({
                 {recipe.positivePrompt}
               </p>
             </div>
+
+            {recipe.charCaptions && recipe.charCaptions.length > 0 && (
+              <details className="text-xs bg-[var(--bg-canvas)] rounded-lg border border-[var(--border-hairline)] p-3">
+                <summary className="cursor-pointer font-medium text-[var(--text-secondary)]">
+                  多角色独立槽位（{recipe.charCaptions.length} 人）
+                </summary>
+                <div className="mt-2.5 space-y-2">
+                  {recipe.charCaptions.map((slot, idx) => (
+                    <div key={idx} className="pt-2 first:pt-0 border-t first:border-t-0 border-[var(--border-hairline)] space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium text-[var(--text-primary)]">
+                          {slot.name || `角色 ${idx + 1}`}
+                        </span>
+                        {slot.center && (
+                          <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
+                            ({slot.center.x.toFixed(2)}, {slot.center.y.toFixed(2)})
+                          </span>
+                        )}
+                      </div>
+                      <p className="font-mono-tabular text-[11px] leading-relaxed text-[var(--text-secondary)] break-words">
+                        {slot.caption}
+                      </p>
+                      {slot.negative && (
+                        <p className="font-mono-tabular text-[11px] text-[var(--text-muted)] break-words">
+                          负面：{slot.negative}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </details>
+            )}
 
             {recipe.negativePrompt && (
               <div>

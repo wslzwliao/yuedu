@@ -50,6 +50,8 @@ export const DEFAULT_OPENAI_CONFIG: OpenAiConfig = {
   promptMode: 'tags',
   customStripTags: DEFAULT_STRIP_TAGS,
   maxChapterChars: DEFAULT_MAX_CHAPTER_CHARS,
+  reasoningEffort: '',
+  jsonMode: false,
 };
 
 export const DEFAULT_ENDPOINTS: ImageEndpoint[] = [

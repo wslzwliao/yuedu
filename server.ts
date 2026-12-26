@@ -827,6 +827,8 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       messages,
       temperature = 0.7,
       maxTokens = 1200,
+      reasoningEffort = '',
+      jsonMode = false,
     } = req.body ?? {};
 
     if (typeof baseUrl !== 'string' || !baseUrl.trim()) {
@@ -920,18 +922,31 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
           ? baseMaxTokens
           : Math.min(8192, Math.max(baseMaxTokens + attempt * 1024, 2400));
 
+      const allowedEfforts = new Set(['minimal', 'low', 'medium', 'high']);
+      const normalizedEffort =
+        typeof reasoningEffort === 'string' && allowedEfforts.has(reasoningEffort.trim().toLowerCase())
+          ? reasoningEffort.trim().toLowerCase()
+          : '';
+      const upstreamBody: Record<string, unknown> = {
+        model: logModel,
+        messages: safeMessages,
+        temperature: reqTemperature,
+        max_tokens: attemptMaxTokens,
+        stream: false,
+      };
+      if (normalizedEffort) {
+        upstreamBody.reasoning_effort = normalizedEffort;
+      }
+      if (jsonMode === true) {
+        upstreamBody.response_format = { type: 'json_object' };
+      }
+
       const upstream = await safeFetch(
         endpoint,
         {
           method: 'POST',
           headers,
-          body: JSON.stringify({
-            model: logModel,
-            messages: safeMessages,
-            temperature: reqTemperature,
-            max_tokens: attemptMaxTokens,
-            stream: false,
-          }),
+          body: JSON.stringify(upstreamBody),
         },
         60000
       );
@@ -1037,6 +1052,18 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       return;
     }
 
+    const finishNote = lastFinishReason
+      ? lastFinishReason === 'length'
+        ? ' · finish_reason: length（可能已截断）'
+        : ` · finish_reason: ${lastFinishReason}`
+      : '';
+    const extraParamNote = [
+      typeof reasoningEffort === 'string' && ['minimal', 'low', 'medium', 'high'].includes(reasoningEffort.trim().toLowerCase())
+        ? ` · 思考: ${reasoningEffort.trim().toLowerCase()}`
+        : '',
+      jsonMode === true ? ' · JSON模式' : '',
+    ].join('');
+
     recordApiLog({
       category: 'openai',
       action: 'chat',
@@ -1046,8 +1073,8 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       durationMs: Date.now() - startedAt,
       ok: true,
       model: logModel,
-      summary: `提炼成功（输出 ${finalContent.length} 字${totalTokens}）`,
-      detail: `消息数: ${safeMessages.length} · 模型: ${logModel}${totalTokens}`,
+      summary: `提炼成功（输出 ${finalContent.length} 字${totalTokens}${lastFinishReason === 'length' ? ' · 长度截断' : ''}）`,
+      detail: `消息数: ${safeMessages.length} · 模型: ${logModel}${totalTokens}${finishNote}${extraParamNote}`,
     });
 
     res.json({

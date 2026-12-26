@@ -266,7 +266,11 @@ class ImageQueueManager {
         ].join('\n'),
       });
 
-      const callProxy = async (msgs: typeof compiledMessages, tokens: number): Promise<string> => {
+      const callProxy = async (
+        msgs: typeof compiledMessages,
+        tokens: number,
+        allowJsonMode = true
+      ): Promise<string> => {
         const res = await fetch('/api/proxy/openai', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -277,6 +281,8 @@ class ImageQueueManager {
             messages: msgs,
             temperature: openaiConfig.temperature,
             maxTokens: Math.max(openaiConfig.maxTokens || 1600, tokens),
+            reasoningEffort: openaiConfig.reasoningEffort || '',
+            jsonMode: allowJsonMode && Boolean(openaiConfig.jsonMode),
           }),
         });
         const data = (await res.json()) as { content?: string; error?: string };
@@ -314,7 +320,7 @@ class ImageQueueManager {
             content: `${matchedChars.length > 0 ? `【角色外观】\n${matchedChars.map((c) => `${c.name}: ${c.appearanceTags}`).join('\n')}\n\n` : ''}【正文】\n${rawSelection}\n${contextSnippet}`.slice(0, 3800),
           },
         ];
-        rawOutput = await callProxy(fallbackMessages, 2200);
+        rawOutput = await callProxy(fallbackMessages, 2200, false);
         parsed = parseLlmPromptOutput(rawOutput, stripTags);
       }
 
@@ -516,6 +522,7 @@ class ImageQueueManager {
           seed: typeof payload.seed === 'number' ? payload.seed : task.seed || 0,
           promptMode: task.promptMode,
           presetName: task.presetName,
+          ...(task.userWish ? { userWish: task.userWish } : {}),
         },
       };
 

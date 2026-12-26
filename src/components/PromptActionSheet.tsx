@@ -32,6 +32,8 @@ export interface ParagraphTarget {
   autoExtract?: boolean;
   initialPositivePrompt?: string;
   initialNegativePrompt?: string;
+  initialCharCaptions?: CharCaptionItem[];
+  initialUserWish?: string;
   initialCharacterIds?: string[];
   initialSeed?: number;
 }
@@ -59,6 +61,7 @@ interface PromptActionSheetProps {
     characterIds: string[];
     positivePrompt: string;
     negativePrompt: string;
+    charCaptions?: CharCaptionItem[];
     schemeName: string;
     model: string;
     sampler: string;
@@ -72,6 +75,7 @@ interface PromptActionSheetProps {
     contextSnippet: string;
     promptMode: PromptMode;
     presetName?: string;
+    userWish?: string;
   }) => void;
   onQuickAddReplaceRule: (pattern: string, bookId: string) => void;
   onJumpToConfig: () => void;
@@ -106,6 +110,8 @@ export function PromptActionSheet({
   const [thinking, setThinking] = useState('');
   const [showMessagesPreview, setShowMessagesPreview] = useState(false);
   const [selectionText, setSelectionText] = useState('');
+  const [userWish, setUserWish] = useState('');
+  const [lastExtractedSignature, setLastExtractedSignature] = useState('');
   const [readyTargetKey, setReadyTargetKey] = useState<string | null>(null);
   const [llmLoading, setLlmLoading] = useState(false);
   const [error, setError] = useState('');
@@ -134,7 +140,7 @@ export function PromptActionSheet({
   const rawSelection = selectionText.trim() || fullParagraphText;
 
   const targetKey = target
-    ? `${target.book.id}:${target.chapter.id}:${target.paragraphIndex}:${target.initialSelectedText || ''}:${target.initialPositivePrompt || ''}:${target.autoExtract ? '1' : '0'}`
+    ? `${target.book.id}:${target.chapter.id}:${target.paragraphIndex}:${target.initialSelectedText || ''}:${target.initialPositivePrompt || ''}:${target.initialUserWish || ''}:${target.initialCharCaptions?.length || 0}:${target.autoExtract ? '1' : '0'}`
     : null;
 
   const contextSnippet = useMemo(() => {
@@ -184,10 +190,15 @@ export function PromptActionSheet({
           ? 'natural'
           : openaiConfig.promptMode)
     );
+    const nextWish = (target.initialUserWish || '').trim();
     setSelectionText(nextSelection);
+    setUserWish(nextWish);
+    setLastExtractedSignature(`${nextSelection.trim()}\n__WISH__\n${nextWish}`);
     setPositivePrompt(target.initialPositivePrompt || '');
     setNegativePrompt(target.initialNegativePrompt || matchedScheme?.negativePrompt || '');
-    setCharCaptions([]);
+    setCharCaptions(
+      target.initialCharCaptions ? target.initialCharCaptions.map((s) => ({ ...s })) : []
+    );
     setAspectOverride('scheme');
     setSeedInput(typeof target.initialSeed === 'number' ? String(target.initialSeed) : '');
     setThinking('');
@@ -220,23 +231,41 @@ export function PromptActionSheet({
     [availableCharacters, selectedCharIds]
   );
 
-  const compiledMessages = useMemo(
-    () =>
-      activePreset && activeScheme && target
-        ? compilePresetMessages({
-            preset: activePreset,
-            promptMode,
-            selection: rawSelection,
-            context: contextSnippet,
-            matchedCharacters: chosenCharacters,
-            scheme: activeScheme,
-          })
-        : [],
-    [activePreset, activeScheme, target, promptMode, rawSelection, contextSnippet, chosenCharacters]
-  );
+  const currentSourceSignature = `${rawSelection.trim()}\n__WISH__\n${userWish.trim()}`;
+  const sourceDirty = Boolean(positivePrompt.trim()) && currentSourceSignature !== lastExtractedSignature;
+
+  const compiledMessages = useMemo(() => {
+    if (!activePreset || !activeScheme || !target) return [];
+    const base = compilePresetMessages({
+      preset: activePreset,
+      promptMode,
+      selection: rawSelection,
+      context: contextSnippet,
+      matchedCharacters: chosenCharacters,
+      scheme: activeScheme,
+    });
+    const wish = userWish.trim();
+    if (!wish) return base;
+    return [
+      ...base,
+      {
+        role: 'system' as const,
+        content: [
+          '【最高优先级画面指令｜用户明确指定】',
+          '用户希望本张画面重点呈现以下内容，其权重高于前文预设的默认选景、构图与氛围倾向；请在不偏离既定 JSON 输出结构的前提下，优先围绕用户要求安排镜头、景别、站位、动作、表情与光影细节：',
+          wish,
+        ].join('\n'),
+      },
+    ];
+  }, [activePreset, activeScheme, target, promptMode, rawSelection, contextSnippet, chosenCharacters, userWish]);
 
   const enqueueNow = useCallback(
-    (posText: string, negText: string, suggestedAspect?: AspectPreset) => {
+    (
+      posText: string,
+      negText: string,
+      suggestedAspect?: AspectPreset,
+      overrideSlots?: CharCaptionItem[]
+    ) => {
       if (!target) return;
       if (!activeScheme || !activeEndpoint) {
         setError('请先在配置中设置生图接入点和画风方案');
@@ -262,7 +291,8 @@ export function PromptActionSheet({
       const dims = resolveDimensions(effectiveScheme, suggestedAspect);
       const parsedSeed = seedInput.trim() === '' ? undefined : Number(seedInput.trim());
 
-      const cleanSlots = charCaptions
+      const sourceSlots = overrideSlots ?? charCaptions;
+      const cleanSlots = sourceSlots
         .map((s) => ({
           ...s,
           caption: s.caption.trim(),
@@ -296,6 +326,7 @@ export function PromptActionSheet({
         contextSnippet,
         promptMode,
         presetName: activePreset?.name,
+        ...(userWish.trim() ? { userWish: userWish.trim() } : {}),
       });
       onClose();
     },
@@ -312,11 +343,12 @@ export function PromptActionSheet({
       contextSnippet,
       promptMode,
       activePreset?.name,
+      userWish,
       onClose,
     ]
   );
 
-  const handleExtractPrompt = useCallback(async () => {
+  const handleExtractPrompt = useCallback(async (autoEnqueueAfter = false) => {
     setError('');
     if (!openaiConfig.baseUrl.trim() || !openaiConfig.model.trim()) {
       setError('请先在“配置”中填写 OpenAI 接口 Base URL 和模型名称');
@@ -341,6 +373,8 @@ export function PromptActionSheet({
             messages: compiledMessages,
             temperature: openaiConfig.temperature,
             maxTokens: Math.max(openaiConfig.maxTokens || 1600, 1800 + attempt * 600),
+            reasoningEffort: openaiConfig.reasoningEffort || '',
+            jsonMode: Boolean(openaiConfig.jsonMode),
           }),
         });
         const data = (await res.json()) as { content?: string; error?: string };
@@ -362,26 +396,29 @@ export function PromptActionSheet({
       const bookId = target?.book.id || '__global__';
       const cleanedPositive = applyOutputReplaceRules(parsed.positive, replaceRules, bookId);
       const cleanedNegative = applyOutputReplaceRules(parsed.negative, replaceRules, bookId);
+      const cleanedSlots = (parsed.charCaptions || [])
+        .map((slot) => ({
+          ...slot,
+          caption: applyOutputReplaceRules(slot.caption, replaceRules, bookId),
+          ...(slot.negative
+            ? { negative: applyOutputReplaceRules(slot.negative, replaceRules, bookId) }
+            : {}),
+        }))
+        .filter((slot) => slot.caption.trim().length > 0);
       setPositivePrompt(cleanedPositive);
       const mergedNeg = [activeScheme?.negativePrompt || '', cleanedNegative]
         .map((s) => s.trim())
         .filter(Boolean)
         .join(', ');
       setNegativePrompt(mergedNeg);
-      setCharCaptions(
-        (parsed.charCaptions || [])
-          .map((slot) => ({
-            ...slot,
-            caption: applyOutputReplaceRules(slot.caption, replaceRules, bookId),
-            ...(slot.negative
-              ? { negative: applyOutputReplaceRules(slot.negative, replaceRules, bookId) }
-              : {}),
-          }))
-          .filter((slot) => slot.caption.trim().length > 0)
-      );
+      setCharCaptions(cleanedSlots);
+      setLastExtractedSignature(currentSourceSignature);
       setThinking(parsed.thinking || '');
       if (parsed.aspect && aspectOverride === 'scheme' && activeScheme?.aspect === 'auto') {
         setAspectOverride(parsed.aspect);
+      }
+      if (autoEnqueueAfter) {
+        enqueueNow(cleanedPositive, mergedNeg, parsed.aspect, cleanedSlots);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : '提炼提示词失败');
@@ -394,11 +431,16 @@ export function PromptActionSheet({
     openaiConfig.model,
     openaiConfig.temperature,
     openaiConfig.maxTokens,
+    openaiConfig.reasoningEffort,
+    openaiConfig.jsonMode,
     compiledMessages,
     activeScheme,
     aspectOverride,
     replaceRules,
+    stripTags,
     target?.book.id,
+    currentSourceSignature,
+    enqueueNow,
   ]);
 
   // Automatically extract prompt immediately when opened from Reader's "生成配图" button
@@ -483,6 +525,37 @@ export function PromptActionSheet({
               className="w-full text-sm font-serif-editorial leading-relaxed text-[var(--text-primary)] bg-[var(--bg-canvas)] p-3 rounded-xl border border-[var(--border-hairline)] resize-y focus:outline-none focus:border-[var(--accent)]"
             />
           </label>
+
+          {/* High-weight user wish input */}
+          <label className="block">
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <span className="text-xs font-medium text-[var(--text-primary)]">
+                想看什么（高权重画面指令，可选）
+              </span>
+              {userWish && (
+                <button
+                  type="button"
+                  onClick={() => setUserWish('')}
+                  className="text-[11px] text-[var(--text-muted)] hover:text-[var(--accent)] shrink-0"
+                >
+                  清空
+                </button>
+              )}
+            </div>
+            <textarea
+              rows={2}
+              value={userWish}
+              onChange={(e) => setUserWish(e.target.value)}
+              placeholder="例如：特写上半身，逆光微风，两人相视而笑，突出眼神与服饰层次（提炼时权重高于预设默认偏好）"
+              className="w-full text-sm leading-relaxed text-[var(--text-primary)] bg-[var(--bg-canvas)] p-3 rounded-xl border-2 border-[var(--accent)]/40 resize-y focus:outline-none focus:border-[var(--accent)]"
+            />
+          </label>
+
+          {sourceDirty && (
+            <p className="text-xs text-[var(--accent)] bg-[var(--accent-soft)] px-3 py-2 rounded-lg leading-relaxed">
+              目标正文或画面指令已修改：直接点「加入队列生图」仍会沿用下方旧提示词；请先点「重新提炼提示词」或下方「重新提炼并生图」。
+            </p>
+          )}
 
           {/* Selectors grid */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -589,6 +662,15 @@ export function PromptActionSheet({
                 placeholder="随机 Seed"
                 className="w-28 h-9 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular"
               />
+              {seedInput && (
+                <button
+                  type="button"
+                  onClick={() => setSeedInput('')}
+                  className="h-9 px-2 rounded-lg border border-[var(--border-hairline)] text-[11px] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)] whitespace-nowrap"
+                >
+                  随机
+                </button>
+              )}
             </div>
           </div>
 
@@ -818,12 +900,27 @@ export function PromptActionSheet({
         </div>
 
         <div className="p-4 pb-safe border-t border-[var(--border-hairline)] bg-[var(--bg-canvas)] flex items-center gap-3 shrink-0">
+          {sourceDirty && (
+            <button
+              type="button"
+              disabled={llmLoading}
+              onClick={() => void handleExtractPrompt(true)}
+              className="flex-1 h-12 rounded-xl border border-[var(--accent)] text-[var(--accent)] hover:bg-[var(--accent-soft)] text-sm font-medium transition-colors disabled:opacity-60"
+            >
+              {llmLoading ? '正在提炼...' : '重新提炼并生图'}
+            </button>
+          )}
           <button
             type="button"
+            disabled={llmLoading}
             onClick={() => enqueueNow(positivePrompt, negativePrompt)}
-            className="flex-1 h-12 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-medium transition-colors"
+            className={`flex-1 h-12 rounded-xl text-sm font-medium transition-colors disabled:opacity-60 ${
+              sourceDirty
+                ? 'border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
+                : 'bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white'
+            }`}
           >
-            加入队列生图
+            {sourceDirty ? '仍用旧词生图' : '加入队列生图'}
           </button>
         </div>
       </div>

@@ -702,6 +702,48 @@ export function ConfigView(props: ConfigViewProps) {
                 </span>
               </label>
 
+              <label className="block">
+                <span className="text-xs text-[var(--text-muted)] block mb-1">
+                  思考强度（reasoning_effort，可选）
+                </span>
+                <select
+                  value={openaiConfig.reasoningEffort || ''}
+                  onChange={(e) =>
+                    onSetOpenaiConfig({
+                      ...openaiConfig,
+                      reasoningEffort: e.target.value as OpenAiConfig['reasoningEffort'],
+                    })
+                  }
+                  className="w-full h-11 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
+                >
+                  <option value="">不传（跟随模型默认）</option>
+                  <option value="minimal">minimal（极低）</option>
+                  <option value="low">low（低 · 推荐提词）</option>
+                  <option value="medium">medium（中）</option>
+                  <option value="high">high（高）</option>
+                </select>
+                <span className="text-[11px] text-[var(--text-muted)] mt-1 block">
+                  仅对支持的模型生效；若中转报未知参数错误，请切回“不传”。
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2.5 p-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] cursor-pointer sm:self-start sm:mt-5">
+                <input
+                  type="checkbox"
+                  checked={Boolean(openaiConfig.jsonMode)}
+                  onChange={(e) =>
+                    onSetOpenaiConfig({ ...openaiConfig, jsonMode: e.target.checked })
+                  }
+                  className="mt-0.5 w-4 h-4 accent-[var(--accent)]"
+                />
+                <span className="text-xs text-[var(--text-primary)] leading-snug">
+                  <span className="font-medium block">JSON 结构化输出（response_format）</span>
+                  <span className="text-[11px] text-[var(--text-muted)]">
+                    强制返回 json_object，减少格式出错；若中转报错 400 请关闭。
+                  </span>
+                </span>
+              </label>
+
             </div>
           </section>
 
