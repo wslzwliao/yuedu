@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import {
+  normalizeReaderMessages, extractProviderResponse, buildRetryPlan, cleanReaderOutput,
+} from '../src/lib/requestPipeline';
+import { closeTruncatedJson, stripKnownTrailingBlocks } from '../src/lib/responseRecovery';
+import {
+  EMPTY_CHARACTER_MEMORY, upsertCharacterMemory, recallCharacterMemories,
+  setCharacterMemoryLocked, deleteCharacterMemory,
+} from '../src/lib/characterMemory';
+import type { CharacterCard } from '../src/types';
+
+const normalized = normalizeReaderMessages([
+  { role:'assistant', content:null, tool_calls:[{id:'call-1',type:'function',function:{name:'lookup',arguments:'{"q":"x"}'}}] },
+  { role:'tool', tool_call_id:'call-1', content:'done' },
+  { role:'invalid', content:'ignored' },
+]);
+assert.equal(normalized.length,2);
+assert.equal((normalized[0].tool_calls?.[0] as {id:string}).id,'call-1');
+
+const openai = extractProviderResponse({choices:[{finish_reason:'stop',message:{content:'hello'}}]});
+assert.equal(openai.outcome,'success');
+assert.equal(openai.text,'hello');
+const gemini = extractProviderResponse({candidates:[{finishReason:'STOP',content:{parts:[{text:'gemini'}]}}]});
+assert.equal(gemini.text,'gemini');
+const anthropic = extractProviderResponse({stop_reason:'end_turn',content:[{type:'text',text:'claude'}]});
+assert.equal(anthropic.text,'claude');
+const responses = extractProviderResponse({output_text:'responses'});
+assert.equal(responses.text,'responses');
+const refusal = extractProviderResponse({choices:[{message:{content:'I cannot help generate that.'}}]});
+assert.equal(refusal.outcome,'refusal');
+const tool = extractProviderResponse({choices:[{finish_reason:'tool_calls',message:{tool_calls:[{id:'1'}]}}]});
+assert.equal(tool.outcome,'tool-call');
+const retry = buildRetryPlan({attempt:0,maxTokens:1000,outcome:'truncated'});
+assert.equal(retry.retry,true);
+assert.ok(retry.maxTokens>1000);
+assert.equal(cleanReaderOutput('story\\n<tw-postscript>internal</tw-postscript>'),'story');
+
+const recovered = closeTruncatedJson('{"ok":true');
+assert.equal(recovered.changed,true);
+assert.deepEqual(JSON.parse(recovered.text),{ok:true});
+assert.equal(stripKnownTrailingBlocks('正文\\n<xxs-npc-memo>memo</xxs-npc-memo>').text,'正文');
+
+const card:CharacterCard={id:'c1',name:'Alice',aliases:['A'],appearanceTags:'silver hair',bookId:'book1',note:'heroine'};
+let memory=upsertCharacterMemory(EMPTY_CHARACTER_MEMORY,{bookId:'book1',character:card,chapterIndex:1,changes:{personality:'calm'},summary:'first appearance'});
+assert.equal(recallCharacterMemories(memory,'book1',2).length,1);
+memory=setCharacterMemoryLocked(memory,'book1','c1',true);
+memory=upsertCharacterMemory(memory,{bookId:'book1',character:card,chapterIndex:3,changes:{personality:'angry'}});
+assert.equal(memory.records[0].personality,'calm');
+memory=deleteCharacterMemory(memory,'book1','c1');
+assert.equal(memory.records.length,0);
+console.log('request pipeline, response recovery, and character memory tests passed');
