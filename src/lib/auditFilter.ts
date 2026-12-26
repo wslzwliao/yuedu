@@ -12,10 +12,10 @@ export interface AuditRule {
 export interface AuditFilterConfig {
   enabled: boolean;
   lexicon: {
-    age: { enabled: boolean; action: AuditRuleAction; threshold: number };
-    school: { enabled: boolean; action: AuditRuleAction };
-    occupation: { enabled: boolean; action: AuditRuleAction };
-    sensitive: { enabled: boolean; action: AuditRuleAction };
+    age: { enabled: boolean; action: AuditRuleAction; threshold: number; terms: string[] };
+    school: { enabled: boolean; action: AuditRuleAction; terms: string[] };
+    occupation: { enabled: boolean; action: AuditRuleAction; terms: string[] };
+    sensitive: { enabled: boolean; action: AuditRuleAction; terms: string[] };
   };
   privacy: { email: boolean; phone: boolean; apiKey: boolean; };
   structure: { json: boolean; xml: boolean; yaml: boolean; keyValue: boolean; };
@@ -36,10 +36,10 @@ export interface AuditResult<T> { value: T; stats: AuditStats; ledger: AuditLedg
 export const DEFAULT_AUDIT_FILTER_CONFIG: AuditFilterConfig = {
   enabled: true,
   lexicon: {
-    age: { enabled: true, action: 'block', threshold: 18 },
-    school: { enabled: true, action: 'flag' },
-    occupation: { enabled: true, action: 'flag' },
-    sensitive: { enabled: true, action: 'block' },
+    age: { enabled: true, action: 'block', threshold: 18, terms: [...DEFAULT_AGE_TERMS] },
+    school: { enabled: true, action: 'flag', terms: [...DEFAULT_SCHOOL_TERMS] },
+    occupation: { enabled: true, action: 'flag', terms: [...DEFAULT_OCCUPATION_TERMS] },
+    sensitive: { enabled: true, action: 'flag', terms: [...DEFAULT_SENSITIVE_TERMS] },
   },
   privacy: { email: true, phone: true, apiKey: true },
   structure: { json: true, xml: true, yaml: true, keyValue: true },
@@ -150,7 +150,7 @@ function applyTermLexicon(
 function applyAgeLexicon(text: string, config: AuditFilterConfig, stats: AuditStats): string {
   const setting = config.lexicon.age;
   if (!setting.enabled) return text;
-  let result = applyTermLexicon(text, DEFAULT_AGE_TERMS, setting.action, 'age', config, stats);
+  let result = applyTermLexicon(text, setting.terms, setting.action, 'age', config, stats);
   const agePattern = /(\d{1,3}|[零〇一二两三四五六七八九十]{1,3})\s*(?:周?岁|岁半|years?\s*old|yo)/giu;
   result = result.replace(agePattern, (match, raw: string) => {
     const age = parseAgeNumber(raw);
@@ -165,13 +165,13 @@ function applyAgeLexicon(text: string, config: AuditFilterConfig, stats: AuditSt
 function applyLexicons(text: string, config: AuditFilterConfig, stats: AuditStats): string {
   let result = applyAgeLexicon(text, config, stats);
   if (config.lexicon.school.enabled) {
-    result = applyTermLexicon(result, DEFAULT_SCHOOL_TERMS, config.lexicon.school.action, 'school', config, stats);
+    result = applyTermLexicon(result, config.lexicon.school.terms, config.lexicon.school.action, 'school', config, stats);
   }
   if (config.lexicon.occupation.enabled) {
-    result = applyTermLexicon(result, DEFAULT_OCCUPATION_TERMS, config.lexicon.occupation.action, 'occupation', config, stats);
+    result = applyTermLexicon(result, config.lexicon.occupation.terms, config.lexicon.occupation.action, 'occupation', config, stats);
   }
   if (config.lexicon.sensitive.enabled) {
-    result = applyTermLexicon(result, DEFAULT_SENSITIVE_TERMS, config.lexicon.sensitive.action, 'sensitive', config, stats);
+    result = applyTermLexicon(result, config.lexicon.sensitive.terms, config.lexicon.sensitive.action, 'sensitive', config, stats);
   }
   return result;
 }
