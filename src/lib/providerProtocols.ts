@@ -75,24 +75,79 @@ export function buildProviderRequest(input:ProviderRequestInput):ProviderRequest
   }
   if(protocol==='responses'){
     const url=base.endsWith('/responses')?base:base.endsWith('/v1')?base+'/responses':base+'/v1/responses';
-    const body:Record<string,unknown>={model,input:messages.map(m=>({role:m.role,content:typeof m.content==='string'?m.content:textOf(m.content)})),max_output_tokens:maxTokens,temperature};
+    const inputItems: Record<string,unknown>[] = [];
+    for (const message of messages) {
+      if (message.role === 'tool' || message.role === 'function') {
+        if (message.tool_call_id) inputItems.push({type:'function_call_output',call_id:message.tool_call_id,output:textOf(message.content)});
+        continue;
+      }
+      const content = typeof message.content === 'string' ? message.content : textOf(message.content);
+      if (content) inputItems.push({role:message.role,content});
+      if (message.role === 'assistant' && Array.isArray(message.tool_calls)) {
+        for (const rawCall of message.tool_calls) {
+          if (!rawCall || typeof rawCall !== 'object') continue;
+          const call = rawCall as Record<string,unknown>, fn = call.function as Record<string,unknown>|undefined;
+          if (typeof call.id === 'string' && typeof fn?.name === 'string' && typeof fn.arguments === 'string') {
+            inputItems.push({type:'function_call',call_id:call.id,name:fn.name,arguments:fn.arguments});
+          }
+        }
+      }
+    }
+    const body:Record<string,unknown>={model,input:inputItems,max_output_tokens:maxTokens,temperature};
     if(reasoningEffort)body.reasoning={effort:reasoningEffort};
     if(jsonMode)body.text={format:{type:'json_object'}};
     return {endpoint:url,headers:{'Content-Type':'application/json',...bearer(apiKey)},body};
   }
   if(protocol==='anthropic'){
     const system=messages.filter(m=>m.role==='system'||m.role==='developer').map(m=>textOf(m.content)).filter(Boolean).join('\n\n');
-    const chat=messages.filter(m=>m.role==='user'||m.role==='assistant').map(m=>({role:m.role,content:anthropicContent(m.content)}));
+    const chat: Array<Record<string,unknown>> = [];
+    for (const message of messages) {
+      if (message.role === 'tool' || message.role === 'function') {
+        if (message.tool_call_id) chat.push({role:'user',content:[{type:'tool_result',tool_use_id:message.tool_call_id,content:textOf(message.content)}]});
+        continue;
+      }
+      if (message.role !== 'user' && message.role !== 'assistant') continue;
+      const content = anthropicContent(message.content);
+      const blocks = Array.isArray(content) ? [...content] : (content ? [{type:'text',text:content}] : []);
+      if (message.role === 'assistant' && Array.isArray(message.tool_calls)) {
+        for (const rawCall of message.tool_calls) {
+          if (!rawCall || typeof rawCall !== 'object') continue;
+          const call = rawCall as Record<string,unknown>, fn = call.function as Record<string,unknown>|undefined;
+          if (typeof call.id === 'string' && typeof fn?.name === 'string') {
+            let args: unknown = {};
+            try { args = typeof fn.arguments === 'string' ? JSON.parse(fn.arguments) : {}; } catch { args = {}; }
+            blocks.push({type:'tool_use',id:call.id,name:fn.name,input:args});
+          }
+        }
+      }
+      chat.push({role:message.role,content:blocks.length?blocks:''});
+    }
     const body:Record<string,unknown>={model,max_tokens:maxTokens,messages:chat,temperature};
     if(system)body.system=system;
-    if(reasoningEffort)body.metadata={...((body.metadata as object)||{}),user_id:'yuedu'};
     return {endpoint:endpoint(base,'/v1/messages'),headers:{'Content-Type':'application/json','anthropic-version':'2023-06-01',...(apiKey.trim()?{'x-api-key':apiKey.trim()}:{})},body};
   }
   const system=messages.filter(m=>m.role==='system'||m.role==='developer').map(m=>textOf(m.content)).filter(Boolean).join('\n\n');
-  const contents=messages.filter(m=>m.role!=='system'&&m.role!=='developer').map(m=>({
-    role:m.role==='assistant'?'model':'user',
-    parts:geminiParts(m.content),
-  }));
+  const contents: Array<Record<string,unknown>> = [];
+  for (const message of messages) {
+    if (message.role === 'system' || message.role === 'developer') continue;
+    if (message.role === 'tool' || message.role === 'function') {
+      contents.push({role:'user',parts:[{functionResponse:{name:message.name || 'tool',response:{result:textOf(message.content)}}}]});
+      continue;
+    }
+    const parts = geminiParts(message.content);
+    if (message.role === 'assistant' && Array.isArray(message.tool_calls)) {
+      for (const rawCall of message.tool_calls) {
+        if (!rawCall || typeof rawCall !== 'object') continue;
+        const call = rawCall as Record<string,unknown>, fn = call.function as Record<string,unknown>|undefined;
+        if (typeof fn?.name === 'string') {
+          let args: unknown = {};
+          try { args = typeof fn.arguments === 'string' ? JSON.parse(fn.arguments) : {}; } catch { args = {}; }
+          parts.push({functionCall:{name:fn.name,args}});
+        }
+      }
+    }
+    contents.push({role:message.role==='assistant'?'model':'user',parts});
+  }
   const body:Record<string,unknown>={contents,generationConfig:{temperature,maxOutputTokens:maxTokens}};
   if(system)body.systemInstruction={parts:[{text:system}]};
   if(jsonMode)(body.generationConfig as Record<string,unknown>).responseMimeType='application/json';
