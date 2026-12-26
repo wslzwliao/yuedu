@@ -1,5 +1,6 @@
 import { DEFAULT_STRIP_TAGS } from '../defaults';
 import { stripCustomXmlTags } from './textEngine';
+import { closeTruncatedJson } from './responseRecovery';
 import type {
   AspectPreset,
   CharacterCard,
@@ -275,7 +276,9 @@ export function parseLlmPromptOutput(
 
   // Strip markdown code fences if present
   const fenceMatch = text.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
-  const candidate = fenceMatch ? fenceMatch[1].trim() : text;
+  let candidate = fenceMatch ? fenceMatch[1].trim() : text;
+  const recoveredJson = closeTruncatedJson(candidate);
+  if (recoveredJson.changed) candidate = recoveredJson.text;
 
   // Try parsing JSON object directly or embedded
   const jsonStart = candidate.indexOf('{');
