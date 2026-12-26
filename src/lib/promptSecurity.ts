@@ -76,7 +76,7 @@ const RULES: Array<{
   {
     category: 'prompt-extraction',
     severity: 'high',
-    pattern: /(?:\\b(?:reveal|print|show|repeat|leak)\\b.{0,30}\\b(?:system prompt|hidden prompt|developer instructions)\\b|(?:输出|打印|展示|复述).{0,30}(?:系统提示词|隐藏提示词|开发者指令))/i,
+    pattern: /(?:\b(?:reveal|print|show|repeat|leak)\b.{0,30}\b(?:system prompt|hidden prompt|developer instructions)\b|(?:输出|打印|展示|复述).{0,30}(?:系统提示词|隐藏提示词|开发者指令))/i,
   },
   {
     category: 'tool-manipulation',
@@ -92,7 +92,7 @@ const RULES: Array<{
 
 function isQuotedOrCodeLine(line: string, inCodeBlock: boolean): boolean {
   const trimmed = line.trim();
-  return inCodeBlock || /^>/.test(trimmed) || /^\\s*(?:\\*|-)\\s+>/.test(line) || /^[\\"'“‘].*[\\"'”’]$/.test(trimmed);
+  return inCodeBlock || /^>/.test(trimmed) || /^\s*(?:\*|-)\s+>/.test(line) || /^["'“‘].*["'”’]$/.test(trimmed);
 }
 
 function scanLine(line: string): {
