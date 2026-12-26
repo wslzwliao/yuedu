@@ -45,5 +45,9 @@ export function finishRunRecord(history:ReaderRunHistory,id:string,result:Pick<R
 }
 
 export function clearRunHistory(): void {
-  if (typeof localStorage !== 'undefined') localStorage.removeItem(KEY);
+  const history = loadRunHistory();
+  saveRunHistory({
+    ...history,
+    records: history.records.filter((record) => record.status === 'pending' || record.status === 'running'),
+  });
 }
