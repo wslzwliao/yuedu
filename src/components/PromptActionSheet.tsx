@@ -922,6 +922,7 @@ export function PromptActionSheet({
                     }}
                     className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-1"
                   >
+                    <option value="flag">仅标记</option>
                     <option value="block">屏蔽</option>
                     <option value="mask">替换</option>
                     <option value="remove">删除</option>
