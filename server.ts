@@ -8,6 +8,7 @@ import JSZip from 'jszip';
 import dns from 'dns/promises';
 import net from 'net';
 import path from 'path';
+import { extractProviderResponse } from './src/lib/requestPipeline';
 import { fileURLToPath } from 'url';
 
 dotenv.config();
@@ -1409,10 +1410,11 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       }
 
       const choice = data.choices?.[0];
-      lastFinishReason = typeof choice?.finish_reason === 'string' ? choice.finish_reason : '';
-      lastRefusal = choice?.message?.refusal;
-      lastToolCalls = Array.isArray(choice?.message?.tool_calls) ? choice!.message!.tool_calls as unknown[] : [];
-      const extracted = extractMessageText(choice?.message);
+      const normalizedResponse = extractProviderResponse(data);
+      lastFinishReason = normalizedResponse.finishReason || (typeof choice?.finish_reason === 'string' ? choice.finish_reason : '');
+      lastRefusal = normalizedResponse.refusal || choice?.message?.refusal;
+      lastToolCalls = normalizedResponse.toolCalls;
+      const extracted = normalizedResponse.text || extractMessageText(choice?.message);
       finalUsage = data.usage;
 
       if (lastToolCalls.length > 0 || choice?.message?.function_call) {
