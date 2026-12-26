@@ -1584,68 +1584,56 @@ app.post('/api/proxy/openai-models', async (req: Request, res: Response) => {
   const startedAt = Date.now();
   let logTarget = '(未填写地址)';
   try {
-    const { baseUrl, apiKey = '' } = req.body ?? {};
+    const { baseUrl, apiKey = '', protocol = 'openai' } = req.body ?? {};
     if (typeof baseUrl !== 'string' || !baseUrl.trim()) {
       res.status(400).json({ error: '请先填写 Base URL' });
       return;
     }
-    const endpoint = normalizeOpenAiModelsEndpoint(baseUrl);
+    const provider = ['openai','responses','gemini','anthropic'].includes(String(protocol))
+      ? String(protocol) : 'openai';
+    const base = baseUrl.trim().replace(/\/+$/,'');
+    const endpoint = provider === 'gemini'
+      ? (base.endsWith('/models') ? base : base.endsWith('/v1beta') ? base + '/models' : base + '/v1beta/models')
+      : provider === 'anthropic'
+        ? (base.endsWith('/models') ? base : base.endsWith('/v1') ? base + '/models' : base + '/v1/models')
+        : normalizeOpenAiModelsEndpoint(base);
     logTarget = safeTargetUrl(endpoint);
-    const upstream = await safeFetch(
-      endpoint,
-      {
-        method: 'GET',
-        headers: createAuthHeaders(String(apiKey || ''), 'bearer'),
-      },
-      15000
-    );
+    const key = String(apiKey || '').trim();
+    const headers: Record<string,string> = provider === 'gemini'
+      ? (key ? { 'x-goog-api-key': key } : {})
+      : provider === 'anthropic'
+        ? { ...(key ? { 'x-api-key': key } : {}), 'anthropic-version': '2023-06-01' }
+        : createAuthHeaders(key, 'bearer');
+    const upstream = await safeFetch(endpoint, { method:'GET', headers }, 15000);
     const buf = await readBufferWithLimit(upstream);
-    const text = buf.toString('utf8');
+    const responseText = buf.toString('utf8');
     if (!upstream.ok) {
-      const errMsg = `拉取模型列表失败 (${upstream.status}): ${text.slice(0, 200)}`;
-      recordApiLog({
-        category: 'openai',
-        action: 'models',
-        method: 'GET',
-        target: logTarget,
-        status: upstream.status,
-        durationMs: Date.now() - startedAt,
-        ok: false,
-        summary: errMsg,
-      });
-      res.status(upstream.status).json({ error: errMsg });
+      const errMsg = `拉取模型列表失败 (${upstream.status}): ${responseText.slice(0, 200)}`;
+      recordApiLog({ category:'openai', action:'models', method:'GET', target:logTarget,
+        status:upstream.status, durationMs:Date.now()-startedAt, ok:false, summary:errMsg });
+      res.status(upstream.status).json({ error:errMsg });
       return;
     }
-    const parsed = JSON.parse(text) as { data?: Array<{ id?: string }> };
-    const models = Array.isArray(parsed.data)
-      ? parsed.data
-          .map((item) => (typeof item?.id === 'string' ? item.id : ''))
-          .filter(Boolean)
-      : [];
-    recordApiLog({
-      category: 'openai',
-      action: 'models',
-      method: 'GET',
-      target: logTarget,
-      status: upstream.status,
-      durationMs: Date.now() - startedAt,
-      ok: true,
-      summary: `已拉取 ${models.length} 个模型`,
-    });
-    res.json({ models, endpoint });
+    const parsed = JSON.parse(responseText) as {
+      data?: Array<{ id?: string }>;
+      models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+    };
+    const models = provider === 'gemini'
+      ? (Array.isArray(parsed.models) ? parsed.models
+          .filter((item) => !Array.isArray(item.supportedGenerationMethods) || item.supportedGenerationMethods.includes('generateContent'))
+          .map((item) => typeof item.name === 'string' ? item.name.replace(/^models\//,'') : '')
+          .filter(Boolean) : [])
+      : (Array.isArray(parsed.data) ? parsed.data
+          .map((item) => typeof item?.id === 'string' ? item.id : '')
+          .filter(Boolean) : []);
+    recordApiLog({ category:'openai', action:'models', method:'GET', target:logTarget,
+      status:upstream.status, durationMs:Date.now()-startedAt, ok:true, summary:`已拉取 ${models.length} 个模型` });
+    res.json({ models, endpoint, protocol:provider });
   } catch (err) {
     const message = err instanceof Error ? err.message : '拉取模型列表失败';
-    recordApiLog({
-      category: 'openai',
-      action: 'models',
-      method: 'GET',
-      target: logTarget,
-      status: 500,
-      durationMs: Date.now() - startedAt,
-      ok: false,
-      summary: message,
-    });
-    res.status(500).json({ error: message });
+    recordApiLog({ category:'openai', action:'models', method:'GET', target:logTarget,
+      status:500, durationMs:Date.now()-startedAt, ok:false, summary:message });
+    res.status(500).json({ error:message });
   }
 });
 
