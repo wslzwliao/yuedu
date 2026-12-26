@@ -23,8 +23,8 @@ import type {
 } from '../types';
 import { applyOutputReplaceRules, stripCustomXmlTags, transformNovelText } from '../lib/textEngine';
 import { DEFAULT_STRIP_TAGS, isNaturalLanguageModel } from '../defaults';
-import { type AuditFilterConfig } from '../lib/auditFilter';
-import { loadAuditFilterConfig, saveAuditFilterConfig, prepareReaderPromptMessages } from '../lib/auditFilterReaderAdapter';
+import { type AuditFilterConfig, type AuditRuleAction } from '../lib/auditFilter';
+import { loadAuditFilterConfig, saveAuditFilterConfig, prepareReaderPromptMessages, parseAuditFilterConfig, serializeAuditFilterConfig } from '../lib/auditFilterReaderAdapter';
 
 export interface ParagraphTarget {
   book: Book;
@@ -747,6 +747,48 @@ export function PromptActionSheet({
                 </label>
               ))}
             </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-[var(--text-secondary)]">规则动作</span>
+              <select
+                value={auditRuleAction}
+                disabled={!auditConfig.enabled}
+                onChange={(e) => {
+                  const action = e.target.value as AuditRuleAction;
+                  setAuditRuleAction(action);
+                  const rules = auditRulesText.split('\\n').map((pattern) => pattern.trim()).filter(Boolean).map((pattern, index) => ({
+                    id: `custom-${index}-${pattern}`, name: pattern, pattern,
+                    kind: 'literal' as const, action, enabled: true, category: 'custom',
+                  }));
+                  const next = { ...auditConfig, rules };
+                  setAuditConfig(next);
+                  saveAuditFilterConfig(next);
+                }}
+                className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-1"
+              >
+                <option value="block">屏蔽</option>
+                <option value="mask">替换</option>
+                <option value="remove">删除</option>
+              </select>
+            </div>
+            <div className="flex flex-wrap gap-3 text-xs text-[var(--text-secondary)]">
+              {([
+                ['json', 'JSON'], ['xml', 'XML'], ['yaml', 'YAML'], ['keyValue', 'KV'],
+              ] as const).map(([key, label]) => (
+                <label key={key} className="flex items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={auditConfig.structure[key]}
+                    disabled={!auditConfig.enabled}
+                    onChange={(e) => {
+                      const next = { ...auditConfig, structure: { ...auditConfig.structure, [key]: e.target.checked } };
+                      setAuditConfig(next);
+                      saveAuditFilterConfig(next);
+                    }}
+                  />
+                  {label} 结构过滤
+                </label>
+              ))}
+            </div>
             <label className="block space-y-1">
               <span className="text-xs text-[var(--text-secondary)]">自定义屏蔽词（每行一条，按普通文本匹配）</span>
               <textarea
@@ -761,7 +803,7 @@ export function PromptActionSheet({
                     name: pattern,
                     pattern,
                     kind: 'literal' as const,
-                    action: 'block' as const,
+                    action: auditRuleAction,
                     enabled: true,
                   }));
                   const next = { ...auditConfig, rules };
@@ -772,6 +814,36 @@ export function PromptActionSheet({
                 className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2 text-xs"
               />
             </label>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={!auditConfig.enabled}
+                onClick={() => {
+                  const source = window.prompt('粘贴审核过滤器 JSON 配置');
+                  if (!source) return;
+                  try {
+                    const next = parseAuditFilterConfig(source);
+                    setAuditConfig(next);
+                    setAuditRulesText(next.rules.map((rule) => rule.pattern).join('\\n'));
+                    setAuditRuleAction(next.rules[0]?.action || 'block');
+                    saveAuditFilterConfig(next);
+                    setAuditSummary('配置导入成功');
+                  } catch (err) {
+                    setAuditSummary(err instanceof Error ? err.message : '配置导入失败');
+                  }
+                }}
+                className="rounded-md border border-[var(--border-hairline)] px-2 py-1 text-xs"
+              >导入配置 JSON</button>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(serializeAuditFilterConfig(auditConfig))
+                    .then(() => setAuditSummary('配置 JSON 已复制'))
+                    .catch(() => setAuditSummary('复制失败，请检查浏览器剪贴板权限'));
+                }}
+                className="rounded-md border border-[var(--border-hairline)] px-2 py-1 text-xs"
+              >复制配置 JSON</button>
+            </div>
             <p className="text-[10px] leading-relaxed text-[var(--text-muted)]">
               隐私值以请求级占位符替换，不改动书籍原文；本版本不会自动把隐私值恢复到生成提示词中。
             </p>
