@@ -408,7 +408,7 @@ export function PromptActionSheet({
   const handleExtractPrompt = useCallback(async (autoEnqueueAfter = false) => {
     setError('');
     if (!openaiConfig.baseUrl.trim() || !openaiConfig.model.trim()) {
-      setError('请先在“配置”中填写 OpenAI 接口 Base URL 和模型名称');
+      setError('请先在“配置”中填写 AI 接口 Base URL 和模型名称');
       return;
     }
     if (compiledMessages.length === 0) {
