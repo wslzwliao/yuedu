@@ -43,6 +43,23 @@ function geminiParts(content:unknown):Record<string,unknown>[] {
   }
   return parts;
 }
+function responsesContent(content:unknown):unknown {
+  if(typeof content==='string')return content;
+  if(!Array.isArray(content))return '';
+  const parts: Record<string,unknown>[] = [];
+  for(const raw of content){
+    if(!raw||typeof raw!=='object')continue;
+    const p=raw as Record<string,unknown>;
+    if(typeof p.text==='string'){parts.push({type:'input_text',text:p.text});continue;}
+    if(p.type==='image_url'&&p.image_url&&typeof p.image_url==='object'){
+      const image=p.image_url as Record<string,unknown>;
+      if(typeof image.url==='string'&&(image.url.startsWith('https://')||image.url.startsWith('http://')||image.url.startsWith('data:image/'))){
+        parts.push({type:'input_image',image_url:image.url,...(typeof image.detail==='string'?{detail:image.detail}:{})});
+      }
+    }
+  }
+  return parts;
+}
 function anthropicContent(content:unknown):unknown {
   if(typeof content==='string')return content;
   if(!Array.isArray(content))return '';
@@ -82,8 +99,8 @@ export function buildProviderRequest(input:ProviderRequestInput):ProviderRequest
         if (message.tool_call_id) inputItems.push({type:'function_call_output',call_id:message.tool_call_id,output:textOf(message.content)});
         continue;
       }
-      const content = typeof message.content === 'string' ? message.content : textOf(message.content);
-      if (content) inputItems.push({role:message.role,content});
+      const content = responsesContent(message.content);
+      if (content && (typeof content === 'string' ? content.length > 0 : Array.isArray(content) && content.length > 0)) inputItems.push({role:message.role,content});
       if (message.role === 'assistant' && Array.isArray(message.tool_calls)) {
         for (const rawCall of message.tool_calls) {
           if (!rawCall || typeof rawCall !== 'object') continue;
