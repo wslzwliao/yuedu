@@ -143,11 +143,6 @@ export function prepareReaderPromptMessages<T extends { role: string; content: u
   });
 
   const proxyChangedMessages = proxyResults.filter((item) => item.changed).length;
-  const proxyHits = proxyResults.reduce(
-    (total, item) => total + (Number(item.sanitizationHits) || 0) + (item.nsfwMasked ? 1 : 0),
-    0,
-  );
-
   const restoreText = (text: string): string => {
     if (typeof text !== 'string' || !config.enabled) return text;
     let restored = text;
@@ -157,7 +152,7 @@ export function prepareReaderPromptMessages<T extends { role: string; content: u
     return restored;
   };
 
-  const summary = `${summarizeAuditStats(result.stats)} · 原版代理替换 ${proxyChangedMessages} 条消息 / ${proxyHits} 处`;
+  const summary = `${summarizeAuditStats(result.stats)} · 原版代理替换 ${proxyChangedMessages} 条消息`;
   return {
     messages: result.value,
     stats: result.stats,
@@ -165,6 +160,5 @@ export function prepareReaderPromptMessages<T extends { role: string; content: u
     summary,
     restoreText,
     proxyChangedMessages,
-    proxyHits,
   };
 }
