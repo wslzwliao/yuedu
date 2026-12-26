@@ -127,7 +127,7 @@ export function PromptActionSheet({
 
   const updateAuditLexicon = (
     key: keyof AuditFilterConfig['lexicon'],
-    patch: { enabled?: boolean; action?: AuditRuleAction }
+    patch: { enabled?: boolean; action?: AuditRuleAction; terms?: string[] }
   ) => {
     const current = auditConfig.lexicon;
     const lexicon = {
@@ -862,6 +862,19 @@ export function PromptActionSheet({
                       />
                     </label>
                   )}
+                  <textarea
+                    rows={2}
+                    value={setting.terms.join('\n')}
+                    disabled={!auditConfig.enabled || !setting.enabled}
+                    onChange={(e) => {
+                      updateAuditLexicon(
+                        key,
+                        { terms: e.target.value.split('\n').map((term) => term.trim()).filter(Boolean) }
+                      );
+                    }}
+                    placeholder={`每行一个${label}词条，可直接编辑词表`}
+                    className="w-full rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 text-[11px]"
+                  />
                 </div>
               ))}
             </div>
