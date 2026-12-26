@@ -1084,7 +1084,7 @@ app.delete('/api/proxy/logs', (req: Request, res: Response) => {
 
 app.post('/api/proxy/openai', async (req: Request, res: Response) => {
   const startedAt = Date.now();
-  const logSource = sanitizeLogSource(req, 'OpenAI调用');
+  const logSource = sanitizeLogSource(req, 'AI模型调用');
   let logTarget = '(未填写地址)';
   let logModel = '';
   let pendingLog: ServerApiLogEntry | null = null;
@@ -1298,7 +1298,7 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       target: logTarget,
       source: logSource,
       model: logModel,
-      summary: `正在请求 OpenAI（${safeMessages.length} 条消息）...`,
+      summary: `正在请求模型接口（${safeMessages.length} 条消息）...`,
       detail: `消息数: ${safeMessages.length} · maxTokens: ${baseMaxTokens} · 温度: ${reqTemperature}${extraParamNote}`,
     });
 
@@ -1365,7 +1365,7 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
         } catch {
           // Keep truncated text
         }
-        const errMsg = `OpenAI 接口报错 (${upstream.status}): ${detail}`;
+        const errMsg = `AI 接口报错 (${upstream.status}): ${detail}`;
         finishApiLog(pendingLog, {
           status: upstream.status,
           durationMs: Date.now() - startedAt,
@@ -1409,7 +1409,7 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
           durationMs: Date.now() - startedAt,
           ok: false,
           outcome: 'error',
-          summary: 'OpenAI 接口返回的不是有效 JSON',
+          summary: 'AI 接口返回的不是有效 JSON',
           detail: `消息数: ${safeMessages.length} · 尝试: ${lastAttempts} 次${extraParamNote}`,
           preview: text.slice(0, 500),
         });
@@ -1552,7 +1552,7 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
     const message = err instanceof Error ? err.message : '请求失败';
     const isAbort = err instanceof Error && err.name === 'AbortError';
     const status = isAbort ? 504 : 500;
-    const summary = isAbort ? 'OpenAI 接口请求超时（60秒）' : message;
+    const summary = isAbort ? 'AI 接口请求超时（60秒）' : message;
     if (pendingLog) {
       finishApiLog(pendingLog, {
         status,
