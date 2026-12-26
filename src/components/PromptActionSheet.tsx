@@ -23,6 +23,7 @@ import type {
 } from '../types';
 import { applyOutputReplaceRules, stripCustomXmlTags, transformNovelText } from '../lib/textEngine';
 import { DEFAULT_STRIP_TAGS, isNaturalLanguageModel } from '../defaults';
+import { loadAuditFilterConfig, saveAuditFilterConfig, sanitizePromptMessages, summarizeAuditStats, type AuditFilterConfig } from '../lib/auditFilter';
 
 export interface ParagraphTarget {
   book: Book;
@@ -115,6 +116,8 @@ export function PromptActionSheet({
   const [readyTargetKey, setReadyTargetKey] = useState<string | null>(null);
   const [llmLoading, setLlmLoading] = useState(false);
   const [error, setError] = useState('');
+  const [auditConfig, setAuditConfig] = useState<AuditFilterConfig>(() => loadAuditFilterConfig());
+  const [auditSummary, setAuditSummary] = useState('');
   const autoExtractKeyRef = useRef<string | null>(null);
 
   const availableCharacters = useMemo(() => {
@@ -360,6 +363,8 @@ export function PromptActionSheet({
     }
     setLlmLoading(true);
     try {
+      const filteredRequest = sanitizePromptMessages(compiledMessages, auditConfig);
+      setAuditSummary(summarizeAuditStats(filteredRequest.stats));
       let parsed = parseLlmPromptOutput('', stripTags);
       let lastErr = '';
       for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -370,7 +375,7 @@ export function PromptActionSheet({
             baseUrl: openaiConfig.baseUrl,
             apiKey: openaiConfig.apiKey,
             model: openaiConfig.model,
-            messages: compiledMessages,
+            messages: filteredRequest.value,
             temperature: openaiConfig.temperature,
             maxTokens: Math.max(openaiConfig.maxTokens || 1600, 1800 + attempt * 600),
             reasoningEffort: openaiConfig.reasoningEffort || '',
@@ -434,6 +439,7 @@ export function PromptActionSheet({
     openaiConfig.reasoningEffort,
     openaiConfig.jsonMode,
     compiledMessages,
+    auditConfig,
     activeScheme,
     aspectOverride,
     replaceRules,
@@ -701,6 +707,49 @@ export function PromptActionSheet({
               </div>
             </div>
           )}
+
+          <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 space-y-2">
+            <div className="flex items-center justify-between gap-3">
+              <label className="flex items-center gap-2 text-xs font-medium">
+                <input
+                  type="checkbox"
+                  checked={auditConfig.enabled}
+                  onChange={(e) => {
+                    const next = { ...auditConfig, enabled: e.target.checked };
+                    setAuditConfig(next);
+                    saveAuditFilterConfig(next);
+                  }}
+                />
+                提示词隐私过滤器
+              </label>
+              <span className="text-[10px] text-[var(--text-muted)]">仅处理发给提炼模型的消息副本</span>
+            </div>
+            <div className="flex flex-wrap gap-3 text-xs text-[var(--text-secondary)]">
+              {([
+                ['email', '邮箱'],
+                ['phone', '电话号码'],
+                ['apiKey', 'API Key'],
+              ] as const).map(([key, label]) => (
+                <label key={key} className="flex items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={auditConfig.privacy[key]}
+                    disabled={!auditConfig.enabled}
+                    onChange={(e) => {
+                      const next = { ...auditConfig, privacy: { ...auditConfig.privacy, [key]: e.target.checked } };
+                      setAuditConfig(next);
+                      saveAuditFilterConfig(next);
+                    }}
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
+            <p className="text-[10px] leading-relaxed text-[var(--text-muted)]">
+              隐私值以请求级占位符替换，不改动书籍原文；本版本不会自动把隐私值恢复到生成提示词中。
+            </p>
+            {auditSummary && <p className="text-[10px] text-[var(--text-secondary)]">{auditSummary}</p>}
+          </div>
 
           {/* LLM Extract button + Preview toggle */}
           <div className="flex items-center justify-between gap-3">
