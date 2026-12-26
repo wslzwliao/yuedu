@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_AUDIT_FILTER_CONFIG,
+  validateCustomRegex,
   type AuditFilterConfig,
   type AuditRule,
   type AuditRuleAction,
@@ -68,15 +69,9 @@ function makeRuleId(): string {
   return `rule-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
-function isValidRegex(pattern: string, flags = 'gi'): boolean {
-  if (!pattern) return true;
-  try {
-    const cleanFlags = (flags || 'gi').replace(/[^gimsuy]/g, '');
-    new RegExp(pattern, cleanFlags);
-    return true;
-  } catch {
-    return false;
-  }
+function checkRegex(pattern: string, flags = 'gi'): { ok: boolean; error?: string } {
+  if (!pattern) return { ok: true };
+  return validateCustomRegex(pattern, flags);
 }
 
 export function AuditFilterPanel() {
@@ -360,20 +355,53 @@ export function AuditFilterPanel() {
 
       {/* Global switches */}
       <div className="p-5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-5">
-        <label className="flex items-center gap-3 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={config.enabled}
-            onChange={(e) => commit({ ...config, enabled: e.target.checked })}
-            className="w-4 h-4 accent-[var(--accent)]"
-          />
-          <div>
-            <span className="text-sm font-medium block">启用发送前审核与隐私过滤</span>
-            <span className="text-xs text-[var(--text-muted)]">
-              关闭后所有 OpenAI 请求将直接发送原始消息，不做脱敏或规则拦截
-            </span>
-          </div>
-        </label>
+        <div className="space-y-3.5">
+          <label className="flex items-center gap-3 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={config.promptSecurityEnabled}
+              onChange={(e) => commit({ ...config, promptSecurityEnabled: e.target.checked })}
+              className="w-4 h-4 accent-[var(--accent)]"
+            />
+            <div>
+              <span className="text-sm font-medium block">启用提示词安全检测（独立开关）</span>
+              <span className="text-xs text-[var(--text-muted)]">
+                仅检查 user / tool / function 消息中的疑似越狱与注入指令，仅隔离命中片段并保留上下文；关闭普通审核后仍可单独启用
+              </span>
+            </div>
+          </label>
+
+          <label className="flex items-center gap-3 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={config.enabled}
+              onChange={(e) => commit({ ...config, enabled: e.target.checked })}
+              className="w-4 h-4 accent-[var(--accent)]"
+            />
+            <div>
+              <span className="text-sm font-medium block">启用发送前审核与隐私过滤</span>
+              <span className="text-xs text-[var(--text-muted)]">
+                默认跳过 system / developer 可信系统提示词；关闭后不再执行词库审核、代理替换或隐私脱敏
+              </span>
+            </div>
+          </label>
+
+          <label className="flex items-center gap-3 cursor-pointer pl-7">
+            <input
+              type="checkbox"
+              checked={config.auditAssistant}
+              disabled={!config.enabled}
+              onChange={(e) => commit({ ...config, auditAssistant: e.target.checked })}
+              className="w-4 h-4 accent-[var(--accent)]"
+            />
+            <div className={config.enabled ? '' : 'opacity-50'}>
+              <span className="text-xs font-medium block">同时审核 assistant 角色消息</span>
+              <span className="text-[11px] text-[var(--text-muted)]">
+                默认关闭，避免误改预设里的助手预填或示例回复
+              </span>
+            </div>
+          </label>
+        </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5 pt-4 border-t border-[var(--border-hairline)]">
           <div className="space-y-2.5">
@@ -706,8 +734,9 @@ export function AuditFilterPanel() {
         ) : (
           <div className="space-y-3">
             {config.rules.map((rule) => {
-              const regexValid =
-                rule.kind !== 'regex' || isValidRegex(rule.pattern, rule.flags);
+              const regexCheck =
+                rule.kind !== 'regex' ? { ok: true } : checkRegex(rule.pattern, rule.flags);
+              const regexValid = regexCheck.ok;
               return (
                 <div
                   key={rule.id}
@@ -789,7 +818,7 @@ export function AuditFilterPanel() {
                   </div>
                   {!regexValid && (
                     <p className="text-[11px] text-[var(--danger)]">
-                      正则表达式语法无效，当前规则会被自动跳过。
+                      {regexCheck.error || '正则表达式语法无效'}，当前规则会被自动跳过。
                     </p>
                   )}
                 </div>

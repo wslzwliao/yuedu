@@ -6,12 +6,14 @@
   "scripts": {
     "dev": "tsx server.ts",
     "build": "vite build",
-    "start": "node server.ts",
+    "start": "node server.ts --prod",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "test:audit-filter": "node scripts/test-audit-filter.mjs",
-    "test:prompt-security": "tsx scripts/test-prompt-security.ts"
+    "test:prompt-security": "tsx scripts/test-prompt-security.ts",
+    "test:core": "tsx scripts/test-core.ts",
+    "test:audit-core": "tsx scripts/test-audit-core.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
@@ -32,7 +34,6 @@
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
-    "autoprefixer": "^10.4.21",
     "esbuild": "^0.28.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",

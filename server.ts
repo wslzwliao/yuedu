@@ -121,6 +121,17 @@ async function validateExternalUrl(rawUrl: string): Promise<URL> {
   return parsed;
 }
 
+const responseTimeouts = new WeakMap<globalThis.Response, () => void>();
+
+function clearResponseTimeout(res: globalThis.Response | null | undefined) {
+  if (!res) return;
+  const cleanup = responseTimeouts.get(res);
+  if (cleanup) {
+    cleanup();
+    responseTimeouts.delete(res);
+  }
+}
+
 async function safeFetch(
   targetUrl: string,
   init: RequestInit,
@@ -141,6 +152,7 @@ async function safeFetch(
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const clearTimer = () => clearTimeout(timer);
     let res: globalThis.Response;
     try {
       res = await fetch(normalized, {
@@ -148,16 +160,19 @@ async function safeFetch(
         redirect: 'manual',
         signal: controller.signal,
       });
-    } finally {
-      clearTimeout(timer);
+    } catch (err) {
+      clearTimer();
+      throw err;
     }
 
     if (res.status >= 300 && res.status < 400) {
       const location = res.headers.get('location');
       if (!location) {
+        clearTimer();
         console.log(`[proxy] <- ${res.status} redirect without location`);
         return res;
       }
+      clearTimer();
       const nextParsed = new URL(location, valid);
       const nextUrl = nextParsed.toString();
       console.log(`[proxy] <- ${res.status} redirect to ${nextParsed.origin}${nextParsed.pathname}`);
@@ -200,6 +215,8 @@ async function safeFetch(
       continue;
     }
     console.log(`[proxy] <- ${res.status} ${res.headers.get('content-type') || ''}`);
+    // Keep timeout active until caller reads the full response body or clears it.
+    responseTimeouts.set(res, clearTimer);
     return res;
   }
 
@@ -216,33 +233,37 @@ async function safeFetch(
 }
 
 async function readBufferWithLimit(res: globalThis.Response): Promise<Buffer> {
-  const declared = Number(res.headers.get('content-length') || '0');
-  if (declared > MAX_RESPONSE_BYTES) {
-    throw new Error('返回内容超过 25MB 大小限制');
-  }
-  const reader = res.body?.getReader();
-  if (!reader) {
-    const ab = await res.arrayBuffer();
-    if (ab.byteLength > MAX_RESPONSE_BYTES) {
+  try {
+    const declared = Number(res.headers.get('content-length') || '0');
+    if (declared > MAX_RESPONSE_BYTES) {
       throw new Error('返回内容超过 25MB 大小限制');
     }
-    return Buffer.from(ab);
-  }
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value) {
-      total += value.byteLength;
-      if (total > MAX_RESPONSE_BYTES) {
-        await reader.cancel();
+    const reader = res.body?.getReader();
+    if (!reader) {
+      const ab = await res.arrayBuffer();
+      if (ab.byteLength > MAX_RESPONSE_BYTES) {
         throw new Error('返回内容超过 25MB 大小限制');
       }
-      chunks.push(value);
+      return Buffer.from(ab);
     }
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > MAX_RESPONSE_BYTES) {
+          await reader.cancel();
+          throw new Error('返回内容超过 25MB 大小限制');
+        }
+        chunks.push(value);
+      }
+    }
+    return Buffer.concat(chunks);
+  } finally {
+    clearResponseTimeout(res);
   }
-  return Buffer.concat(chunks);
 }
 
 function normalizeOpenAiEndpoint(baseUrl: string): string {
@@ -723,6 +744,7 @@ async function runLatentAsyncGeneration(params: {
     45000
   );
   if (mediaRes.status === 404 || mediaRes.status === 400) {
+    clearResponseTimeout(mediaRes);
     mediaRes = await safeFetch(
       `${origin}/api/media/${encodeURIComponent(artworkId)}?size=original`,
       { method: 'GET', headers: authHeaders },
@@ -926,10 +948,26 @@ function finishApiLog(
 const app = express();
 app.use(express.json({ limit: '15mb' }));
 
+const LOGS_API_TOKEN = (process.env.LOGS_API_TOKEN || '').trim();
+const LOGS_INCLUDE_PREVIEW = process.env.LOGS_INCLUDE_PREVIEW === 'true';
+
+function isLogsAuthorized(req: Request): boolean {
+  if (!LOGS_API_TOKEN) return true;
+  const auth = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+  const a = Buffer.from(auth);
+  const b = Buffer.from(LOGS_API_TOKEN);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 app.get('/api/proxy/logs', (req: Request, res: Response) => {
+  if (!isLogsAuthorized(req)) {
+    res.status(401).json({ error: '未授权访问日志接口' });
+    return;
+  }
   const category = typeof req.query.category === 'string' ? req.query.category : 'all';
   const outcome = typeof req.query.outcome === 'string' ? req.query.outcome : 'all';
   const now = Date.now();
+  const includePreview = LOGS_INCLUDE_PREVIEW || ALLOW_LOCAL_PROXY || isLoopbackRequest(req);
   const baseLogs =
     category === 'openai' || category === 'image'
       ? apiLogs.filter((entry) => entry.category === category)
@@ -953,15 +991,26 @@ app.get('/api/proxy/logs', (req: Request, res: Response) => {
     ? baseLogs.filter((entry) => entry.outcome === outcome)
     : baseLogs;
 
-  const enriched = filtered.map((entry) =>
-    entry.outcome === 'pending'
-      ? { ...entry, durationMs: Math.max(0, now - entry.time) }
-      : entry
-  );
+  const enriched = filtered.map((entry) => {
+    const durationMs = entry.outcome === 'pending' ? Math.max(0, now - entry.time) : entry.durationMs;
+    if (includePreview) {
+      return entry.outcome === 'pending' ? { ...entry, durationMs } : entry;
+    }
+    const { preview: _preview, ...safeEntry } = entry;
+    return { ...safeEntry, durationMs };
+  });
   res.json({ logs: enriched, counts });
 });
 
 app.post('/api/proxy/logs/client', (req: Request, res: Response) => {
+  if (!hasSameOrigin(req)) {
+    res.status(403).json({ error: '请求来源校验未通过' });
+    return;
+  }
+  if (!isLogsAuthorized(req)) {
+    res.status(401).json({ error: '未授权写入日志接口' });
+    return;
+  }
   const body = req.body ?? {};
   const category = body.category === 'image' ? 'image' : 'openai';
   const action =
@@ -1000,6 +1049,14 @@ app.post('/api/proxy/logs/client', (req: Request, res: Response) => {
 });
 
 app.delete('/api/proxy/logs', (req: Request, res: Response) => {
+  if (!hasSameOrigin(req)) {
+    res.status(403).json({ error: '请求来源校验未通过' });
+    return;
+  }
+  if (!isLogsAuthorized(req)) {
+    res.status(401).json({ error: '未授权清空日志接口' });
+    return;
+  }
   const category = typeof req.query.category === 'string' ? req.query.category : 'all';
   const outcome = typeof req.query.outcome === 'string' ? req.query.outcome : 'all';
   const validOutcomes = new Set(['pending', 'success', 'refusal', 'empty', 'error', 'timeout']);
@@ -1092,19 +1149,59 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       ...createAuthHeaders(String(apiKey || ''), 'bearer'),
     };
 
+    const ALLOWED_ROLES = new Set(['system', 'developer', 'user', 'assistant', 'tool', 'function']);
+
+    const sanitizeMessageContent = (raw: unknown): string | Array<Record<string, unknown>> | null => {
+      if (typeof raw === 'string') return raw;
+      if (Array.isArray(raw)) {
+        const parts: Array<Record<string, unknown>> = [];
+        for (const item of raw) {
+          if (!item || typeof item !== 'object') continue;
+          const part = item as Record<string, unknown>;
+          if (part.type === 'text' && typeof part.text === 'string') {
+            parts.push({ type: 'text', text: part.text });
+          } else if (part.type === 'image_url' && part.image_url && typeof part.image_url === 'object') {
+            const img = part.image_url as Record<string, unknown>;
+            const url = typeof img.url === 'string' ? img.url.trim() : '';
+            if (url.startsWith('https://') || url.startsWith('http://') || url.startsWith('data:image/')) {
+              parts.push({
+                type: 'image_url',
+                image_url: {
+                  url,
+                  ...(typeof img.detail === 'string' ? { detail: img.detail } : {}),
+                },
+              });
+            }
+          } else if (typeof part.type === 'string' && typeof part.text === 'string') {
+            parts.push({ type: part.type, text: part.text });
+          }
+        }
+        return parts.length > 0 ? parts : null;
+      }
+      return null;
+    };
+
     const safeMessages = messages
-      .filter((m): m is { role: string; content: string } => {
-        return (
-          m &&
-          typeof m === 'object' &&
-          typeof m.role === 'string' &&
-          typeof m.content === 'string'
-        );
+      .map((m): Record<string, unknown> | null => {
+        if (!m || typeof m !== 'object' || typeof m.role !== 'string') return null;
+        const content = sanitizeMessageContent(m.content);
+        if (content === null) return null;
+        const normalizedRole = m.role.toLowerCase();
+        const role = ALLOWED_ROLES.has(normalizedRole) ? normalizedRole : 'user';
+        const out: Record<string, unknown> = { role, content };
+        if (typeof (m as { name?: unknown }).name === 'string' && (m as { name: string }).name.trim()) {
+          out.name = (m as { name: string }).name.trim().slice(0, 64);
+        }
+        if (
+          (role === 'tool' || role === 'function') &&
+          typeof (m as { tool_call_id?: unknown }).tool_call_id === 'string' &&
+          (m as { tool_call_id: string }).tool_call_id.trim()
+        ) {
+          out.tool_call_id = (m as { tool_call_id: string }).tool_call_id.trim().slice(0, 128);
+        }
+        return out;
       })
-      .map((m) => ({
-        role: m.role === 'system' || m.role === 'assistant' ? m.role : 'user',
-        content: m.content,
-      }));
+      .filter((m): m is Record<string, unknown> => m !== null);
 
     if (safeMessages.length === 0) {
       res.status(400).json({ error: '没有有效的对话消息' });
@@ -1531,6 +1628,8 @@ app.post('/api/proxy/test-image', async (req: Request, res: Response) => {
           workerOnline = workers;
           if (workers !== null) statusParts.push(`在线节点 ${workers}`);
           if (queued !== null) statusParts.push(`当前排队 ${queued}`);
+        } else {
+          clearResponseTimeout(statusRes);
         }
       } catch {
         // Non-fatal: still test API key below
@@ -1556,6 +1655,7 @@ app.post('/api/proxy/test-image', async (req: Request, res: Response) => {
         );
         const latencyMs = Date.now() - startedAt;
         if (authRes.status === 401 || authRes.status === 403) {
+          clearResponseTimeout(authRes);
           const hint = 'API 密钥无效或已撤销（请在 Latent 密钥页面重新创建 lat_sk_...）';
           recordApiLog({
             category: 'image',
@@ -1599,6 +1699,7 @@ app.post('/api/proxy/test-image', async (req: Request, res: Response) => {
           return;
         }
 
+        clearResponseTimeout(authRes);
         const extra = statusParts.length > 0 ? ` · ${statusParts.join(' · ')}` : '';
         const noWorkerWarn = workerOnline === 0 ? '（注意：当前无在线工作节点，提交后会排队等待）' : '';
         const hint = `Bearer 密钥验证通过${extra}${noWorkerWarn}`;
@@ -1655,6 +1756,7 @@ app.post('/api/proxy/test-image', async (req: Request, res: Response) => {
     try {
       upstream = await safeFetch(probeUrl, { method: 'OPTIONS', headers }, 12000);
       if (upstream.status === 405 || upstream.status === 501) {
+        clearResponseTimeout(upstream);
         probeMethod = 'HEAD';
         upstream = await safeFetch(probeUrl, { method: 'HEAD', headers }, 12000);
       }
@@ -1680,6 +1782,7 @@ app.post('/api/proxy/test-image', async (req: Request, res: Response) => {
       return;
     }
 
+    clearResponseTimeout(upstream);
     const latencyMs = Date.now() - startedAt;
     const status = upstream.status;
 

@@ -1,13 +1,29 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { FileText, Image as ImageIcon, Library, Plus, SlidersHorizontal, X } from 'lucide-react';
 import { BookshelfView } from './components/BookshelfView';
-import { ConfigView } from './components/ConfigView';
-import { GalleryView } from './components/GalleryView';
-import { ImportModal } from './components/ImportModal';
-import { ImageLightbox } from './components/ImageLightbox';
-import { LogsView } from './components/LogsView';
-import { PromptActionSheet, type ParagraphTarget } from './components/PromptActionSheet';
-import { ReaderView } from './components/ReaderView';
+import type { ParagraphTarget } from './components/PromptActionSheet';
+
+const ConfigView = lazy(() =>
+  import('./components/ConfigView').then((m) => ({ default: m.ConfigView }))
+);
+const GalleryView = lazy(() =>
+  import('./components/GalleryView').then((m) => ({ default: m.GalleryView }))
+);
+const ImportModal = lazy(() =>
+  import('./components/ImportModal').then((m) => ({ default: m.ImportModal }))
+);
+const ImageLightbox = lazy(() =>
+  import('./components/ImageLightbox').then((m) => ({ default: m.ImageLightbox }))
+);
+const LogsView = lazy(() =>
+  import('./components/LogsView').then((m) => ({ default: m.LogsView }))
+);
+const PromptActionSheet = lazy(() =>
+  import('./components/PromptActionSheet').then((m) => ({ default: m.PromptActionSheet }))
+);
+const ReaderView = lazy(() =>
+  import('./components/ReaderView').then((m) => ({ default: m.ReaderView }))
+);
 import {
   DEFAULT_CHARACTERS,
   DEFAULT_ENDPOINTS,
@@ -445,6 +461,7 @@ export default function App() {
       )}
 
       {inImmersiveReader ? (
+        <Suspense fallback={<div className="py-24 text-center text-sm text-[var(--text-muted)]">正在打开阅读器...</div>}>
         <ReaderView
           book={activeBook}
           chapters={activeChapters}
@@ -510,6 +527,7 @@ export default function App() {
           onRetryTask={(taskId) => imageQueue.retryTask(taskId)}
           onGoToShelf={() => setReaderOpen(false)}
         />
+        </Suspense>
       ) : (
         <main className="flex-1">
           {!hydrated ? (
@@ -526,49 +544,53 @@ export default function App() {
               onDeleteBook={(id) => void handleDeleteBook(id)}
               onOpenImport={() => setImportOpen(true)}
             />
-          ) : tab === 'gallery' ? (
-            <GalleryView
-              books={books}
-              characters={characters}
-              illustrations={illustrations}
-              selectedBookId={galleryBookId}
-              onSelectBookId={setGalleryBookId}
-              onOpenLightbox={(ill) => setLightboxIll(ill)}
-              onDeleteIllustrations={(ids) => void handleDeleteIllustrations(ids)}
-              onSetAsCover={(ill) => handleUpdateBook(ill.bookId, { coverDataUrl: ill.imageDataUrl })}
-              onJumpToParagraph={(ill) => void handleJumpFromLightbox(ill)}
-            />
-          ) : tab === 'logs' ? (
-            <LogsView activeQueueCount={runningCount} />
           ) : (
-            <ConfigView
-              section={configSection}
-              onChangeSection={setConfigSection}
-              books={books}
-              activeBookId={activeBookId}
-              endpoints={endpoints}
-              openaiConfig={openaiConfig}
-              presets={presets}
-              schemes={schemes}
-              characters={characters}
-              replaceRules={replaceRules}
-              queueTasks={queueTasks}
-              activePresetId={activePresetId}
-              activeSchemeId={activeSchemeId}
-              activeEndpointId={activeEndpointId}
-              onSetEndpoints={persistEndpoints}
-              onSetOpenaiConfig={persistOpenaiConfig}
-              onSetPresets={persistPresets}
-              onSetSchemes={persistSchemes}
-              onSetCharacters={persistCharacters}
-              onSetReplaceRules={persistReplaceRules}
-              onSetActivePresetId={persistActivePresetId}
-              onSetActiveSchemeId={persistActiveSchemeId}
-              onSetActiveEndpointId={persistActiveEndpointId}
-              onClearFinishedTasks={() => imageQueue.clearFinished()}
-              onRetryTask={(taskId) => imageQueue.retryTask(taskId)}
-              onOpenLogs={() => setTab('logs')}
-            />
+            <Suspense fallback={<div className="py-24 text-center text-sm text-[var(--text-muted)]">正在加载页面...</div>}>
+              {tab === 'gallery' ? (
+                <GalleryView
+                  books={books}
+                  characters={characters}
+                  illustrations={illustrations}
+                  selectedBookId={galleryBookId}
+                  onSelectBookId={setGalleryBookId}
+                  onOpenLightbox={(ill) => setLightboxIll(ill)}
+                  onDeleteIllustrations={(ids) => void handleDeleteIllustrations(ids)}
+                  onSetAsCover={(ill) => handleUpdateBook(ill.bookId, { coverDataUrl: ill.imageDataUrl })}
+                  onJumpToParagraph={(ill) => void handleJumpFromLightbox(ill)}
+                />
+              ) : tab === 'logs' ? (
+                <LogsView activeQueueCount={runningCount} />
+              ) : (
+                <ConfigView
+                  section={configSection}
+                  onChangeSection={setConfigSection}
+                  books={books}
+                  activeBookId={activeBookId}
+                  endpoints={endpoints}
+                  openaiConfig={openaiConfig}
+                  presets={presets}
+                  schemes={schemes}
+                  characters={characters}
+                  replaceRules={replaceRules}
+                  queueTasks={queueTasks}
+                  activePresetId={activePresetId}
+                  activeSchemeId={activeSchemeId}
+                  activeEndpointId={activeEndpointId}
+                  onSetEndpoints={persistEndpoints}
+                  onSetOpenaiConfig={persistOpenaiConfig}
+                  onSetPresets={persistPresets}
+                  onSetSchemes={persistSchemes}
+                  onSetCharacters={persistCharacters}
+                  onSetReplaceRules={persistReplaceRules}
+                  onSetActivePresetId={persistActivePresetId}
+                  onSetActiveSchemeId={persistActiveSchemeId}
+                  onSetActiveEndpointId={persistActiveEndpointId}
+                  onClearFinishedTasks={() => imageQueue.clearFinished()}
+                  onRetryTask={(taskId) => imageQueue.retryTask(taskId)}
+                  onOpenLogs={() => setTab('logs')}
+                />
+              )}
+            </Suspense>
           )}
         </main>
       )}
@@ -602,48 +624,56 @@ export default function App() {
       )}
 
       {/* Modals & Sheets */}
-      <ImportModal
-        open={importOpen}
-        onClose={() => setImportOpen(false)}
-        onImported={(book, chs, assets) => void handleImported(book, chs, assets)}
-      />
+      <Suspense fallback={null}>
+        {importOpen && (
+          <ImportModal
+            open={importOpen}
+            onClose={() => setImportOpen(false)}
+            onImported={(book, chs, assets) => void handleImported(book, chs, assets)}
+          />
+        )}
 
-      <PromptActionSheet
-        target={paragraphTarget}
-        endpoints={endpoints}
-        openaiConfig={openaiConfig}
-        presets={presets}
-        schemes={schemes}
-        characters={characters}
-        replaceRules={replaceRules}
-        defaultPresetId={activePresetId}
-        defaultSchemeId={activeSchemeId}
-        defaultEndpointId={activeEndpointId}
-        onClose={() => setParagraphTarget(null)}
-        onEnqueueImage={(payload) => {
-          imageQueue.enqueue(payload);
-        }}
-        onQuickAddReplaceRule={(pattern, bookId) =>
-          setQuickRuleModal({ pattern: pattern.slice(0, 60), replacement: '', bookId })
-        }
-        onJumpToConfig={() => {
-          setConfigSection('endpoints');
-          setReaderOpen(false);
-          setTab('config');
-        }}
-      />
+        {paragraphTarget && (
+          <PromptActionSheet
+            target={paragraphTarget}
+            endpoints={endpoints}
+            openaiConfig={openaiConfig}
+            presets={presets}
+            schemes={schemes}
+            characters={characters}
+            replaceRules={replaceRules}
+            defaultPresetId={activePresetId}
+            defaultSchemeId={activeSchemeId}
+            defaultEndpointId={activeEndpointId}
+            onClose={() => setParagraphTarget(null)}
+            onEnqueueImage={(payload) => {
+              imageQueue.enqueue(payload);
+            }}
+            onQuickAddReplaceRule={(pattern, bookId) =>
+              setQuickRuleModal({ pattern: pattern.slice(0, 60), replacement: '', bookId })
+            }
+            onJumpToConfig={() => {
+              setConfigSection('endpoints');
+              setReaderOpen(false);
+              setTab('config');
+            }}
+          />
+        )}
 
-      <ImageLightbox
-        illustration={lightboxIll}
-        characters={characters}
-        bookTitle={lightboxBookTitle}
-        onClose={() => setLightboxIll(null)}
-        onRegenerateSame={handleRegenerateSame}
-        onRewritePrompt={(ill) => void handleRewriteFromLightbox(ill)}
-        onJumpToParagraph={(ill) => void handleJumpFromLightbox(ill)}
-        onSetAsCover={(ill) => handleUpdateBook(ill.bookId, { coverDataUrl: ill.imageDataUrl })}
-        onDelete={(id) => void handleDeleteIllustration(id)}
-      />
+        {lightboxIll && (
+          <ImageLightbox
+            illustration={lightboxIll}
+            characters={characters}
+            bookTitle={lightboxBookTitle}
+            onClose={() => setLightboxIll(null)}
+            onRegenerateSame={handleRegenerateSame}
+            onRewritePrompt={(ill) => void handleRewriteFromLightbox(ill)}
+            onJumpToParagraph={(ill) => void handleJumpFromLightbox(ill)}
+            onSetAsCover={(ill) => handleUpdateBook(ill.bookId, { coverDataUrl: ill.imageDataUrl })}
+            onDelete={(id) => void handleDeleteIllustration(id)}
+          />
+        )}
+      </Suspense>
 
       {/* Quick Replace Rule Modal */}
       {quickRuleModal && (

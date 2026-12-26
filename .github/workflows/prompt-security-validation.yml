@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [feat/prompt-injection-security]
+    branches: [main, feat/prompt-injection-security]
 
 permissions:
   contents: read
@@ -16,22 +16,28 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
-          bun-version: latest
+          node-version: 22
 
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: npm install --no-audit --no-fund
 
       - name: TypeScript check
-        run: bun run lint
+        run: npm run lint
+
+      - name: Core unit tests
+        run: npm run test:core
+
+      - name: Audit core and integration tests
+        run: npm run test:audit-core
 
       - name: Prompt security tests
-        run: bun run test:prompt-security
+        run: npm run test:prompt-security
 
       - name: Existing audit filter tests
-        run: bun run test:audit-filter
+        run: npm run test:audit-filter
 
       - name: Production build
-        run: bun run build
+        run: npm run build

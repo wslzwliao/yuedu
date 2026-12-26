@@ -54,6 +54,15 @@ function normalizeConfig(input: Partial<AuditFilterConfig>): AuditFilterConfig {
   return {
     ...DEFAULT_AUDIT_FILTER_CONFIG,
     ...input,
+    enabled: normalizeEnabled(input.enabled, DEFAULT_AUDIT_FILTER_CONFIG.enabled),
+    promptSecurityEnabled: normalizeEnabled(
+      input.promptSecurityEnabled,
+      DEFAULT_AUDIT_FILTER_CONFIG.promptSecurityEnabled,
+    ),
+    auditAssistant: normalizeEnabled(
+      input.auditAssistant,
+      DEFAULT_AUDIT_FILTER_CONFIG.auditAssistant,
+    ),
     contentFilterMode: normalizeMode(input.contentFilterMode, DEFAULT_AUDIT_FILTER_CONFIG.contentFilterMode),
     lexicon: {
       age: {
@@ -148,10 +157,10 @@ export function prepareReaderPromptMessages<T extends { role: string; content: u
   const sessionKey = `reader-audit-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const proxyResults: Array<ReturnType<typeof filterPlainText>> = [];
 
-  // Screen untrusted user/tool content before legacy text proxy and lexicon filtering.
+  // Screen untrusted user/tool/function content independently of config.enabled.
   // System/developer messages are excluded by scanPromptSecurity itself.
   const securityResult = scanPromptSecurity(messages, {
-    enabled: config.enabled,
+    enabled: config.promptSecurityEnabled,
     action: 'isolate',
   });
 
@@ -209,10 +218,14 @@ export function prepareReaderPromptMessages<T extends { role: string; content: u
       : mode === 'both'
         ? `代理+词库叠加（代理替换 ${proxyChangedMessages} 条消息）`
         : '分类词库模式';
-  const securityLabel = securityResult.findings.length
-    ? `提示词安全命中 ${securityResult.findings.length} 处（隔离 ${securityResult.isolatedCount} 条）`
-    : '提示词安全未命中';
-  const summary = `${securityLabel} · ${modeLabel} · ${summarizeAuditStats(result.stats)}`;
+  const securityLabel = !config.promptSecurityEnabled
+    ? '提示词安全已关闭'
+    : securityResult.findings.length
+      ? `提示词安全命中 ${securityResult.findings.length} 处（隔离 ${securityResult.isolatedCount} 条）`
+      : '提示词安全未命中';
+  const summary = config.enabled
+    ? `${securityLabel} · ${modeLabel} · ${summarizeAuditStats(result.stats)}`
+    : `${securityLabel} · 普通审核与隐私过滤已关闭`;
   return {
     messages: result.value,
     stats: result.stats,

@@ -14,6 +14,10 @@ export interface AuditRule {
 }
 export interface AuditFilterConfig {
   enabled: boolean;
+  /** Independent toggle for prompt-injection / jailbreak screening. */
+  promptSecurityEnabled: boolean;
+  /** Whether assistant-role messages are audited (system/developer are always skipped). */
+  auditAssistant: boolean;
   contentFilterMode: ContentFilterMode;
   lexicon: {
     age: { enabled: boolean; action: AuditRuleAction; threshold: number; terms: string[] };
@@ -27,7 +31,7 @@ export interface AuditFilterConfig {
   blockedPlaceholder: string; maskPlaceholder: string; privacyPlaceholder: string;
 }
 export interface AuditStats {
-  scannedMessages: number; changedMessages: number; privacyHits: number;
+  scannedMessages: number; skippedMessages: number; changedMessages: number; privacyHits: number;
   ruleHits: number; blockedHits: number; structuredValues: number;
   ageHits: number; schoolHits: number; occupationHits: number; sensitiveHits: number;
 }
@@ -37,8 +41,15 @@ export interface AuditLedger {
 }
 export interface AuditResult<T> { value: T; stats: AuditStats; ledger: AuditLedger; }
 
+export const MAX_CUSTOM_REGEX_LENGTH = 200;
+export const MAX_REGEX_SCAN_LENGTH = 100_000;
+
+const TRUSTED_ROLES = new Set(['system', 'developer']);
+
 export const DEFAULT_AUDIT_FILTER_CONFIG: AuditFilterConfig = {
   enabled: true,
+  promptSecurityEnabled: true,
+  auditAssistant: false,
   contentFilterMode: 'lexicon',
   lexicon: {
     age: { enabled: true, action: 'block', threshold: 18, terms: [...DEFAULT_AGE_TERMS] },
@@ -54,9 +65,72 @@ export const DEFAULT_AUDIT_FILTER_CONFIG: AuditFilterConfig = {
   privacyPlaceholder: '[隐私信息]',
 };
 
+/**
+ * Validate a user-supplied regex and reject patterns prone to catastrophic backtracking (ReDoS).
+ */
+export function validateCustomRegex(
+  pattern: string,
+  flags = 'gi',
+): { ok: boolean; error?: string; regex?: RegExp } {
+  if (!pattern) return { ok: true };
+  if (pattern.length > MAX_CUSTOM_REGEX_LENGTH) {
+    return {
+      ok: false,
+      error: `正则表达式过长（超过 ${MAX_CUSTOM_REGEX_LENGTH} 个字符）`,
+    };
+  }
+  // Detect nested quantifiers like (a+)+, (\w*)+, (.*a){2,}, (?:[a-z]+)+
+  const nestedQuantifier = /\((?:[^()\\]|\\.)*(?:[+*]|\{\d+,?\d*\})(?:[^()\\]|\\.)*\)\s*(?:[+*]|\{\d+,?\d*\})/;
+  if (nestedQuantifier.test(pattern)) {
+    return {
+      ok: false,
+      error: '检测到嵌套量词（如 (a+)+），可能导致灾难性回溯卡死页面',
+    };
+  }
+  // Detect repeated dot-star/overlapping alternation inside a quantified group like (a|a)+
+  const quantifiedAlternation = /\((?:[^()\\]|\\.)*\|(?:[^()\\]|\\.)*\)\s*(?:[+*]|\{\d+,?\d*\})/;
+  if (quantifiedAlternation.test(pattern)) {
+    const inside = pattern.match(/\(((?:[^()\\]|\\.)*\|(?:[^()\\]|\\.)*)\)\s*(?:[+*]|\{\d+,?\d*\})/);
+    if (inside && inside[1]) {
+      const branches = inside[1].split('|').map((b) => b.trim());
+      const hasWildcard = branches.some((b) => b === '.' || b === '.*' || b === '.+' || b === '\\w+' || b === '\\s+');
+      const hasDuplicate = new Set(branches).size !== branches.length;
+      if (hasWildcard || hasDuplicate) {
+        return {
+          ok: false,
+          error: '检测到高风险分支重复量词（如 (.+|a)+），请简化正则',
+        };
+      }
+    }
+  }
+  // Reject backreferences combined with quantifiers (NP-hard matching)
+  if (/\\[1-9]/.test(pattern) && /(?:[+*]|\{\d+,?\d*\})/.test(pattern)) {
+    return {
+      ok: false,
+      error: '不支持将反向引用与量词组合使用，请简化正则',
+    };
+  }
+  try {
+    const rawFlags = (flags || 'gi').replace(/[^gimsuy]/g, '');
+    const uniqueFlags = Array.from(new Set(rawFlags.split(''))).join('');
+    const finalFlags = uniqueFlags.includes('g') ? uniqueFlags : uniqueFlags + 'g';
+    const regex = new RegExp(pattern, finalFlags);
+    return { ok: true, regex };
+  } catch {
+    return { ok: false, error: '正则表达式语法无效' };
+  }
+}
+
+export function shouldAuditMessageRole(role: string, config: Pick<AuditFilterConfig, 'auditAssistant'>): boolean {
+  const normalized = (role || '').toLowerCase();
+  if (TRUSTED_ROLES.has(normalized)) return false;
+  if (normalized === 'assistant') return config.auditAssistant === true;
+  return true;
+}
+
 function createStats(): AuditStats {
   return {
-    scannedMessages: 0, changedMessages: 0, privacyHits: 0, ruleHits: 0,
+    scannedMessages: 0, skippedMessages: 0, changedMessages: 0, privacyHits: 0, ruleHits: 0,
     blockedHits: 0, structuredValues: 0, ageHits: 0, schoolHits: 0,
     occupationHits: 0, sensitiveHits: 0,
   };
@@ -92,13 +166,18 @@ function applyRules(text: string, config: AuditFilterConfig, stats: AuditStats):
   for (const rule of config.rules) {
     if (!rule.enabled || !rule.pattern) continue;
     let regex: RegExp;
-    try {
-      const rawFlags = (rule.flags || 'gi').replace(/[^gimsuy]/g, '');
-      const flags = Array.from(new Set(rawFlags.split(''))).join('');
-      regex = rule.kind === 'regex'
-        ? new RegExp(rule.pattern, flags.includes('g') ? flags : flags + 'g')
-        : new RegExp(escapeRegExp(rule.pattern), 'gi');
-    } catch { continue; }
+    if (rule.kind === 'regex') {
+      if (result.length > MAX_REGEX_SCAN_LENGTH) continue;
+      const check = validateCustomRegex(rule.pattern, rule.flags);
+      if (!check.ok || !check.regex) continue;
+      regex = check.regex;
+    } else {
+      try {
+        regex = new RegExp(escapeRegExp(rule.pattern), 'gi');
+      } catch {
+        continue;
+      }
+    }
     let hits = 0;
     result = result.replace(regex, (match) => {
       hits += 1;
@@ -284,6 +363,11 @@ export function sanitizePromptMessages<T extends { role: string; content: unknow
   const ledger = createLedger(requestId);
   if (!config.enabled) return { value: messages, stats, ledger };
   const value = messages.map((message) => {
+    // Never mutate trusted system/developer instructions; assistant depends on auditAssistant policy.
+    if (!shouldAuditMessageRole(message.role, config)) {
+      stats.skippedMessages += 1;
+      return message;
+    }
     stats.scannedMessages += 1;
     if (typeof message.content === 'string') return { ...message, content: sanitizeText(message.content, config, ledger, stats) };
     if (Array.isArray(message.content)) {
@@ -336,7 +420,8 @@ export function createPrivacyStreamBuffer(ledger: AuditLedger) {
   };
 }
 export function summarizeAuditStats(stats: AuditStats): string {
-  return '扫描 ' + stats.scannedMessages + ' 条消息 · 修改 ' + stats.changedMessages +
+  const skipped = stats.skippedMessages > 0 ? `（跳过可信/助手 ${stats.skippedMessages} 条）` : '';
+  return '扫描 ' + stats.scannedMessages + ' 条消息' + skipped + ' · 修改 ' + stats.changedMessages +
     ' 条 · 隐私脱敏 ' + stats.privacyHits + ' 处 · 规则命中 ' + stats.ruleHits +
     ' 处 · 结构化字段 ' + stats.structuredValues + ' 处 · 年龄 ' + stats.ageHits +
     ' · 校园 ' + stats.schoolHits + ' · 职业 ' + stats.occupationHits + ' · 敏感词 ' + stats.sensitiveHits;
