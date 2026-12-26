@@ -119,11 +119,43 @@ export function PromptActionSheet({
   const [error, setError] = useState('');
   const [auditConfig, setAuditConfig] = useState<AuditFilterConfig>(() => loadAuditFilterConfig());
   const [auditSummary, setAuditSummary] = useState('');
+  const [auditPreview, setAuditPreview] = useState('');
   const [auditRuleAction, setAuditRuleAction] = useState<AuditRuleAction>(() => loadAuditFilterConfig().rules[0]?.action || 'block');
   const [auditRulesText, setAuditRulesText] = useState(() => loadAuditFilterConfig().rules.map((rule) => rule.pattern).join('\n'));
   const [auditPasteOpen, setAuditPasteOpen] = useState(false);
   const [auditPasteText, setAuditPasteText] = useState('');
   const autoExtractKeyRef = useRef<string | null>(null);
+
+  const updateAuditLexicon = (
+    key: keyof AuditFilterConfig['lexicon'],
+    patch: { enabled?: boolean; action?: AuditRuleAction; terms?: string[] }
+  ) => {
+    const current = auditConfig.lexicon;
+    const lexicon = {
+      age: key === 'age' ? { ...current.age, ...patch } : current.age,
+      school: key === 'school' ? { ...current.school, ...patch } : current.school,
+      occupation: key === 'occupation' ? { ...current.occupation, ...patch } : current.occupation,
+      sensitive: key === 'sensitive' ? { ...current.sensitive, ...patch } : current.sensitive,
+    };
+    const next = { ...auditConfig, lexicon };
+    setAuditConfig(next);
+    saveAuditFilterConfig(next);
+  };
+
+  const applyAuditLexiconPreset = (preset: 'light' | 'standard' | 'strict') => {
+    const current = auditConfig.lexicon;
+    const next = {
+      ...auditConfig,
+      lexicon: {
+        age: { ...current.age, enabled: true, action: 'block' as const },
+        school: { ...current.school, enabled: true, action: preset === 'strict' ? 'block' as const : 'flag' as const },
+        occupation: { ...current.occupation, enabled: true, action: 'flag' as const },
+        sensitive: { ...current.sensitive, enabled: true, action: preset === 'light' ? 'flag' as const : 'block' as const },
+      },
+    };
+    setAuditConfig(next);
+    saveAuditFilterConfig(next);
+  };
 
   useEffect(() => {
     if (!target) return;
@@ -384,7 +416,7 @@ export function PromptActionSheet({
     }
     setLlmLoading(true);
     try {
-      const filteredRequest = prepareReaderPromptMessages(compiledMessages);
+      const filteredRequest = prepareReaderPromptMessages(compiledMessages, auditConfig);
       setAuditSummary(filteredRequest.summary);
       let parsed = parseLlmPromptOutput('', stripTags);
       let lastErr = '';
@@ -409,7 +441,7 @@ export function PromptActionSheet({
           if (attempt === 0 && (res.status >= 500 || lastErr.includes('空'))) continue;
           throw new Error(lastErr);
         }
-        parsed = parseLlmPromptOutput(data.content || '', stripTags);
+        parsed = parseLlmPromptOutput(filteredRequest.restoreText(data.content || ''), stripTags);
         if (parsed.rejectedReason) {
           throw new Error(parsed.rejectedReason);
         }
@@ -785,6 +817,88 @@ export function PromptActionSheet({
                 </label>
               ))}
             </div>
+            <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2.5 space-y-2">
+              <div className="text-xs font-medium">分类词表识别</div>
+              <p className="text-[10px] leading-relaxed text-[var(--text-muted)]">
+                使用年龄、校园、职业和敏感词词表识别正文。标记只统计命中，不改写原文；屏蔽、替换和删除只作用于发给模型的消息副本。
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                <button type="button" disabled={!auditConfig.enabled} onClick={() => applyAuditLexiconPreset('light')} className="rounded-md border border-[var(--border-hairline)] px-2 py-1 text-[10px]">轻度</button>
+                <button type="button" disabled={!auditConfig.enabled} onClick={() => applyAuditLexiconPreset('standard')} className="rounded-md border border-[var(--border-hairline)] px-2 py-1 text-[10px]">标准</button>
+                <button type="button" disabled={!auditConfig.enabled} onClick={() => applyAuditLexiconPreset('strict')} className="rounded-md border border-[var(--border-hairline)] px-2 py-1 text-[10px]">严格</button>
+              </div>
+              {([
+                ['age', '年龄', auditConfig.lexicon.age],
+                ['school', '校园', auditConfig.lexicon.school],
+                ['occupation', '职业', auditConfig.lexicon.occupation],
+                ['sensitive', '敏感词', auditConfig.lexicon.sensitive],
+              ] as const).map(([key, label, setting]) => (
+                <div key={key} className="flex flex-wrap items-center gap-2 text-xs">
+                  <label className="flex min-w-16 items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      checked={setting.enabled}
+                      disabled={!auditConfig.enabled}
+                      onChange={(e) => {
+                        updateAuditLexicon(key, { enabled: e.target.checked });
+                      }}
+                    />
+                    {label}
+                  </label>
+                  <select
+                    value={setting.action}
+                    disabled={!auditConfig.enabled || !setting.enabled}
+                    onChange={(e) => {
+                      updateAuditLexicon(key, { action: e.target.value as AuditRuleAction });
+                    }}
+                    className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 py-1"
+                  >
+                    <option value="flag">仅标记</option>
+                    <option value="block">屏蔽命中词</option>
+                    <option value="mask">替换命中词</option>
+                    <option value="remove">删除命中词</option>
+                  </select>
+                  {key === 'age' && (
+                    <label className="flex items-center gap-1 text-[var(--text-secondary)]">
+                      年龄阈值
+                      <input
+                        type="number"
+                        min={1}
+                        max={99}
+                        value={auditConfig.lexicon.age.threshold}
+                        disabled={!auditConfig.enabled || !setting.enabled}
+                        onChange={(e) => {
+                          const threshold = Math.max(1, Math.min(99, Number(e.target.value) || 18));
+                          const next = {
+                            ...auditConfig,
+                            lexicon: {
+                              ...auditConfig.lexicon,
+                              age: { ...auditConfig.lexicon.age, threshold },
+                            },
+                          };
+                          setAuditConfig(next);
+                          saveAuditFilterConfig(next);
+                        }}
+                        className="w-14 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-1.5 py-1"
+                      />
+                    </label>
+                  )}
+                  <textarea
+                    rows={2}
+                    value={setting.terms.join('\n')}
+                    disabled={!auditConfig.enabled || !setting.enabled}
+                    onChange={(e) => {
+                      updateAuditLexicon(
+                        key,
+                        { terms: e.target.value.split('\n').map((term) => term.trim()).filter(Boolean) }
+                      );
+                    }}
+                    placeholder={`每行一个${label}词条，可直接编辑词表`}
+                    className="w-full rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 text-[11px]"
+                  />
+                </div>
+              ))}
+            </div>
             {hasAdvancedAuditRules ? (
               <p className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-2 text-[11px] text-[var(--text-secondary)] leading-relaxed">
                 当前含 {auditConfig.rules.length} 条逐条/正则规则，为避免覆盖单条设置，请前往「配置 → 审核过滤」进行细项管理。
@@ -809,6 +923,7 @@ export function PromptActionSheet({
                     }}
                     className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-1"
                   >
+                    <option value="flag">仅标记</option>
                     <option value="block">屏蔽</option>
                     <option value="mask">替换</option>
                     <option value="remove">删除</option>
@@ -842,6 +957,21 @@ export function PromptActionSheet({
               </>
             )}
             <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={!auditConfig.enabled}
+                onClick={() => {
+                  const preview = prepareReaderPromptMessages(compiledMessages, auditConfig);
+                  setAuditSummary(preview.summary);
+                  setAuditPreview(preview.messages.map((message) => {
+                    const body = typeof message.content === 'string'
+                      ? message.content
+                      : JSON.stringify(message.content, null, 2);
+                    return `[${message.role}]\n${body || ''}`;
+                  }).join('\n\n'));
+                }}
+                className="rounded-md border border-[var(--border-hairline)] px-2 py-1 text-xs"
+              >预览过滤结果</button>
               <button
                 type="button"
                 disabled={!auditConfig.enabled}
@@ -901,6 +1031,9 @@ export function PromptActionSheet({
               完整逐条规则、正则、占位符与测试台可在「配置 → 审核过滤」中管理。仅处理消息副本，不改动书籍原文；隐私值不会自动恢复到模型输出。
             </p>
             {auditSummary && <p className="text-[10px] text-[var(--text-secondary)]">{auditSummary}</p>}
+            {auditPreview && (
+              <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 text-[10px] leading-relaxed">{auditPreview}</pre>
+            )}
           </div>
 
           {/* LLM Extract button + Preview toggle */}

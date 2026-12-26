@@ -10,8 +10,6 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_AUDIT_FILTER_CONFIG,
-  sanitizePromptMessages,
-  summarizeAuditStats,
   type AuditFilterConfig,
   type AuditRule,
   type AuditRuleAction,
@@ -22,6 +20,7 @@ import {
   parseAuditFilterConfig,
   saveAuditFilterConfig,
   serializeAuditFilterConfig,
+  prepareReaderPromptMessages,
 } from '../lib/auditFilterReaderAdapter';
 
 function makeRuleId(): string {
@@ -151,11 +150,11 @@ export function AuditFilterPanel() {
   };
 
   const testPreview = useMemo(() => {
-    const res = sanitizePromptMessages([{ role: 'user', content: testInput }], config, 'preview');
-    const first = res.value[0];
+    const res = prepareReaderPromptMessages([{ role: 'user', content: testInput }], config);
+    const first = res.messages[0];
     return {
       output: typeof first?.content === 'string' ? first.content : '',
-      summary: summarizeAuditStats(res.stats),
+      summary: res.summary,
       stats: res.stats,
     };
   }, [config, testInput]);

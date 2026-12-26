@@ -342,7 +342,7 @@ class ImageQueueManager {
         if (!res.ok) {
           throw new Error(data.error || `提炼提示词失败 (${res.status})`);
         }
-        return (data.content || '').trim();
+        return filtered.restoreText((data.content || '').trim());
       };
 
       let rawOutput = '';
