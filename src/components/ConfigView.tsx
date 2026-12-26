@@ -329,7 +329,7 @@ export function ConfigView(props: ConfigViewProps) {
       if (memoryContext.trim()) {
         messages.push({
           role: 'system',
-          content: '【本书角色连续性记忆】\\n' + memoryContext + '\\n请结合本次正文判断是否有明确变化；不得凭空覆盖既有设定。',
+          content: '【本书角色连续性记忆】\n' + memoryContext + '\n请结合本次正文判断是否有明确变化；不得凭空覆盖既有设定。',
         });
       }
 
