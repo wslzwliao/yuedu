@@ -162,6 +162,20 @@ function applyAgeLexicon(text: string, config: AuditFilterConfig, stats: AuditSt
   return result;
 }
 
+function sanitizeAgeFieldScalar(value: string, config: AuditFilterConfig, stats: AuditStats): string | null {
+  const setting = config.lexicon.age;
+  if (!setting.enabled) return null;
+  const match = value.match(/^(\s*)(['"]?)(\d{1,3}|[零〇一二两三四五六七八九十]{1,3})(?:\s*(?:周?岁|岁半|years?\s*old|yo))?\2(\s*)$/iu);
+  if (!match) return null;
+  const age = parseAgeNumber(match[3]);
+  if (!Number.isFinite(age) || age <= 0 || age >= setting.threshold) return null;
+  stats.ageHits += 1;
+  if (setting.action === 'block') stats.blockedHits += 1;
+  if (setting.action === 'flag') return value;
+  if (setting.action === 'remove') return '';
+  return match[1] + match[2] + (setting.action === 'mask' ? config.maskPlaceholder : config.blockedPlaceholder) + match[2] + match[4];
+}
+
 function applyLexicons(text: string, config: AuditFilterConfig, stats: AuditStats): string {
   let result = applyAgeLexicon(text, config, stats);
   if (config.lexicon.school.enabled) {
@@ -233,6 +247,11 @@ function sanitizeYamlAndKeyValue(text: string, config: AuditFilterConfig, ledger
     const match = yaml || kv;
     if (!match || !match[2]) return line;
     const value = match[2];
+    const keyName = match[1].replace(/^\s*(?:-\s*)?/, '').replace(/[:=]\s*$/, '').replace(/^['"]|['"]$/g, '').trim();
+    if (/^(?:真实)?(?:年龄|年纪|岁数|芳龄|age)$/i.test(keyName)) {
+      const ageValue = sanitizeAgeFieldScalar(value, config, stats);
+      if (ageValue !== null) return match[1] + ageValue;
+    }
     const quote = value.match(/^(['"])([\s\S]*)\1$/);
     const nextValue = quote ? quote[1] + sanitizeScalar(quote[2], config, ledger, stats) + quote[1] : sanitizeScalar(value, config, ledger, stats);
     return match[1] + nextValue;
