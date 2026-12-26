@@ -176,7 +176,7 @@ export function ApiLogsPanel({ compact = false, onCountsChange }: ApiLogsPanelPr
   const handleCopy = async (entry: ApiLogEntry) => {
     const meta = OUTCOME_META[entry.outcome || (entry.ok ? 'success' : 'error')];
     const text = [
-      `[${formatTime(entry.time)}] [${meta.label}] ${entry.category === 'image' ? '生图 API' : 'OpenAI API'} · ${ACTION_LABELS[entry.action]}`,
+      `[${formatTime(entry.time)}] [${meta.label}] ${entry.category === 'image' ? '生图 API' : 'AI API'} · ${ACTION_LABELS[entry.action]}`,
       entry.source ? `来源: ${entry.source}` : '',
       `${entry.method} ${entry.target} -> ${entry.outcome === 'pending' ? '请求中' : entry.status > 0 ? `HTTP ${entry.status}` : '网络错误'} (${formatDuration(entry.durationMs)})`,
       entry.model ? `模型: ${entry.model}` : '',
@@ -206,7 +206,7 @@ export function ApiLogsPanel({ compact = false, onCountsChange }: ApiLogsPanelPr
           {(
             [
               { id: 'all', label: '全部' },
-              { id: 'openai', label: 'OpenAI' },
+              { id: 'openai', label: 'AI 接口' },
               { id: 'image', label: '生图' },
             ] as const
           ).map((tab) => {
