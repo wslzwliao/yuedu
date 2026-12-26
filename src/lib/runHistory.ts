@@ -43,3 +43,7 @@ export function createRunRecord(history:ReaderRunHistory,input:Omit<ReaderRunRec
 export function finishRunRecord(history:ReaderRunHistory,id:string,result:Pick<ReaderRunRecord,'status'>&Partial<Pick<ReaderRunRecord,'error'|'outputPreview'|'attempts'>>):ReaderRunHistory {
   const now=Date.now();return {...history,records:history.records.map(r=>r.id!==id?r:{...r,...result,finishedAt:now,durationMs:Math.max(0,now-r.startedAt)})};
 }
+
+export function clearRunHistory(): void {
+  if (typeof localStorage !== 'undefined') localStorage.removeItem(KEY);
+}
