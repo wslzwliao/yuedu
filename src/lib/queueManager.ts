@@ -17,7 +17,9 @@ import {
   parseCharacterUpdatesFromRaw,
   type ExtractedCharacterDraft,
 } from './characterExtractor';
-import { saveIllustration } from './db';
+import { saveIllustration, loadCharacterMemory, saveCharacterMemory } from './db';
+import { recallCharacterMemories, renderCharacterMemoryContext, upsertCharacterMemory } from './characterMemory';
+import { createRunRecord, finishRunRecord, loadRunHistory, saveRunHistory } from './runHistory';
 import { compressImageDataUrl } from './imageCompress';
 import {
   buildCharCaptionsInstruction,
@@ -242,6 +244,14 @@ class ImageQueueManager {
       return;
     }
 
+    let extractionRunId: string | undefined;
+    const runStart = createRunRecord(loadRunHistory(), {
+      kind: 'illustration-prompt', bookId: book.id, chapterId: chapter.id,
+      model: openaiConfig.model, endpoint: openaiConfig.baseUrl, inputPreview: rawSelection,
+    });
+    extractionRunId = runStart.record.id;
+    saveRunHistory(runStart.history);
+
     try {
       // Expand context window to ~3 pages around the selected paragraph (unless already covered by selection)
       const beforeLimit = Math.max(openaiConfig.contextBefore, 8);
@@ -281,6 +291,10 @@ class ImageQueueManager {
         activeCharacters,
         book.id
       );
+      const memoryStore = await loadCharacterMemory();
+      const memoryContext = renderCharacterMemoryContext(
+        recallCharacterMemories(memoryStore, book.id, chapter.index, 20)
+      );
       const promptMode: PromptMode =
         scheme.preferredPromptMode ||
         (isNaturalLanguageModel(scheme.model) ? 'natural' : openaiConfig.promptMode);
@@ -296,6 +310,13 @@ class ImageQueueManager {
 
       if (compiledMessages.length === 0) {
         throw new Error('当前提示词预设没有启用的内容块');
+      }
+
+      if (memoryContext.trim()) {
+        compiledMessages.push({
+          role: 'system',
+          content: '【本书角色连续性记忆】\n' + memoryContext + '\n请保持角色外观、经历和当前状态连续；如正文明确更新，以正文为准。',
+        });
       }
 
       const charSlotGuide = buildCharCaptionsInstruction(scheme.model);
@@ -402,6 +423,30 @@ class ImageQueueManager {
       const charDrafts = parseCharacterUpdatesFromRaw(rawOutput, scopedCharacters);
       const syncedCharIds =
         charDrafts.length > 0 ? this.characterUpdatesHandler(book.id, charDrafts) : [];
+      if (charDrafts.length > 0) {
+        let nextMemory = await loadCharacterMemory();
+        const refreshedCharacters = this.charactersProvider();
+        charDrafts.forEach((draft, index) => {
+          const name = draft.name.trim().toLowerCase();
+          const matched = refreshedCharacters.find((c) =>
+            c.id === draft.matchedExistingId ||
+            c.name.trim().toLowerCase() === name ||
+            c.aliases.some((alias) => alias.trim().toLowerCase() === name)
+          );
+          const character: CharacterCard = matched || {
+            id: draft.matchedExistingId || syncedCharIds[index] || 'memory-character-' + book.id + '-' + index,
+            name: draft.name, aliases: draft.aliases, appearanceTags: draft.appearanceTags,
+            bookId: book.id, note: draft.note,
+          };
+          nextMemory = upsertCharacterMemory(nextMemory, {
+            bookId: book.id, character, chapterId: chapter.id, chapterIndex: chapter.index,
+            source: 'extraction',
+            changes: { appearance: draft.appearanceTags, ...(draft.note ? { history: draft.note } : {}) },
+            summary: '从正文提取或更新角色设定',
+          });
+        });
+        await saveCharacterMemory(nextMemory);
+      }
       const finalCharIds = Array.from(
         new Set([...matchedChars.map((c) => c.id), ...syncedCharIds])
       );
@@ -446,11 +491,13 @@ class ImageQueueManager {
       task.status = 'queued';
 
       this.extractInputs.delete(task.id);
+      if (extractionRunId) saveRunHistory(finishRunRecord(loadRunHistory(), extractionRunId, { status: 'success', outputPreview: rawOutput, attempts: 1 }));
       this.emit();
       this.pump();
     } catch (err) {
       task.status = 'error';
       task.error = err instanceof Error ? err.message : '提炼提示词失败';
+      if (extractionRunId) saveRunHistory(finishRunRecord(loadRunHistory(), extractionRunId, { status: 'error', error: task.error, attempts: 1 }));
       this.emit();
     }
   }
@@ -517,6 +564,11 @@ class ImageQueueManager {
     task.status = 'running';
     const currentCount = this.activePerEndpoint.get(endpoint.id) || 0;
     this.activePerEndpoint.set(endpoint.id, currentCount + 1);
+    const imageRun = createRunRecord(loadRunHistory(), {
+      kind: 'image-generation', bookId: task.bookId, chapterId: task.chapterId,
+      model: task.model, endpoint: endpoint.url, inputPreview: task.positivePrompt,
+    });
+    saveRunHistory(imageRun.history);
     this.emit();
 
     try {
@@ -599,10 +651,12 @@ class ImageQueueManager {
       await saveIllustration(illustration);
       task.status = 'done';
       task.resultId = illustration.id;
+      saveRunHistory(finishRunRecord(loadRunHistory(), imageRun.record.id, { status: 'success', outputPreview: 'illustration:' + illustration.id, attempts: 1 }));
       this.emit(illustration);
     } catch (err) {
       task.status = 'error';
       task.error = err instanceof Error ? err.message : '未知生图错误';
+      saveRunHistory(finishRunRecord(loadRunHistory(), imageRun.record.id, { status: 'error', error: task.error, attempts: 1 }));
       this.emit();
     } finally {
       const updated = Math.max(0, (this.activePerEndpoint.get(endpoint.id) || 1) - 1);
