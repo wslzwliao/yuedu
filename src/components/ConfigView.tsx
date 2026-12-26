@@ -2142,6 +2142,7 @@ export function ConfigView(props: ConfigViewProps) {
             ) : (
               <div className="space-y-3">{scopedChars.map(renderCharacterCard)}</div>
             )}
+            {activeCharBook && <CharacterMemoryPanel bookId={activeCharBook.id} />}
           </div>
         );
       })()}
