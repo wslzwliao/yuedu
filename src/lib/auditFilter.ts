@@ -3,7 +3,7 @@
  * This module has no browser, storage, or reader dependencies.
  * Privacy restoration is explicit and request-scoped. Content blocks are never reversible.
  */
-export type AuditRuleAction = 'mask' | 'remove' | 'block';
+export type AuditRuleAction = 'mask' | 'remove' | 'block' | 'flag';
 export type AuditRuleKind = 'literal' | 'regex';
 export interface AuditRule {
   id: string; name: string; pattern: string; flags?: string;
@@ -18,7 +18,7 @@ export interface AuditFilterConfig {
 }
 export interface AuditStats {
   scannedMessages: number; changedMessages: number; privacyHits: number;
-  ruleHits: number; blockedHits: number; structuredValues: number;
+  ruleHits: number; blockedHits: number; structuredValues: number;\n  ageHits: number; schoolHits: number; occupationHits: number; sensitiveHits: number;
 }
 export interface AuditLedger {
   requestId: string;
@@ -36,8 +36,8 @@ export const DEFAULT_AUDIT_FILTER_CONFIG: AuditFilterConfig = {
   privacyPlaceholder: '[隐私信息]',
 };
 
-function createStats(): AuditStats {
-  return { scannedMessages: 0, changedMessages: 0, privacyHits: 0, ruleHits: 0, blockedHits: 0, structuredValues: 0 };
+import { DEFAULT_AGE_TERMS, DEFAULT_SCHOOL_TERMS, DEFAULT_OCCUPATION_TERMS, DEFAULT_SENSITIVE_TERMS } from './auditFilterLexicon';\n\nfunction createStats(): AuditStats {
+  return { scannedMessages: 0, changedMessages: 0, privacyHits: 0, ruleHits: 0, blockedHits: 0, structuredValues: 0, ageHits: 0, schoolHits: 0, occupationHits: 0, sensitiveHits: 0 };
 }
 function createLedger(requestId: string): AuditLedger { return { requestId, entries: [] }; }
 function makeToken(index: number): string { return '[[YUE_DU_PRIVATE_' + index + '_END]]'; }
@@ -88,9 +88,74 @@ function applyRules(text: string, config: AuditFilterConfig, stats: AuditStats):
   }
   return result;
 }
+function parseAgeNumber(raw: string): number {
+  const token = String(raw || '').trim();
+  if (/^\\d+$/.test(token)) return Number(token);
+  const digits: Record<string, number> = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+  if (token === '十') return 10;
+  if (token.length === 1 && digits[token] !== undefined) return digits[token];
+  if (token.length === 2 && token[0] === '十' && digits[token[1]] !== undefined) return 10 + digits[token[1]];
+  if (token.length === 2 && token[1] === '十' && digits[token[0]] !== undefined) return digits[token[0]] * 10;
+  if (token.length === 3 && token[1] === '十' && digits[token[0]] !== undefined && digits[token[2]] !== undefined) return digits[token[0]] * 10 + digits[token[2]];
+  return Number.NaN;
+}
+
+function applyLexiconAction(match: string, action: AuditRuleAction, config: AuditFilterConfig): string {
+  if (action === 'flag') return match;
+  if (action === 'remove') return '';
+  return action === 'mask' ? config.maskPlaceholder : config.blockedPlaceholder;
+}
+
+function applyTermLexicon(
+  text: string,
+  terms: readonly string[],
+  action: AuditRuleAction,
+  category: 'age' | 'school' | 'occupation' | 'sensitive',
+  config: AuditFilterConfig,
+  stats: AuditStats,
+): string {
+  if (!terms.length) return text;
+  const sorted = [...terms].sort((a, b) => b.length - a.length);
+  const regex = new RegExp(sorted.map(escapeRegExp).join('|'), 'giu');
+  return text.replace(regex, (match) => {
+    stats[category + 'Hits'] += 1;
+    if (action === 'block') stats.blockedHits += 1;
+    return applyLexiconAction(match, action, config);
+  });
+}
+
+function applyAgeLexicon(text: string, config: AuditFilterConfig, stats: AuditStats): string {
+  const setting = config.lexicon.age;
+  if (!setting.enabled) return text;
+  let result = applyTermLexicon(text, DEFAULT_AGE_TERMS, setting.action, 'age', config, stats);
+  const agePattern = /(\\d{1,3}|[零〇一二两三四五六七八九十]{1,3})\\s*(?:周?岁|岁半|years?\\s*old|yo)/giu;
+  result = result.replace(agePattern, (match, raw: string) => {
+    const age = parseAgeNumber(raw);
+    if (!Number.isFinite(age) || age <= 0 || age >= setting.threshold) return match;
+    stats.ageHits += 1;
+    if (setting.action === 'block') stats.blockedHits += 1;
+    return applyLexiconAction(match, setting.action, config);
+  });
+  return result;
+}
+
+function applyLexicons(text: string, config: AuditFilterConfig, stats: AuditStats): string {
+  let result = applyAgeLexicon(text, config, stats);
+  if (config.lexicon.school.enabled) {
+    result = applyTermLexicon(result, DEFAULT_SCHOOL_TERMS, config.lexicon.school.action, 'school', config, stats);
+  }
+  if (config.lexicon.occupation.enabled) {
+    result = applyTermLexicon(result, DEFAULT_OCCUPATION_TERMS, config.lexicon.occupation.action, 'occupation', config, stats);
+  }
+  if (config.lexicon.sensitive.enabled) {
+    result = applyTermLexicon(result, DEFAULT_SENSITIVE_TERMS, config.lexicon.sensitive.action, 'sensitive', config, stats);
+  }
+  return result;
+}
+
 function sanitizeScalar(value: string, config: AuditFilterConfig, ledger: AuditLedger, stats: AuditStats): string {
   const before = value;
-  const filtered = applyRules(redactPrivacy(value, config, ledger, stats), config, stats);
+  const filtered = applyRules(applyLexicons(redactPrivacy(value, config, ledger, stats), config, stats), config, stats);
   if (filtered !== before) stats.structuredValues += 1;
   return filtered;
 }
@@ -210,5 +275,5 @@ export function createPrivacyStreamBuffer(ledger: AuditLedger) {
 export function summarizeAuditStats(stats: AuditStats): string {
   return '扫描 ' + stats.scannedMessages + ' 条消息 · 修改 ' + stats.changedMessages +
     ' 条 · 隐私脱敏 ' + stats.privacyHits + ' 处 · 规则命中 ' + stats.ruleHits +
-    ' 处 · 结构化字段 ' + stats.structuredValues + ' 处';
+    ' 处 · 结构化字段 ' + stats.structuredValues + ' 处 · 年龄 ' + stats.ageHits + ' · 校园 ' + stats.schoolHits + ' · 职业 ' + stats.occupationHits + ' · 敏感词 ' + stats.sensitiveHits;
 }
