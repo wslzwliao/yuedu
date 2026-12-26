@@ -30,7 +30,7 @@ export function LogsView({ activeQueueCount }: LogsViewProps) {
             接口日志
           </h1>
           <p className="text-xs sm:text-sm text-[var(--text-secondary)] mt-1">
-            实时记录所有生图与 OpenAI 请求（进行中、成功、破限失败/拒答、空回、超时与错误），密钥不会记录
+            实时记录所有生图与 AI 模型请求（进行中、成功、破限失败/拒答、空回、超时与错误），密钥不会记录
           </p>
         </div>
 
