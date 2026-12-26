@@ -76,9 +76,17 @@ export interface Chapter {
   blocks?: ChapterBlock[];
 }
 
+export interface CharCaptionItem {
+  caption: string;
+  negative?: string;
+  center?: { x: number; y: number };
+  name?: string;
+}
+
 export interface IllustrationRecipe {
   positivePrompt: string;
   negativePrompt: string;
+  charCaptions?: CharCaptionItem[];
   rawSelection: string;
   contextSnippet?: string;
   model: string;
@@ -127,6 +135,8 @@ export interface OpenAiConfig {
   contextBefore: number;
   contextAfter: number;
   promptMode: PromptMode;
+  customStripTags?: string;
+  maxChapterChars?: number;
 }
 
 export interface PromptBlock {
@@ -137,6 +147,7 @@ export interface PromptBlock {
   enabled: boolean;
   modeFilter: 'all' | PromptMode;
   isSystemNote?: boolean;
+  source?: 'native' | 'sillytavern';
 }
 
 export interface PromptPreset {
@@ -144,6 +155,7 @@ export interface PromptPreset {
   name: string;
   description: string;
   blocks: PromptBlock[];
+  stPlacement?: 'before' | 'after';
 }
 
 export interface ImageScheme {
@@ -223,6 +235,7 @@ export interface QueueTask {
   characterIds: string[];
   positivePrompt: string;
   negativePrompt: string;
+  charCaptions?: CharCaptionItem[];
   schemeName: string;
   model: string;
   sampler: string;

@@ -6,6 +6,7 @@ import {
   ArrowUp,
   BookOpen,
   Check,
+  ChevronDown,
   ChevronRight,
   Copy,
   Download,
@@ -16,8 +17,14 @@ import {
   Trash2,
   Upload,
   Users,
+  X,
 } from 'lucide-react';
-import { IMAGE_MODEL_PRESETS, isNaturalLanguageModel } from '../defaults';
+import {
+  DEFAULT_MAX_CHAPTER_CHARS,
+  DEFAULT_STRIP_TAGS,
+  IMAGE_MODEL_PRESETS,
+  isNaturalLanguageModel,
+} from '../defaults';
 import {
   buildCharacterExtractionMessages,
   parseExtractedCharacters,
@@ -25,8 +32,16 @@ import {
 } from '../lib/characterExtractor';
 import { getChaptersByBook } from '../lib/db';
 import {
+  buildPresetFromSillyTavernSelection,
+  isSillyTavernPresetJson,
+  parseSillyTavernPreset,
+  type SillyTavernImportPreview,
+} from '../lib/sillyTavernPreset';
+import {
   applyOutputReplaceRules,
   applyReplaceRules,
+  parseStripTagList,
+  stripCustomXmlTags,
   transformNovelText,
   type ReplaceRuleScope,
 } from '../lib/textEngine';
@@ -134,9 +149,20 @@ export function ConfigView(props: ConfigViewProps) {
   const [fetchedModels, setFetchedModels] = useState<string[]>([]);
   const [statusMessage, setStatusMessage] = useState('');
   const [editingPresetId, setEditingPresetId] = useState(activePresetId || presets[0]?.id || '');
-  const [ruleTestInput, setRuleTestInput] = useState('这是一个【广告示例】静静地站著的测试句子。');
+  const [ruleTestInput, setRuleTestInput] = useState(
+    '这是一个<ta_plan>计划块</ta_plan>【广告示例】静静地站著的测试句子。'
+  );
   const [ruleTestBookId, setRuleTestBookId] = useState('');
   const [ruleTestScope, setRuleTestScope] = useState<ReplaceRuleScope>('promptInput');
+
+  // SillyTavern preset import preview & collapsible section state
+  const [stImportPreview, setStImportPreview] = useState<SillyTavernImportPreview | null>(null);
+  const [stPresetName, setStPresetName] = useState('');
+  const [stSelectedIds, setStSelectedIds] = useState<Set<string>>(new Set());
+  const [stCleanMacros, setStCleanMacros] = useState(true);
+  const [stAppendProtocol, setStAppendProtocol] = useState(true);
+  const [stImportMode, setStImportMode] = useState<'merge' | 'new'>('merge');
+  const [stPanelExpanded, setStPanelExpanded] = useState(false);
 
   // Endpoint test probe state
   const [endpointTests, setEndpointTests] = useState<
@@ -372,15 +398,34 @@ export function ConfigView(props: ConfigViewProps) {
   const handleImportPresets = async (file: File) => {
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text) as { presets?: PromptPreset[] } | PromptPreset[] | PromptPreset;
-      const incoming = Array.isArray(parsed)
-        ? parsed
-        : 'presets' in parsed && Array.isArray(parsed.presets)
-          ? parsed.presets
-          : 'blocks' in parsed && Array.isArray(parsed.blocks)
-            ? [parsed]
+      const parsed = JSON.parse(text) as unknown;
+
+      // Detect SillyTavern preset JSON and open entry selection preview modal
+      if (isSillyTavernPresetJson(parsed)) {
+        const preview = parseSillyTavernPreset(parsed, file.name.replace(/\.json$/i, ''));
+        if (preview.items.length === 0) {
+          throw new Error('酒馆预设中没有可导入的条目');
+        }
+        setStImportPreview(preview);
+        setStPresetName(preview.presetName);
+        setStSelectedIds(
+          new Set(preview.items.filter((i) => i.defaultSelected).map((i) => i.identifier))
+        );
+        setStCleanMacros(true);
+        setStAppendProtocol(true);
+        setStImportMode(activePreset ? 'merge' : 'new');
+        return;
+      }
+
+      const native = parsed as { presets?: PromptPreset[] } | PromptPreset[] | PromptPreset;
+      const incoming = Array.isArray(native)
+        ? native
+        : native && typeof native === 'object' && 'presets' in native && Array.isArray(native.presets)
+          ? native.presets
+          : native && typeof native === 'object' && 'blocks' in native && Array.isArray(native.blocks)
+            ? [native]
             : [];
-      if (incoming.length === 0) throw new Error('JSON 中未找到有效预设');
+      if (incoming.length === 0) throw new Error('JSON 中未找到有效预设（支持本应用或酒馆预设格式）');
       const normalized = incoming.map((p) => ({
         ...p,
         id: makeId('preset'),
@@ -392,6 +437,42 @@ export function ConfigView(props: ConfigViewProps) {
     } catch (err) {
       notify(err instanceof Error ? err.message : '导入预设失败');
     }
+  };
+
+  const handleConfirmSillyTavernImport = () => {
+    if (!stImportPreview) return;
+    const isMerge = stImportMode === 'merge' && Boolean(activePreset);
+    const created = buildPresetFromSillyTavernSelection({
+      name: stPresetName,
+      items: stImportPreview.items,
+      selectedIdentifiers: stSelectedIds,
+      cleanMacros: stCleanMacros,
+      appendProtocolBlocks: isMerge ? false : stAppendProtocol,
+      makeId,
+    });
+    const stOnlyBlocks = created.blocks.filter((b) => b.source === 'sillytavern');
+    if (stOnlyBlocks.length === 0) {
+      notify('请至少勾选一条非空预设条目');
+      return;
+    }
+
+    if (isMerge && activePreset) {
+      updatePreset(activePreset.id, (p) => ({
+        ...p,
+        stPlacement: p.stPlacement || 'before',
+        blocks: [...stOnlyBlocks, ...p.blocks],
+      }));
+      setStImportPreview(null);
+      setStPanelExpanded(false);
+      notify(`已将 ${stOnlyBlocks.length} 条酒馆预设导入到《${activePreset.name}》的独立折叠区`);
+      return;
+    }
+
+    onSetPresets([...presets, created]);
+    setEditingPresetId(created.id);
+    setStImportPreview(null);
+    setStPanelExpanded(false);
+    notify(`已从酒馆预设创建《${created.name}》（共 ${stOnlyBlocks.length} 条酒馆条目）`);
   };
 
   const handleImportRules = async (file: File) => {
@@ -584,6 +665,42 @@ export function ConfigView(props: ConfigViewProps) {
                   />
                 </label>
               </div>
+
+              <label className="block sm:col-span-2">
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <span className="text-xs text-[var(--text-muted)]">
+                    按章节生图单次字数上限（防超长章节全部发送）
+                  </span>
+                  <span className="text-[11px] text-[var(--text-secondary)] tabular-nums">
+                    当前 {openaiConfig.maxChapterChars ?? DEFAULT_MAX_CHAPTER_CHARS} 字（约{' '}
+                    {Math.max(
+                      1,
+                      Math.round((openaiConfig.maxChapterChars ?? DEFAULT_MAX_CHAPTER_CHARS) / 550)
+                    )}{' '}
+                    页）
+                  </span>
+                </div>
+                <input
+                  type="number"
+                  min={2000}
+                  max={40000}
+                  step={1000}
+                  value={openaiConfig.maxChapterChars ?? DEFAULT_MAX_CHAPTER_CHARS}
+                  onChange={(e) => {
+                    const n = Number(e.target.value);
+                    onSetOpenaiConfig({
+                      ...openaiConfig,
+                      maxChapterChars: Number.isFinite(n)
+                        ? Math.min(40000, Math.max(2000, Math.round(n)))
+                        : DEFAULT_MAX_CHAPTER_CHARS,
+                    });
+                  }}
+                  className="w-full h-11 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular"
+                />
+                <span className="text-[11px] text-[var(--text-muted)] mt-1 block">
+                  超长章节会在各区间内均匀抽样并严格截断至此上限（默认 12,000 字，支持 2,000–40,000 字）。
+                </span>
+              </label>
 
             </div>
           </section>
@@ -1012,29 +1129,45 @@ export function ConfigView(props: ConfigViewProps) {
               </div>
 
               <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-                当前预设的 <span className="font-mono-tabular text-[var(--text-secondary)]">system</span> 条目会同步应用于<strong>手动选段生图、每章自动生图与翻页预生成</strong>；修改后立即生效。可用变量：
+                当前预设启用的 <span className="font-mono-tabular text-[var(--text-secondary)]">system</span> 及通用{' '}
+                <span className="font-mono-tabular text-[var(--text-secondary)]">user/assistant</span> 条目会同步应用于<strong>手动选段生图、每章自动生图与翻页预生成</strong>；导入支持<strong>本应用预设 JSON</strong> 与<strong>酒馆（SillyTavern）预设 JSON（可逐条勾选）</strong>。可用变量：
                 <span className="font-mono-tabular text-[var(--text-secondary)]">
                   {' {{selection}}'} 选中/窗口正文 · {'{{context}}'} 前后文 · {'{{characters}}'} 匹配角色卡 · {'{{style}}'} 画风方案 · {'{{mode}}'} 提示词模式
                 </span>
                 （支持 <span className="font-mono-tabular text-[var(--text-secondary)]">{'{{#nl}}...{{/nl}}'}</span> / <span className="font-mono-tabular text-[var(--text-secondary)]">{'{{^nl}}...{{/nl}}'}</span> 按自然语言/Tag 模式切换）
               </p>
 
-              <div className="space-y-3">
-                {activePreset.blocks.map((block, idx) => {
+              {(() => {
+                const stBlocks = activePreset.blocks.filter((b) => b.source === 'sillytavern');
+                const nativeBlocks = activePreset.blocks.filter((b) => b.source !== 'sillytavern');
+                const stEnabledCount = stBlocks.filter((b) => b.enabled).length;
+                const stPlacement = activePreset.stPlacement || 'before';
+
+                const renderBlockCard = (
+                  block: PromptBlock,
+                  idx: number,
+                  group: PromptBlock[],
+                  groupKind: 'sillytavern' | 'native'
+                ) => {
                   const updateBlock = (patch: Partial<PromptBlock>) => {
                     updatePreset(activePreset.id, (p) => ({
                       ...p,
                       blocks: p.blocks.map((b) => (b.id === block.id ? { ...b, ...patch } : b)),
                     }));
                   };
-                  const moveBlock = (dir: -1 | 1) => {
+                  const moveBlockInGroup = (dir: -1 | 1) => {
                     const nextIdx = idx + dir;
-                    if (nextIdx < 0 || nextIdx >= activePreset.blocks.length) return;
+                    if (nextIdx < 0 || nextIdx >= group.length) return;
                     updatePreset(activePreset.id, (p) => {
-                      const arr = [...p.blocks];
-                      const [item] = arr.splice(idx, 1);
-                      arr.splice(nextIdx, 0, item);
-                      return { ...p, blocks: arr };
+                      const st = p.blocks.filter((b) => b.source === 'sillytavern');
+                      const nat = p.blocks.filter((b) => b.source !== 'sillytavern');
+                      const target = groupKind === 'sillytavern' ? [...st] : [...nat];
+                      const [item] = target.splice(idx, 1);
+                      target.splice(nextIdx, 0, item);
+                      return {
+                        ...p,
+                        blocks: groupKind === 'sillytavern' ? [...target, ...nat] : [...st, ...target],
+                      };
                     });
                   };
                   return (
@@ -1081,7 +1214,7 @@ export function ConfigView(props: ConfigViewProps) {
                         <div className="flex items-center gap-0.5 shrink-0">
                           <button
                             type="button"
-                            onClick={() => moveBlock(-1)}
+                            onClick={() => moveBlockInGroup(-1)}
                             disabled={idx === 0}
                             aria-label="上移"
                             className="w-8 h-8 flex items-center justify-center rounded-md hover:bg-[var(--bg-subtle)] disabled:opacity-30"
@@ -1090,8 +1223,8 @@ export function ConfigView(props: ConfigViewProps) {
                           </button>
                           <button
                             type="button"
-                            onClick={() => moveBlock(1)}
-                            disabled={idx === activePreset.blocks.length - 1}
+                            onClick={() => moveBlockInGroup(1)}
+                            disabled={idx === group.length - 1}
                             aria-label="下移"
                             className="w-8 h-8 flex items-center justify-center rounded-md hover:bg-[var(--bg-subtle)] disabled:opacity-30"
                           >
@@ -1121,32 +1254,158 @@ export function ConfigView(props: ConfigViewProps) {
                       />
                     </div>
                   );
-                })}
-              </div>
+                };
 
-              <button
-                type="button"
-                onClick={() =>
-                  updatePreset(activePreset.id, (p) => ({
-                    ...p,
-                    blocks: [
-                      ...p.blocks,
-                      {
-                        id: makeId('blk'),
-                        title: '自定义指令块',
-                        role: 'system',
-                        content: '',
-                        enabled: true,
-                        modeFilter: 'all',
-                      },
-                    ],
-                  }))
-                }
-                className="w-full h-11 rounded-xl border border-dashed border-[var(--border-hairline)] text-sm text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors flex items-center justify-center gap-1.5"
-              >
-                <Plus className="w-4 h-4" />
-                <span>添加预设条目</span>
-              </button>
+                return (
+                  <div className="space-y-5">
+                    {/* Independent collapsible drawer for imported SillyTavern preset entries */}
+                    <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] overflow-hidden">
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3.5">
+                        <button
+                          type="button"
+                          onClick={() => setStPanelExpanded((v) => !v)}
+                          className="flex items-center gap-2 text-left min-w-0 flex-1"
+                        >
+                          {stPanelExpanded ? (
+                            <ChevronDown className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+                          ) : (
+                            <ChevronRight className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+                          )}
+                          <span className="text-sm font-semibold text-[var(--text-primary)]">
+                            酒馆预设（独立折叠区）
+                          </span>
+                          <span className="text-xs text-[var(--text-muted)] tabular-nums">
+                            {stBlocks.length > 0
+                              ? `已启用 ${stEnabledCount} / ${stBlocks.length} 条`
+                              : '未导入条目'}
+                          </span>
+                        </button>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <select
+                            value={stPlacement}
+                            onChange={(e) =>
+                              updatePreset(activePreset.id, (p) => ({
+                                ...p,
+                                stPlacement: e.target.value as 'before' | 'after',
+                              }))
+                            }
+                            aria-label="酒馆预设插入顺序"
+                            className="h-8 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs text-[var(--text-secondary)]"
+                          >
+                            <option value="before">置于生图规范之前（推荐）</option>
+                            <option value="after">置于生图规范之后 · 输出约束之前</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      {stPanelExpanded && (
+                        <div className="border-t border-[var(--border-hairline)] p-4 bg-[var(--bg-canvas)]/60 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+                              此处仅存放从酒馆导入的条目，与下方原生生图规范/思维链分开管理；无论选择前置或后置，<strong>JSON 输出约束都会固定锚定在最末尾</strong>。
+                            </p>
+                            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => presetImportRef.current?.click()}
+                                className="h-8 px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)] flex items-center gap-1"
+                              >
+                                <Upload className="w-3 h-3" />
+                                <span>导入酒馆预设</span>
+                              </button>
+                              {stBlocks.length > 0 && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const nextEnabled = stEnabledCount < stBlocks.length;
+                                      updatePreset(activePreset.id, (p) => ({
+                                        ...p,
+                                        blocks: p.blocks.map((b) =>
+                                          b.source === 'sillytavern' ? { ...b, enabled: nextEnabled } : b
+                                        ),
+                                      }));
+                                    }}
+                                    className="h-8 px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs text-[var(--text-secondary)]"
+                                  >
+                                    {stEnabledCount < stBlocks.length ? '全部启用' : '全部停用'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updatePreset(activePreset.id, (p) => ({
+                                        ...p,
+                                        blocks: p.blocks.filter((b) => b.source !== 'sillytavern'),
+                                      }))
+                                    }
+                                    className="h-8 px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs text-[var(--text-muted)] hover:text-[var(--danger)]"
+                                  >
+                                    清空
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+
+                          {stBlocks.length === 0 ? (
+                            <p className="text-xs text-[var(--text-muted)] py-5 text-center border border-dashed border-[var(--border-hairline)] rounded-xl">
+                              当前预设暂无酒馆条目，点击右上角「导入酒馆预设」即可导入并逐条筛选。
+                            </p>
+                          ) : (
+                            <div className="space-y-3">
+                              {stBlocks.map((block, idx) =>
+                                renderBlockCard(block, idx, stBlocks, 'sillytavern')
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </section>
+
+                    {/* Native illustration preset blocks */}
+                    <section className="space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-xs font-medium text-[var(--text-secondary)]">
+                          原生生图条目（生图规范 / 思维链 / 上下文与输出约束）
+                        </h3>
+                        <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                          {nativeBlocks.length} 条
+                        </span>
+                      </div>
+                      <div className="space-y-3">
+                        {nativeBlocks.map((block, idx) =>
+                          renderBlockCard(block, idx, nativeBlocks, 'native')
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updatePreset(activePreset.id, (p) => ({
+                            ...p,
+                            blocks: [
+                              ...p.blocks,
+                              {
+                                id: makeId('blk'),
+                                title: '自定义指令块',
+                                role: 'system',
+                                content: '',
+                                enabled: true,
+                                modeFilter: 'all',
+                                source: 'native',
+                              },
+                            ],
+                          }))
+                        }
+                        className="w-full h-11 rounded-xl border border-dashed border-[var(--border-hairline)] text-sm text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors flex items-center justify-center gap-1.5"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>添加原生生图条目</span>
+                      </button>
+                    </section>
+                  </div>
+                );
+              })()}
             </div>
           )}
         </div>
@@ -1974,6 +2233,65 @@ export function ConfigView(props: ConfigViewProps) {
             })}
           </div>
 
+          {/* Custom XML tag stripping */}
+          <div className="p-4 sm:p-5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                  自定义清洗标签（XML）
+                </h2>
+                <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                  在发送给 AI 提炼提示词前与解析 AI 返回结果时，自动剥离以下成对标签块（逗号分隔，已内置常见非正文/思考标签）。请勿填入正文标签。
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSetOpenaiConfig({
+                      ...openaiConfig,
+                      customStripTags: DEFAULT_STRIP_TAGS,
+                    })
+                  }
+                  className="h-8 px-2.5 rounded-lg border border-[var(--border-hairline)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                >
+                  恢复默认
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSetOpenaiConfig({
+                      ...openaiConfig,
+                      customStripTags: '',
+                    })
+                  }
+                  className="h-8 px-2.5 rounded-lg border border-[var(--border-hairline)] text-xs text-[var(--text-muted)] hover:text-[var(--danger)]"
+                >
+                  清空
+                </button>
+              </div>
+            </div>
+            <textarea
+              rows={3}
+              value={openaiConfig.customStripTags ?? DEFAULT_STRIP_TAGS}
+              onChange={(e) =>
+                onSetOpenaiConfig({
+                  ...openaiConfig,
+                  customStripTags: e.target.value,
+                })
+              }
+              placeholder="例如：ta_plan, ta_status, thinking, thought, cot"
+              className="w-full p-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular leading-relaxed focus:outline-none focus:border-[var(--accent)]"
+            />
+            <p className="text-[11px] text-[var(--text-muted)]">
+              当前生效标签数：
+              <span className="font-mono-tabular text-[var(--text-secondary)]">
+                {parseStripTagList(openaiConfig.customStripTags ?? DEFAULT_STRIP_TAGS).length}
+              </span>{' '}
+              个（不会删除你的原文内容）
+            </p>
+          </div>
+
           {/* Live test bench */}
           <div className="p-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1985,8 +2303,8 @@ export function ConfigView(props: ConfigViewProps) {
                   className="h-8 px-2 rounded-md bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
                 >
                   <option value="reader">阅读显示</option>
-                  <option value="promptInput">发送前正文</option>
-                  <option value="promptOutput">AI 输出后</option>
+                  <option value="promptInput">发送前正文（含标签清洗）</option>
+                  <option value="promptOutput">AI 输出后（含标签清洗）</option>
                 </select>
                 <select
                   value={ruleTestBookId}
@@ -2010,8 +2328,31 @@ export function ConfigView(props: ConfigViewProps) {
             />
             <p className="text-sm text-[var(--text-primary)] bg-[var(--bg-canvas)] px-3 py-2.5 rounded-lg border border-[var(--border-hairline)] break-words">
               {ruleTestScope === 'promptOutput'
-                ? applyOutputReplaceRules(ruleTestInput, replaceRules, ruleTestBookId || '__global__')
-                : applyReplaceRules(ruleTestInput, replaceRules, ruleTestBookId || '__global__', ruleTestScope)}
+                ? applyOutputReplaceRules(
+                    stripCustomXmlTags(
+                      ruleTestInput,
+                      openaiConfig.customStripTags ?? DEFAULT_STRIP_TAGS,
+                      { stripUnclosed: true }
+                    ),
+                    replaceRules,
+                    ruleTestBookId || '__global__'
+                  )
+                : ruleTestScope === 'promptInput'
+                  ? stripCustomXmlTags(
+                      applyReplaceRules(
+                        ruleTestInput,
+                        replaceRules,
+                        ruleTestBookId || '__global__',
+                        'promptInput'
+                      ),
+                      openaiConfig.customStripTags ?? DEFAULT_STRIP_TAGS
+                    )
+                  : applyReplaceRules(
+                      ruleTestInput,
+                      replaceRules,
+                      ruleTestBookId || '__global__',
+                      'reader'
+                    )}
             </p>
           </div>
         </div>
@@ -2019,6 +2360,229 @@ export function ConfigView(props: ConfigViewProps) {
 
       {/* 6. Local Manual Git Update */}
       {section === 'system' && <SystemUpdatePanel />}
+
+      {/* SillyTavern Preset Import Preview Modal */}
+      {stImportPreview && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 p-0 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="导入酒馆预设"
+        >
+          <div className="w-full sm:max-w-2xl max-h-[88vh] flex flex-col rounded-t-2xl sm:rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-2xl animate-sheet-up overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--border-hairline)]">
+              <div>
+                <h2 className="text-base font-semibold text-[var(--text-primary)]">
+                  导入酒馆预设（条目筛选）
+                </h2>
+                <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                  已解析 {stImportPreview.items.length} 条 · 排序来源：
+                  <span className="font-mono-tabular">{stImportPreview.orderSource}</span>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStImportPreview(null)}
+                aria-label="关闭弹窗"
+                className="w-8 h-8 flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 overflow-y-auto flex-1">
+              {activePreset && (
+                <div className="flex flex-wrap items-center gap-3 text-xs bg-[var(--bg-canvas)] p-3 rounded-xl border border-[var(--border-hairline)]">
+                  <span className="text-[var(--text-muted)]">导入目标：</span>
+                  <label className="flex items-center gap-1.5 cursor-pointer text-[var(--text-primary)]">
+                    <input
+                      type="radio"
+                      name="st-import-mode"
+                      checked={stImportMode === 'merge'}
+                      onChange={() => setStImportMode('merge')}
+                      className="accent-[var(--accent)]"
+                    />
+                    <span>合并到当前预设《{activePreset.name}》的酒馆折叠区</span>
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer text-[var(--text-secondary)]">
+                    <input
+                      type="radio"
+                      name="st-import-mode"
+                      checked={stImportMode === 'new'}
+                      onChange={() => setStImportMode('new')}
+                      className="accent-[var(--accent)]"
+                    />
+                    <span>新建为独立预设</span>
+                  </label>
+                </div>
+              )}
+
+              {(stImportMode === 'new' || !activePreset) && (
+                <label className="block">
+                  <span className="text-xs text-[var(--text-muted)] block mb-1">导入后的预设名称</span>
+                  <input
+                    type="text"
+                    value={stPresetName}
+                    onChange={(e) => setStPresetName(e.target.value)}
+                    className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
+                  />
+                </label>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setStSelectedIds(
+                        new Set(
+                          stImportPreview.items
+                            .filter((i) => i.defaultSelected)
+                            .map((i) => i.identifier)
+                        )
+                      )
+                    }
+                    className="h-8 px-2.5 rounded-lg border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                  >
+                    仅默认启用
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setStSelectedIds(
+                        new Set(
+                          stImportPreview.items
+                            .filter((i) => !i.isMarker && i.content.trim().length > 0)
+                            .map((i) => i.identifier)
+                        )
+                      )
+                    }
+                    className="h-8 px-2.5 rounded-lg border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                  >
+                    全选非空正文
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStSelectedIds(new Set())}
+                    className="h-8 px-2.5 rounded-lg border border-[var(--border-hairline)] text-[var(--text-muted)] hover:text-[var(--danger)]"
+                  >
+                    全不选
+                  </button>
+                </div>
+                <span className="text-[var(--text-muted)] tabular-nums">
+                  已选 {stSelectedIds.size} 条
+                </span>
+              </div>
+
+              <div className="space-y-1.5 text-xs text-[var(--text-secondary)] bg-[var(--bg-canvas)] p-3 rounded-xl border border-[var(--border-hairline)]">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={stCleanMacros}
+                    onChange={(e) => setStCleanMacros(e.target.checked)}
+                    className="accent-[var(--accent)]"
+                  />
+                  <span>自动剥离酒馆注释宏（{'{{//...}}'}）与 {'{{trim}}'}</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={stAppendProtocol}
+                    onChange={(e) => setStAppendProtocol(e.target.checked)}
+                    className="accent-[var(--accent)]"
+                  />
+                  <span>末尾自动附加本应用上下文（{'{{selection}}'}）与 JSON 输出约束块</span>
+                </label>
+              </div>
+
+              <div className="space-y-2">
+                {stImportPreview.items.map((item) => {
+                  const checked = stSelectedIds.has(item.identifier);
+                  const disabledEmpty = item.content.trim().length === 0 && !item.isMarker;
+                  const toggle = () => {
+                    setStSelectedIds((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(item.identifier)) next.delete(item.identifier);
+                      else next.add(item.identifier);
+                      return next;
+                    });
+                  };
+                  return (
+                    <div
+                      key={item.identifier}
+                      className={`p-3 rounded-xl border transition-colors ${
+                        checked
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                          : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)]'
+                      } ${disabledEmpty ? 'opacity-50' : ''}`}
+                    >
+                      <label className="flex items-start gap-2.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={toggle}
+                          disabled={disabledEmpty}
+                          className="mt-0.5 w-4 h-4 accent-[var(--accent)] shrink-0"
+                        />
+                        <div className="flex-1 min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-medium text-[var(--text-primary)] truncate">
+                              {item.title}
+                            </span>
+                            <span className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
+                              {item.role}
+                            </span>
+                            {item.isMarker && (
+                              <span className="text-[11px] text-[var(--text-muted)]">
+                                [酒馆占位符]
+                              </span>
+                            )}
+                            {!item.enabled && (
+                              <span className="text-[11px] text-[var(--text-muted)]">
+                                [原预设未启用]
+                              </span>
+                            )}
+                            <span className="text-[11px] text-[var(--text-muted)] tabular-nums ml-auto">
+                              {item.content.trim().length} 字
+                            </span>
+                          </div>
+                          {item.content.trim() ? (
+                            <p className="text-xs text-[var(--text-secondary)] line-clamp-2 break-words">
+                              {item.content.trim().slice(0, 180)}
+                            </p>
+                          ) : (
+                            <p className="text-xs text-[var(--text-muted)] italic">
+                              {item.isMarker ? '无正文内容（酒馆动态注入占位符）' : '空条目'}
+                            </p>
+                          )}
+                        </div>
+                      </label>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] pb-safe">
+              <button
+                type="button"
+                onClick={() => setStImportPreview(null)}
+                className="h-10 px-4 rounded-lg border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)]"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmSillyTavernImport}
+                disabled={stSelectedIds.size === 0}
+                className="h-10 px-4 rounded-lg bg-[var(--accent)] text-white text-xs font-medium disabled:opacity-40"
+              >
+                导入选中 {stSelectedIds.size} 条
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

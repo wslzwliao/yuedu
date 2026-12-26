@@ -1,4 +1,4 @@
-import { isNaturalLanguageModel } from '../defaults';
+import { DEFAULT_STRIP_TAGS, isNaturalLanguageModel } from '../defaults';
 import type {
   Book,
   Chapter,
@@ -20,13 +20,14 @@ import {
 import { saveIllustration } from './db';
 import { compressImageDataUrl } from './imageCompress';
 import {
+  buildCharCaptionsInstruction,
   combineFullPrompt,
   compilePresetMessages,
   matchCharactersInText,
   parseLlmPromptOutput,
   resolveDimensions,
 } from './promptBuilder';
-import { applyOutputReplaceRules, transformNovelText } from './textEngine';
+import { applyOutputReplaceRules, stripCustomXmlTags, transformNovelText } from './textEngine';
 
 type Listener = (tasks: QueueTask[], newIllustration?: Illustration) => void;
 
@@ -103,15 +104,18 @@ class ImageQueueManager {
 
   enqueueFromSelection(input: BackgroundExtractInput): QueueTask {
     const { book, chapter, paragraphIndex, selectedText, preset, scheme, endpoint } = input;
-    const rawSelection =
+    const stripTags = this.openAiConfigProvider()?.customStripTags ?? DEFAULT_STRIP_TAGS;
+    const rawSelection = stripCustomXmlTags(
       selectedText.trim() ||
-      transformNovelText(
-        chapter.paragraphs[paragraphIndex] || '',
-        input.replaceRules,
-        book.conversionMode,
-        book.id,
-        true
-      ).trim();
+        transformNovelText(
+          chapter.paragraphs[paragraphIndex] || '',
+          input.replaceRules,
+          book.conversionMode,
+          book.id,
+          true
+        ),
+      stripTags
+    ).trim();
 
     const defaultDims = scheme
       ? resolveDimensions(scheme)
@@ -200,10 +204,14 @@ class ImageQueueManager {
       const beforeLimit = Math.max(openaiConfig.contextBefore, 8);
       const afterLimit = Math.max(openaiConfig.contextAfter, 8);
       const MAX_SIDE_CHARS = 1600;
+      const stripTags = openaiConfig.customStripTags ?? DEFAULT_STRIP_TAGS;
       const beforeLines: string[] = [];
       let usedBefore = 0;
       for (let i = paragraphIndex - 1; i >= Math.max(0, paragraphIndex - beforeLimit) && usedBefore < MAX_SIDE_CHARS; i -= 1) {
-        const t = transformNovelText(chapter.paragraphs[i], replaceRules, book.conversionMode, book.id, true).trim();
+        const t = stripCustomXmlTags(
+          transformNovelText(chapter.paragraphs[i], replaceRules, book.conversionMode, book.id, true),
+          stripTags
+        ).trim();
         if (!t || rawSelection.includes(t)) continue;
         beforeLines.unshift(t);
         usedBefore += t.length;
@@ -211,7 +219,10 @@ class ImageQueueManager {
       const afterLines: string[] = [];
       let usedAfter = 0;
       for (let i = paragraphIndex + 1; i <= Math.min(chapter.paragraphs.length - 1, paragraphIndex + afterLimit) && usedAfter < MAX_SIDE_CHARS; i += 1) {
-        const t = transformNovelText(chapter.paragraphs[i], replaceRules, book.conversionMode, book.id, true).trim();
+        const t = stripCustomXmlTags(
+          transformNovelText(chapter.paragraphs[i], replaceRules, book.conversionMode, book.id, true),
+          stripTags
+        ).trim();
         if (!t || rawSelection.includes(t)) continue;
         afterLines.push(t);
         usedAfter += t.length;
@@ -244,11 +255,13 @@ class ImageQueueManager {
         throw new Error('当前提示词预设没有启用的内容块');
       }
 
+      const charSlotGuide = buildCharCaptionsInstruction(scheme.model);
       compiledMessages.push({
         role: 'system',
         content: [
           '场景挑选要求：请在提供的多页正文范围（当前页及前后页）中，优先挑选最好看、最有画面感的女性角色出场场景（发色、眼眸、服饰、神态、动作或光影互动）；若该范围内确实没有女性角色，再挑选视觉效果最强的核心场景。',
           '务必直接输出有效英文绘图提示词，不要返回空内容、拒绝语或多余解释。',
+          ...(charSlotGuide ? [charSlotGuide] : []),
           buildCharacterSyncInstruction(scopedCharacters, promptMode),
         ].join('\n'),
       });
@@ -274,10 +287,10 @@ class ImageQueueManager {
       };
 
       let rawOutput = '';
-      let parsed = parseLlmPromptOutput('');
+      let parsed = parseLlmPromptOutput('', stripTags);
       try {
         rawOutput = await callProxy(compiledMessages, 2400);
-        parsed = parseLlmPromptOutput(rawOutput);
+        parsed = parseLlmPromptOutput(rawOutput, stripTags);
       } catch {
         // Retry once with simplified direct prompt below
       }
@@ -302,7 +315,7 @@ class ImageQueueManager {
           },
         ];
         rawOutput = await callProxy(fallbackMessages, 2200);
-        parsed = parseLlmPromptOutput(rawOutput);
+        parsed = parseLlmPromptOutput(rawOutput, stripTags);
       }
 
       if (parsed.rejectedReason) {
@@ -322,6 +335,15 @@ class ImageQueueManager {
 
       const cleanedPositive = applyOutputReplaceRules(parsed.positive, replaceRules, book.id);
       const cleanedNegative = applyOutputReplaceRules(parsed.negative, replaceRules, book.id);
+      const cleanedCharCaptions = parsed.charCaptions
+        ?.map((slot) => ({
+          ...slot,
+          caption: applyOutputReplaceRules(slot.caption, replaceRules, book.id),
+          ...(slot.negative
+            ? { negative: applyOutputReplaceRules(slot.negative, replaceRules, book.id) }
+            : {}),
+        }))
+        .filter((slot) => slot.caption.trim().length > 0);
       const finalPositive = combineFullPrompt(cleanedPositive, scheme);
       const finalNegative = [scheme.negativePrompt, cleanedNegative]
         .map((s) => s.trim())
@@ -334,6 +356,8 @@ class ImageQueueManager {
       task.characterIds = finalCharIds;
       task.positivePrompt = finalPositive;
       task.negativePrompt = finalNegative;
+      task.charCaptions =
+        cleanedCharCaptions && cleanedCharCaptions.length > 0 ? cleanedCharCaptions : undefined;
       task.schemeName = scheme.name;
       task.model = scheme.model;
       task.sampler = scheme.sampler;
@@ -441,6 +465,9 @@ class ImageQueueManager {
           sampler: task.sampler,
           noiseSchedule: task.noiseSchedule,
           seed: task.seed,
+          ...(task.charCaptions && task.charCaptions.length > 0
+            ? { charCaptions: task.charCaptions }
+            : {}),
         }),
       });
 
@@ -473,6 +500,9 @@ class ImageQueueManager {
         recipe: {
           positivePrompt: task.positivePrompt,
           negativePrompt: task.negativePrompt,
+          ...(task.charCaptions && task.charCaptions.length > 0
+            ? { charCaptions: task.charCaptions }
+            : {}),
           rawSelection: task.rawSelection,
           contextSnippet: task.contextSnippet,
           model: task.model,

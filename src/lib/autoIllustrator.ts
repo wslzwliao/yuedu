@@ -4,22 +4,26 @@ import {
   type ExtractedCharacterDraft,
 } from './characterExtractor';
 import {
+  buildCharCaptionsInstruction,
   combineFullPrompt,
   compilePresetMessages,
   compilePresetPrefixMessages,
   detectInvalidPrompt,
+  extractCharCaptionsFromRaw,
   matchCharactersInText,
   parseLlmPromptOutput,
   resolveDimensions,
   type CompiledMessage,
 } from './promptBuilder';
-import { applyOutputReplaceRules, transformNovelText } from './textEngine';
+import { DEFAULT_MAX_CHAPTER_CHARS, DEFAULT_STRIP_TAGS } from '../defaults';
+import { applyOutputReplaceRules, stripCustomXmlTags, transformNovelText } from './textEngine';
 import type {
   AspectPreset,
   AutoSceneFocus,
   Book,
   Chapter,
   CharacterCard,
+  CharCaptionItem,
   ImageEndpoint,
   ImageScheme,
   OpenAiConfig,
@@ -74,6 +78,7 @@ export interface AutoEnqueuePayload {
   characterIds: string[];
   positivePrompt: string;
   negativePrompt: string;
+  charCaptions?: CharCaptionItem[];
   schemeName: string;
   model: string;
   sampler: string;
@@ -122,48 +127,66 @@ function pickFallbackFromCandidates(
   return bestIdx;
 }
 
+function clampMaxChapterChars(raw?: number): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return DEFAULT_MAX_CHAPTER_CHARS;
+  return Math.min(40000, Math.max(2000, Math.round(n)));
+}
+
 function subsampleZoneCandidates(
   zoneItems: Array<{ index: number; text: string }>,
   budgetChars: number
 ): Array<{ index: number; text: string }> {
-  if (zoneItems.length === 0) return [];
-  const total = zoneItems.reduce((sum, item) => sum + Math.min(item.text.length, 360), 0);
-  if (total <= budgetChars || zoneItems.length <= 2) {
-    return zoneItems.map((item) => ({
-      index: item.index,
-      text: item.text.length > 360 ? `${item.text.slice(0, 360)}…` : item.text,
-    }));
+  if (zoneItems.length === 0 || budgetChars <= 0) return [];
+  const maxSinglePara = Math.max(120, Math.min(360, budgetChars));
+  const clipText = (text: string) =>
+    text.length > maxSinglePara ? `${text.slice(0, maxSinglePara)}…` : text;
+
+  const clippedAll = zoneItems.map((item) => ({
+    index: item.index,
+    text: clipText(item.text),
+  }));
+  const total = clippedAll.reduce((sum, item) => sum + item.text.length, 0);
+  if (total <= budgetChars) {
+    return clippedAll;
   }
+
   const picked: Array<{ index: number; text: string }> = [];
   let used = 0;
-  // Estimate how many items fit, then pick evenly spaced items across the zone
-  const avgLen = Math.max(80, Math.round(total / zoneItems.length));
-  const targetKeep = Math.max(2, Math.min(zoneItems.length, Math.floor(budgetChars / avgLen)));
+  const avgLen = Math.max(80, Math.round(total / clippedAll.length));
+  const targetKeep = Math.max(1, Math.min(clippedAll.length, Math.floor(budgetChars / avgLen)));
   for (let i = 0; i < targetKeep; i += 1) {
     const pos =
       targetKeep === 1
         ? 0
-        : Math.min(zoneItems.length - 1, Math.round((i * (zoneItems.length - 1)) / (targetKeep - 1)));
-    const item = zoneItems[pos];
+        : Math.min(clippedAll.length - 1, Math.round((i * (clippedAll.length - 1)) / (targetKeep - 1)));
+    const item = clippedAll[pos];
     if (picked.some((p) => p.index === item.index)) continue;
-    const clipped = item.text.length > 360 ? `${item.text.slice(0, 360)}…` : item.text;
-    if (picked.length >= 1 && used + clipped.length > budgetChars + 200) break;
-    picked.push({ index: item.index, text: clipped });
-    used += clipped.length;
+    if (picked.length >= 1 && used + item.text.length > budgetChars) break;
+    picked.push(item);
+    used += item.text.length;
   }
-  return picked;
+  return picked.length > 0 ? picked : [clippedAll[0]];
 }
 
 function parseChapterPicks(
   raw: string,
   validIndices: Set<number>,
-  maxCount: number
-): Array<{ index: number; positive: string; negative: string; aspect?: AspectPreset }> {
+  maxCount: number,
+  customStripTags: string | undefined = DEFAULT_STRIP_TAGS
+): Array<{
+  index: number;
+  positive: string;
+  negative: string;
+  aspect?: AspectPreset;
+  charCaptions?: CharCaptionItem[];
+}> {
   let text = raw.trim();
   text = text.replace(/<thinking>[\s\S]*?<\/thinking>/gi, '').trim();
   if (text.includes('<thinking>') && !text.includes('</thinking>')) {
     text = text.slice(0, text.indexOf('<thinking>')).trim();
   }
+  text = stripCustomXmlTags(text, customStripTags, { stripUnclosed: true });
   const fence = text.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
   const candidate = fence ? fence[1].trim() : text;
   const start = candidate.indexOf('{');
@@ -179,11 +202,19 @@ function parseChapterPicks(
         prompt?: unknown;
         negative?: unknown;
         aspect?: unknown;
+        charCaptions?: unknown;
+        char_captions?: unknown;
       }>;
     };
     if (!Array.isArray(parsed.picks)) return [];
     const seen = new Set<number>();
-    const results: Array<{ index: number; positive: string; negative: string; aspect?: AspectPreset }> = [];
+    const results: Array<{
+      index: number;
+      positive: string;
+      negative: string;
+      aspect?: AspectPreset;
+      charCaptions?: CharCaptionItem[];
+    }> = [];
 
     for (const item of parsed.picks) {
       const idx =
@@ -206,8 +237,15 @@ function parseChapterPicks(
         aspectRaw === 'portrait' || aspectRaw === 'landscape' || aspectRaw === 'square'
           ? aspectRaw
           : undefined;
+      const charCaptions = extractCharCaptionsFromRaw(item.charCaptions ?? item.char_captions);
       seen.add(idx);
-      results.push({ index: idx, positive, negative, aspect });
+      results.push({
+        index: idx,
+        positive,
+        negative,
+        aspect,
+        ...(charCaptions.length > 0 ? { charCaptions } : {}),
+      });
       if (results.length >= maxCount) break;
     }
     return results;
@@ -289,18 +327,43 @@ export async function generateAutoParagraphPayload(params: {
     onCharacterUpdates,
   } = params;
 
+  const stripTags = openaiConfig.customStripTags ?? DEFAULT_STRIP_TAGS;
   const cleanPara = (idx: number) =>
-    transformNovelText(chapter.paragraphs[idx] || '', replaceRules, book.conversionMode, book.id, true).trim();
+    stripCustomXmlTags(
+      transformNovelText(chapter.paragraphs[idx] || '', replaceRules, book.conversionMode, book.id, true),
+      stripTags
+    ).trim();
 
   // Build an expanded ~3-page window centered on paragraphIndex (when caller didn't pass one)
+  const maxWindowBudget = Math.min(clampMaxChapterChars(openaiConfig.maxChapterChars), 6000);
   const resolvedWindow: Array<{ index: number; text: string }> = [];
   if (windowIndices && windowIndices.length > 0) {
     const uniq = Array.from(new Set(windowIndices))
       .filter((i) => i >= 0 && i < chapter.paragraphs.length)
       .sort((a, b) => a - b);
+    const allInZone: Array<{ index: number; text: string }> = [];
+    let totalZoneLen = 0;
     for (const i of uniq) {
       const t = cleanPara(i);
-      if (t) resolvedWindow.push({ index: i, text: t });
+      if (t) {
+        allInZone.push({ index: i, text: t });
+        totalZoneLen += t.length;
+      }
+    }
+    if (totalZoneLen <= maxWindowBudget) {
+      resolvedWindow.push(...allInZone);
+    } else {
+      // Hard-cap fallback window so ultra-long chapters never dump an entire huge zone
+      const sampled = subsampleZoneCandidates(allInZone, maxWindowBudget);
+      const centerText = cleanPara(paragraphIndex);
+      if (centerText && !sampled.some((p) => p.index === paragraphIndex)) {
+        sampled.push({
+          index: paragraphIndex,
+          text: centerText.length > 480 ? `${centerText.slice(0, 480)}…` : centerText,
+        });
+        sampled.sort((a, b) => a.index - b.index);
+      }
+      resolvedWindow.push(...sampled);
     }
   } else {
     const MAX_WINDOW_CHARS = 3600;
@@ -383,6 +446,7 @@ export async function generateAutoParagraphPayload(params: {
         `附加偏好：${focusNote}`,
         `输出规范：${formatInstruction}`,
         '如前方预设包含 <thinking> 清单，请先完成单个简短的 <thinking>...</thinking> 结论块，然后立即输出下方 JSON；务必直接给出结果，不要返回空内容或多余解释。',
+        ...(buildCharCaptionsInstruction(scheme.model) ? [buildCharCaptionsInstruction(scheme.model)] : []),
         buildCharacterSyncInstruction(scopedChars, promptMode),
         '最终 JSON 必须严格使用以下字段：\n{\n  "index": 选中段落的编号整数,\n  "positive": "英文正面提示词",\n  "negative": "可选英文负面词",\n  "aspect": "portrait 或 landscape 或 square",\n  "characters": [\n    { "name": "新增或外貌有变化的角色原名", "aliases": ["简称"], "appearanceTags": "最新完整英文外貌", "note": "简短中文说明" }\n  ]\n}',
       ].join('\n'),
@@ -400,10 +464,10 @@ export async function generateAutoParagraphPayload(params: {
   ];
 
   let rawContent = '';
-  let parsed = parseLlmPromptOutput('');
+  let parsed = parseLlmPromptOutput('', stripTags);
   try {
     rawContent = await callOpenAiProxy(openaiConfig, windowMessages, 2400);
-    parsed = parseLlmPromptOutput(rawContent);
+    parsed = parseLlmPromptOutput(rawContent, stripTags);
   } catch {
     // Fall through to simplified direct retry below
   }
@@ -431,7 +495,7 @@ export async function generateAutoParagraphPayload(params: {
       },
     ];
     rawContent = await callOpenAiProxy(openaiConfig, directMessages, 1800);
-    parsed = parseLlmPromptOutput(rawContent);
+    parsed = parseLlmPromptOutput(rawContent, stripTags);
     if (parsed.index === undefined) {
       parsed.index = fallbackParaIdx;
     }
@@ -462,6 +526,15 @@ export async function generateAutoParagraphPayload(params: {
 
   const cleanedPositive = applyOutputReplaceRules(parsed.positive, replaceRules, book.id);
   const cleanedNegative = applyOutputReplaceRules(parsed.negative, replaceRules, book.id);
+  const cleanedCharCaptions = parsed.charCaptions
+    ?.map((slot) => ({
+      ...slot,
+      caption: applyOutputReplaceRules(slot.caption, replaceRules, book.id),
+      ...(slot.negative
+        ? { negative: applyOutputReplaceRules(slot.negative, replaceRules, book.id) }
+        : {}),
+    }))
+    .filter((slot) => slot.caption.trim().length > 0);
   const finalPositive = combineFullPrompt(cleanedPositive, scheme);
   const finalNegative = [scheme.negativePrompt, cleanedNegative]
     .map((s) => s.trim())
@@ -480,6 +553,9 @@ export async function generateAutoParagraphPayload(params: {
     characterIds: finalCharIds,
     positivePrompt: finalPositive,
     negativePrompt: finalNegative,
+    ...(cleanedCharCaptions && cleanedCharCaptions.length > 0
+      ? { charCaptions: cleanedCharCaptions }
+      : {}),
     schemeName: scheme.name,
     model: scheme.model,
     sampler: scheme.sampler,
@@ -527,8 +603,12 @@ export async function generateAutoChapterPayloads(params: {
   } = params;
 
   const targetCount = Math.max(1, Math.min(6, Math.round(count)));
+  const stripTags = openaiConfig.customStripTags ?? DEFAULT_STRIP_TAGS;
   const cleanedParas = chapter.paragraphs.map((p) =>
-    transformNovelText(p, replaceRules, book.conversionMode, book.id, true).trim()
+    stripCustomXmlTags(
+      transformNovelText(p, replaceRules, book.conversionMode, book.id, true),
+      stripTags
+    ).trim()
   );
 
   // Collect ALL eligible paragraphs across the entire chapter so late chapters aren't truncated
@@ -561,8 +641,13 @@ export async function generateAutoChapterPayloads(params: {
     indexToZone.set(item.index, zoneIdx);
   }
 
-  // Subsample evenly inside each zone so total prompt fits comfortably while keeping every zone represented
-  const perZoneBudget = Math.max(480, Math.floor(9600 / effectiveTarget));
+  // Subsample evenly inside each zone, reserving overhead for zone headers and `[P123] ` prefixes
+  const maxChapterChars = clampMaxChapterChars(openaiConfig.maxChapterChars);
+  const overheadReserve = effectiveTarget * 28 + Math.min(maxChapterChars * 0.08, 600);
+  const perZoneBudget = Math.max(
+    360,
+    Math.floor((maxChapterChars - overheadReserve) / effectiveTarget)
+  );
   const promptZones = rawZones.map((zoneItems) => subsampleZoneCandidates(zoneItems, perZoneBudget));
   const validIndices = new Set<number>(allCandidates.map((c) => c.index));
 
@@ -576,13 +661,17 @@ export async function generateAutoChapterPayloads(params: {
   const styleHint = scheme.name || '';
   const focusNote = getFocusInstruction(focus, customFocus);
 
-  const numberedChapter = promptZones
+  const rawNumberedChapter = promptZones
     .map((zoneItems, zIdx) => {
       const header = `【区间 ${zIdx + 1}/${effectiveTarget}】`;
       const lines = zoneItems.map((c) => `[P${c.index}] ${c.text}`).join('\n');
       return `${header}\n${lines}`;
     })
     .join('\n\n');
+  const numberedChapter =
+    rawNumberedChapter.length > maxChapterChars
+      ? `${rawNumberedChapter.slice(0, maxChapterChars)}\n…（已按单次上限 ${maxChapterChars} 字截断）`
+      : rawNumberedChapter;
 
   const formatInstruction =
     promptMode === 'tags'
@@ -607,7 +696,7 @@ export async function generateAutoChapterPayloads(params: {
     ...presetPrefixMessages,
     {
       role: 'system',
-      content: `【当前自动任务协议｜整章区间均匀选图】请从下方带编号的章节段落中，选出最适合配图的 ${effectiveTarget} 个段落，并直接为每个段落生成英文绘图提示词。\n${distributionRule}\n【背景与世界观还原铁律】1) 明确标注文化与题材锚点（例如东方仙侠/古风须写 chinese style / xianxia / ancient china / east asian architecture 等，避免画成西幻）；2) 不要机械直译修辞意象（如“赤霞金光”应译为穿透云层的温暖金霞/日光而非 red mist；“阴阳五行阵法结界”应译为淡雅透明的道家阴阳八卦光幕而非西幻 magic circle；“水草丰茂的修行洞府”应译为云雾掩映的清幽山巅仙府门庭而非阴暗石洞 cave entrance）；3) 同一帧保持统一的时间、光源和清晰的前中后景层次，不要堆砌无关元素。\n剧情/画面偏好：${focusNote}\n输出规范：${formatInstruction}\n如前方预设包含 <thinking> 清单，请先完成单个 <thinking>...</thinking> 结论块，然后立即输出下方 JSON；不要返回空内容或多余解释。\n${buildCharacterSyncInstruction(availableChars, promptMode)}\n最终 JSON 必须严格使用以下字段：\n{\n  "picks": [\n    { "index": 段落编号整数, "positive": "正面提示词", "negative": "可选负面词", "aspect": "portrait 或 landscape 或 square" }\n  ],\n  "characters": [\n    { "name": "新增或外貌有变化的角色原名", "aliases": ["简称"], "appearanceTags": "最新完整英文外貌", "note": "简短中文说明" }\n  ]\n}`,
+      content: `【当前自动任务协议｜整章区间均匀选图】请从下方带编号的章节段落中，选出最适合配图的 ${effectiveTarget} 个段落，并直接为每个段落生成英文绘图提示词。\n${distributionRule}\n【背景与世界观还原铁律】1) 明确标注文化与题材锚点（例如东方仙侠/古风须写 chinese style / xianxia / ancient china / east asian architecture 等，避免画成西幻）；2) 不要机械直译修辞意象（如“赤霞金光”应译为穿透云层的温暖金霞/日光而非 red mist；“阴阳五行阵法结界”应译为淡雅透明的道家阴阳八卦光幕而非西幻 magic circle；“水草丰茂的修行洞府”应译为云雾掩映的清幽山巅仙府门庭而非阴暗石洞 cave entrance）；3) 同一帧保持统一的时间、光源和清晰的前中后景层次，不要堆砌无关元素。\n剧情/画面偏好：${focusNote}\n输出规范：${formatInstruction}\n如前方预设包含 <thinking> 清单，请先完成单个 <thinking>...</thinking> 结论块，然后立即输出下方 JSON；不要返回空内容或多余解释。\n${buildCharCaptionsInstruction(scheme.model) ? `${buildCharCaptionsInstruction(scheme.model)}\n` : ''}${buildCharacterSyncInstruction(availableChars, promptMode)}\n最终 JSON 必须严格使用以下字段：\n{\n  "picks": [\n    { "index": 段落编号整数, "positive": "正面提示词", "negative": "可选负面词", "aspect": "portrait 或 landscape 或 square", "charCaptions": [] }\n  ],\n  "characters": [\n    { "name": "新增或外貌有变化的角色原名", "aliases": ["简称"], "appearanceTags": "最新完整英文外貌", "note": "简短中文说明" }\n  ]\n}`,
     },
     {
       role: 'user',
@@ -625,7 +714,7 @@ export async function generateAutoChapterPayloads(params: {
   const charDrafts = parseCharacterUpdatesFromRaw(rawOutput, availableChars);
   const syncedCharIds =
     charDrafts.length > 0 && onCharacterUpdates ? onCharacterUpdates(book.id, charDrafts) : [];
-  const rawPicks = parseChapterPicks(rawOutput, validIndices, Math.max(effectiveTarget * 2, 6));
+  const rawPicks = parseChapterPicks(rawOutput, validIndices, Math.max(effectiveTarget * 2, 6), stripTags);
 
   // Enforce at most 1 pick per zone to guarantee even distribution across the full chapter
   const zonePicks: Array<(typeof rawPicks)[number] | null> = Array.from(
@@ -683,6 +772,19 @@ export async function generateAutoChapterPayloads(params: {
         .map((s) => s.trim())
         .filter(Boolean)
         .join(', '),
+      ...(pick.charCaptions && pick.charCaptions.length > 0
+        ? {
+            charCaptions: pick.charCaptions
+              .map((slot) => ({
+                ...slot,
+                caption: applyOutputReplaceRules(slot.caption, replaceRules, book.id),
+                ...(slot.negative
+                  ? { negative: applyOutputReplaceRules(slot.negative, replaceRules, book.id) }
+                  : {}),
+              }))
+              .filter((slot) => slot.caption.trim().length > 0),
+          }
+        : {}),
       schemeName: scheme.name,
       model: scheme.model,
       sampler: scheme.sampler,

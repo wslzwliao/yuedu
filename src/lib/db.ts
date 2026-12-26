@@ -222,7 +222,18 @@ export async function hydrateDatabase(): Promise<HydratedState> {
 
   // Merge OpenAI config with localStorage backup if IndexedDB lost a saved key
   const idbOpenAi = (openaiConfig as Partial<OpenAiConfig>) || {};
-  const mergedOpenAi: OpenAiConfig = { ...DEFAULT_OPENAI_CONFIG, ...idbOpenAi };
+  const rawMaxChapterChars = Number(idbOpenAi.maxChapterChars);
+  const mergedOpenAi: OpenAiConfig = {
+    ...DEFAULT_OPENAI_CONFIG,
+    ...idbOpenAi,
+    customStripTags:
+      typeof idbOpenAi.customStripTags === 'string'
+        ? idbOpenAi.customStripTags
+        : DEFAULT_OPENAI_CONFIG.customStripTags,
+    maxChapterChars: Number.isFinite(rawMaxChapterChars)
+      ? Math.min(40000, Math.max(2000, Math.round(rawMaxChapterChars)))
+      : DEFAULT_OPENAI_CONFIG.maxChapterChars,
+  };
   let restoredOpenAi = false;
   if (!mergedOpenAi.apiKey && openaiBackup?.apiKey) {
     mergedOpenAi.apiKey = openaiBackup.apiKey;

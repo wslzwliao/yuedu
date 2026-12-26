@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, Loader2, Replace, Sparkles, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Loader2, Plus, Replace, Sparkles, Trash2, X } from 'lucide-react';
 import {
   combineFullPrompt,
   compilePresetMessages,
+  isV4PlusModel,
   matchCharactersInText,
   parseLlmPromptOutput,
   resolveDimensions,
@@ -12,6 +13,7 @@ import type {
   Book,
   Chapter,
   CharacterCard,
+  CharCaptionItem,
   ImageEndpoint,
   ImageScheme,
   OpenAiConfig,
@@ -19,8 +21,8 @@ import type {
   PromptPreset,
   ReplaceRule,
 } from '../types';
-import { applyOutputReplaceRules, transformNovelText } from '../lib/textEngine';
-import { isNaturalLanguageModel } from '../defaults';
+import { applyOutputReplaceRules, stripCustomXmlTags, transformNovelText } from '../lib/textEngine';
+import { DEFAULT_STRIP_TAGS, isNaturalLanguageModel } from '../defaults';
 
 export interface ParagraphTarget {
   book: Book;
@@ -98,6 +100,7 @@ export function PromptActionSheet({
   const [selectedCharIds, setSelectedCharIds] = useState<string[]>([]);
   const [positivePrompt, setPositivePrompt] = useState('');
   const [negativePrompt, setNegativePrompt] = useState('');
+  const [charCaptions, setCharCaptions] = useState<CharCaptionItem[]>([]);
   const [aspectOverride, setAspectOverride] = useState<AspectPreset | 'scheme'>('scheme');
   const [seedInput, setSeedInput] = useState('');
   const [thinking, setThinking] = useState('');
@@ -113,13 +116,18 @@ export function PromptActionSheet({
     return characters.filter((c) => !c.bookId || c.bookId === target.book.id);
   }, [characters, target]);
 
+  const stripTags = openaiConfig.customStripTags ?? DEFAULT_STRIP_TAGS;
+
   const fullParagraphText = target
-    ? transformNovelText(
-        target.chapter.paragraphs[target.paragraphIndex] || '',
-        replaceRules,
-        target.book.conversionMode,
-        target.book.id,
-        true
+    ? stripCustomXmlTags(
+        transformNovelText(
+          target.chapter.paragraphs[target.paragraphIndex] || '',
+          replaceRules,
+          target.book.conversionMode,
+          target.book.id,
+          true
+        ),
+        stripTags
       )
     : '';
 
@@ -139,17 +147,20 @@ export function PromptActionSheet({
     const lines: string[] = [];
     for (let i = start; i <= end; i += 1) {
       if (i === target.paragraphIndex) continue;
-      const t = transformNovelText(
-        target.chapter.paragraphs[i],
-        replaceRules,
-        target.book.conversionMode,
-        target.book.id,
-        true
+      const t = stripCustomXmlTags(
+        transformNovelText(
+          target.chapter.paragraphs[i],
+          replaceRules,
+          target.book.conversionMode,
+          target.book.id,
+          true
+        ),
+        stripTags
       );
-      lines.push(t);
+      if (t) lines.push(t);
     }
     return lines.join('\n');
-  }, [target, openaiConfig.contextBefore, openaiConfig.contextAfter, replaceRules]);
+  }, [target, openaiConfig.contextBefore, openaiConfig.contextAfter, replaceRules, stripTags]);
 
   useEffect(() => {
     if (!target || !targetKey) {
@@ -176,6 +187,7 @@ export function PromptActionSheet({
     setSelectionText(nextSelection);
     setPositivePrompt(target.initialPositivePrompt || '');
     setNegativePrompt(target.initialNegativePrompt || matchedScheme?.negativePrompt || '');
+    setCharCaptions([]);
     setAspectOverride('scheme');
     setSeedInput(typeof target.initialSeed === 'number' ? String(target.initialSeed) : '');
     setThinking('');
@@ -250,6 +262,15 @@ export function PromptActionSheet({
       const dims = resolveDimensions(effectiveScheme, suggestedAspect);
       const parsedSeed = seedInput.trim() === '' ? undefined : Number(seedInput.trim());
 
+      const cleanSlots = charCaptions
+        .map((s) => ({
+          ...s,
+          caption: s.caption.trim(),
+          ...(s.negative?.trim() ? { negative: s.negative.trim() } : { negative: undefined }),
+          ...(s.name?.trim() ? { name: s.name.trim() } : { name: undefined }),
+        }))
+        .filter((s) => s.caption.length > 0);
+
       onEnqueueImage({
         bookId: target.book.id,
         chapterId: target.chapter.id,
@@ -261,6 +282,7 @@ export function PromptActionSheet({
         characterIds: selectedCharIds,
         positivePrompt: finalPositive,
         negativePrompt: finalNegative,
+        ...(cleanSlots.length > 0 ? { charCaptions: cleanSlots } : {}),
         schemeName: activeScheme.name,
         model: activeScheme.model,
         sampler: activeScheme.sampler,
@@ -283,6 +305,7 @@ export function PromptActionSheet({
       activeEndpoint,
       aspectOverride,
       seedInput,
+      charCaptions,
       onEnqueueImage,
       selectedCharIds,
       rawSelection,
@@ -305,7 +328,7 @@ export function PromptActionSheet({
     }
     setLlmLoading(true);
     try {
-      let parsed = parseLlmPromptOutput('');
+      let parsed = parseLlmPromptOutput('', stripTags);
       let lastErr = '';
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const res = await fetch('/api/proxy/openai', {
@@ -326,7 +349,7 @@ export function PromptActionSheet({
           if (attempt === 0 && (res.status >= 500 || lastErr.includes('空'))) continue;
           throw new Error(lastErr);
         }
-        parsed = parseLlmPromptOutput(data.content || '');
+        parsed = parseLlmPromptOutput(data.content || '', stripTags);
         if (parsed.rejectedReason) {
           throw new Error(parsed.rejectedReason);
         }
@@ -345,6 +368,17 @@ export function PromptActionSheet({
         .filter(Boolean)
         .join(', ');
       setNegativePrompt(mergedNeg);
+      setCharCaptions(
+        (parsed.charCaptions || [])
+          .map((slot) => ({
+            ...slot,
+            caption: applyOutputReplaceRules(slot.caption, replaceRules, bookId),
+            ...(slot.negative
+              ? { negative: applyOutputReplaceRules(slot.negative, replaceRules, bookId) }
+              : {}),
+          }))
+          .filter((slot) => slot.caption.trim().length > 0)
+      );
       setThinking(parsed.thinking || '');
       if (parsed.aspect && aspectOverride === 'scheme' && activeScheme?.aspect === 'auto') {
         setAspectOverride(parsed.aspect);
@@ -673,6 +707,97 @@ export function PromptActionSheet({
                 className="w-full p-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular leading-relaxed focus:outline-none focus:border-[var(--accent)]"
               />
             </label>
+
+            {(charCaptions.length > 0 || (activeScheme && isV4PlusModel(activeScheme.model))) && (
+              <div className="p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <span className="text-xs font-medium text-[var(--text-secondary)]">
+                      多角色独立槽位（NovelAI V4/V5）
+                    </span>
+                    <span className="text-[11px] text-[var(--text-muted)] ml-1.5 tabular-nums">
+                      {charCaptions.length}/6
+                    </span>
+                  </div>
+                  {charCaptions.length < 6 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCharCaptions((prev) => [
+                          ...prev,
+                          { name: `角色 ${prev.length + 1}`, caption: '' },
+                        ])
+                      }
+                      className="h-7 px-2.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[11px] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)] flex items-center gap-1"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>添加角色槽位</span>
+                    </button>
+                  )}
+                </div>
+
+                {charCaptions.length === 0 ? (
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    支持将双人/多人特征拆进独立 <span className="font-mono-tabular">char_captions</span> 槽位，避免串色并支持 <span className="font-mono-tabular">source# / target# / mutual#</span>。留空则仅使用上方统一提示词。
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {charCaptions.map((slot, idx) => (
+                      <div
+                        key={idx}
+                        className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-2"
+                      >
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={slot.name || ''}
+                            onChange={(e) =>
+                              setCharCaptions((prev) =>
+                                prev.map((it, i) => (i === idx ? { ...it, name: e.target.value } : it))
+                              )
+                            }
+                            placeholder={`角色 ${idx + 1} 名称（仅标注）`}
+                            className="flex-1 h-8 px-2 rounded-md bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCharCaptions((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            aria-label="删除角色槽位"
+                            className="w-7 h-7 flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--danger)]"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <textarea
+                          rows={2}
+                          value={slot.caption}
+                          onChange={(e) =>
+                            setCharCaptions((prev) =>
+                              prev.map((it, i) => (i === idx ? { ...it, caption: e.target.value } : it))
+                            )
+                          }
+                          placeholder="girl/boy, 外观, 服装, 表情, 视线, 动作, source#/target#/mutual#..."
+                          className="w-full p-2 rounded-md bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular leading-relaxed focus:outline-none focus:border-[var(--accent)]"
+                        />
+                        <input
+                          type="text"
+                          value={slot.negative || ''}
+                          onChange={(e) =>
+                            setCharCaptions((prev) =>
+                              prev.map((it, i) => (i === idx ? { ...it, negative: e.target.value } : it))
+                            )
+                          }
+                          placeholder="可选：该角色独立负面词"
+                          className="w-full h-8 px-2 rounded-md bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[11px] font-mono-tabular"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {error && (

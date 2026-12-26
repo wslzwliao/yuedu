@@ -1,10 +1,102 @@
+import { DEFAULT_STRIP_TAGS } from '../defaults';
+import { stripCustomXmlTags } from './textEngine';
 import type {
   AspectPreset,
   CharacterCard,
+  CharCaptionItem,
   ImageScheme,
+  PromptBlock,
   PromptMode,
   PromptPreset,
 } from '../types';
+
+export function isV4PlusModel(model: string): boolean {
+  const lower = (model || '').toLowerCase();
+  return lower.includes('nai-diffusion-4') || lower.includes('nai-diffusion-5');
+}
+
+export function buildCharCaptionsInstruction(model: string): string {
+  if (!isV4PlusModel(model)) return '';
+  return [
+    '【NovelAI V4/V5 原生多角色独立槽位（可选，推荐用于双人及以上画面）】',
+    '若画面中有多个明确角色，除将场景/人数/景别/光影/互动放在 `positive` 外，还可在 JSON 中额外返回 `charCaptions` 数组（最多 6 人）：',
+    '"charCaptions": [{ "name": "角色原名", "caption": "girl/boy, 外观, 服装, 表情, 视线, 动作（可使用 source#/target#/mutual# 绑定）", "negative": "" }]',
+    '注意：`characters` 仍仅用于同步新角色或永久外貌变化；单人或简单画面可省略 `charCaptions`。',
+  ].join('\n');
+}
+
+export function extractCharCaptionsFromRaw(value: unknown): CharCaptionItem[] {
+  if (!Array.isArray(value)) return [];
+  const results: CharCaptionItem[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const rawCaption =
+      typeof rec.caption === 'string'
+        ? rec.caption
+        : typeof rec.tag === 'string'
+          ? rec.tag
+          : typeof rec.prompt === 'string'
+            ? rec.prompt
+            : '';
+    const nl = typeof rec.nl === 'string' ? rec.nl.trim() : '';
+    const parts = [rawCaption.trim(), nl].filter(Boolean);
+    const caption = parts.join(', ').trim();
+    if (!caption) continue;
+    const negative =
+      typeof rec.negative === 'string'
+        ? rec.negative.trim()
+        : typeof rec.uc === 'string'
+          ? rec.uc.trim()
+          : '';
+    const name = typeof rec.name === 'string' ? rec.name.trim() : undefined;
+    let center: { x: number; y: number } | undefined;
+    if (rec.center && typeof rec.center === 'object') {
+      const c = rec.center as { x?: unknown; y?: unknown };
+      const cx = Number(c.x);
+      const cy = Number(c.y);
+      if (Number.isFinite(cx) && Number.isFinite(cy)) {
+        center = {
+          x: Math.min(1, Math.max(0, cx)),
+          y: Math.min(1, Math.max(0, cy)),
+        };
+      }
+    }
+    results.push({
+      caption,
+      ...(negative ? { negative } : {}),
+      ...(center ? { center } : {}),
+      ...(name ? { name } : {}),
+    });
+    if (results.length >= 6) break;
+  }
+  return results;
+}
+
+function isContextOrOutputBlock(block: PromptBlock): boolean {
+  if (block.role === 'system') return false;
+  return (
+    /\{\{\s*(selection|context)\s*\}\}/.test(block.content) ||
+    /"positive"\s*:/.test(block.content)
+  );
+}
+
+/**
+ * Order native illustration blocks and imported SillyTavern blocks according to `preset.stPlacement`.
+ * - `'before'` (default): SillyTavern blocks first -> native rules -> native context/JSON schema at the end.
+ * - `'after'`: native rules first -> SillyTavern blocks -> native context/JSON schema anchored at the end.
+ */
+export function orderPresetBlocks(preset: PromptPreset): PromptBlock[] {
+  const stBlocks = preset.blocks.filter((b) => b.source === 'sillytavern');
+  if (stBlocks.length === 0) return preset.blocks;
+  const nativeBlocks = preset.blocks.filter((b) => b.source !== 'sillytavern');
+  if (preset.stPlacement === 'after') {
+    const nativeLead = nativeBlocks.filter((b) => !isContextOrOutputBlock(b));
+    const nativeTail = nativeBlocks.filter((b) => isContextOrOutputBlock(b));
+    return [...nativeLead, ...stBlocks, ...nativeTail];
+  }
+  return [...stBlocks, ...nativeBlocks];
+}
 
 export interface CompiledMessage {
   role: 'system' | 'user' | 'assistant';
@@ -65,7 +157,7 @@ export function compilePresetMessages(params: {
     mode: promptMode === 'tags' ? 'Danbooru 标签模式' : '自然语言描述模式',
   };
 
-  return preset.blocks
+  return orderPresetBlocks(preset)
     .filter((block) => block.enabled)
     .filter((block) => block.modeFilter === 'all' || block.modeFilter === promptMode)
     .map((block) => ({
@@ -106,11 +198,12 @@ export function compilePresetPrefixMessages(params: {
     mode: promptMode === 'tags' ? 'Danbooru 标签模式' : '自然语言描述模式',
   };
 
-  return preset.blocks
-    .filter((block) => block.enabled && block.role === 'system')
+  return orderPresetBlocks(preset)
+    .filter((block) => block.enabled)
     .filter((block) => block.modeFilter === 'all' || block.modeFilter === promptMode)
+    .filter((block) => block.role === 'system' || !isContextOrOutputBlock(block))
     .map((block) => ({
-      role: 'system' as const,
+      role: block.role,
       content: renderPresetTemplate(block.content, vars, promptMode),
     }))
     .filter((m) => m.content.length > 0);
@@ -122,6 +215,7 @@ export interface ParsedPromptResult {
   aspect?: AspectPreset;
   thinking?: string;
   index?: number;
+  charCaptions?: CharCaptionItem[];
   rejectedReason?: string;
 }
 
@@ -158,7 +252,10 @@ export function detectInvalidPrompt(text: string): string | null {
   return null;
 }
 
-export function parseLlmPromptOutput(raw: string): ParsedPromptResult {
+export function parseLlmPromptOutput(
+  raw: string,
+  customStripTags: string | undefined = DEFAULT_STRIP_TAGS
+): ParsedPromptResult {
   let text = raw.trim();
   let thinking: string | undefined;
 
@@ -173,6 +270,8 @@ export function parseLlmPromptOutput(raw: string): ParsedPromptResult {
     thinking = text.slice(idx + '<thinking>'.length).trim();
     text = text.slice(0, idx).trim();
   }
+  // Strip any configured custom XML non-body tags (e.g. ta_plan, think_nya, thought, cot, status)
+  text = stripCustomXmlTags(text, customStripTags, { stripUnclosed: true });
 
   // Strip markdown code fences if present
   const fenceMatch = text.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
@@ -187,11 +286,15 @@ export function parseLlmPromptOutput(raw: string): ParsedPromptResult {
         positive?: unknown;
         positive_prompt?: unknown;
         prompt?: unknown;
+        tag?: unknown;
         negative?: unknown;
         negative_prompt?: unknown;
         aspect?: unknown;
         index?: unknown;
         paragraphIndex?: unknown;
+        charCaptions?: unknown;
+        char_captions?: unknown;
+        characters?: unknown;
       };
       const positive =
         typeof parsed.positive === 'string'
@@ -200,7 +303,9 @@ export function parseLlmPromptOutput(raw: string): ParsedPromptResult {
             ? parsed.positive_prompt.trim()
             : typeof parsed.prompt === 'string'
               ? parsed.prompt.trim()
-              : '';
+              : typeof parsed.tag === 'string'
+                ? parsed.tag.trim()
+                : '';
       const negative =
         typeof parsed.negative === 'string'
           ? parsed.negative.trim()
@@ -219,15 +324,20 @@ export function parseLlmPromptOutput(raw: string): ParsedPromptResult {
             ? parsed.paragraphIndex
             : Number(parsed.index ?? parsed.paragraphIndex);
       const index = Number.isFinite(rawIdx) && rawIdx >= 0 ? Math.floor(rawIdx) : undefined;
+      const directCaptions = extractCharCaptionsFromRaw(parsed.charCaptions ?? parsed.char_captions);
+      // Fallback: if a custom preset returned `characters[]` items with `tag`/`caption`/`prompt` (not `appearanceTags`)
+      const charCaptions =
+        directCaptions.length > 0 ? directCaptions : extractCharCaptionsFromRaw(parsed.characters);
+      const captionField = charCaptions.length > 0 ? { charCaptions } : {};
       if (positive) {
         const rejectedReason = detectInvalidPrompt(positive);
         if (rejectedReason) {
-          return { positive: '', negative, aspect, thinking, index, rejectedReason };
+          return { positive: '', negative, aspect, thinking, index, ...captionField, rejectedReason };
         }
-        return { positive, negative, aspect, thinking, index };
+        return { positive, negative, aspect, thinking, index, ...captionField };
       }
       // If JSON parsed cleanly but positive is empty, do not treat "{}" as a prompt
-      return { positive: '', negative, aspect, thinking, index };
+      return { positive: '', negative, aspect, thinking, index, ...captionField };
     } catch {
       // fall through to raw text
     }

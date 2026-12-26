@@ -1417,6 +1417,7 @@ app.post('/api/proxy/image', async (req: Request, res: Response) => {
       seed,
       noiseSchedule = 'karras',
       customExtraFields,
+      charCaptions,
     } = req.body ?? {};
 
     if (typeof endpointUrl !== 'string' || !endpointUrl.trim()) {
@@ -1508,7 +1509,44 @@ app.post('/api/proxy/image', async (req: Request, res: Response) => {
       // Standard NovelAI / v4 / v4.5 / Latent NovelAI-compatible payload
       const isV4Plus = String(model).includes('nai-diffusion-4') || String(model).includes('nai-diffusion-5');
       const effectiveSteps = isLatentTarget ? clampLatentSteps(safeSteps) : safeSteps;
-      logDetail = `格式: ${payloadFormat} · 尺寸: ${safeWidth}×${safeHeight} · 步数: ${effectiveSteps}`;
+
+      // Sanitize optional NovelAI V4/V4.5/V5 native multi-character slots (up to 6)
+      const safeCharSlots: Array<{ caption: string; negative: string; center?: { x: number; y: number } }> = [];
+      if (isV4Plus && Array.isArray(charCaptions)) {
+        for (const rawItem of charCaptions.slice(0, 6)) {
+          if (!rawItem || typeof rawItem !== 'object') continue;
+          const rec = rawItem as {
+            caption?: unknown;
+            tag?: unknown;
+            negative?: unknown;
+            center?: unknown;
+          };
+          const caption =
+            typeof rec.caption === 'string'
+              ? rec.caption.trim().slice(0, 2000)
+              : typeof rec.tag === 'string'
+                ? rec.tag.trim().slice(0, 2000)
+                : '';
+          if (!caption) continue;
+          const negative = typeof rec.negative === 'string' ? rec.negative.trim().slice(0, 1000) : '';
+          let center: { x: number; y: number } | undefined;
+          if (rec.center && typeof rec.center === 'object') {
+            const c = rec.center as { x?: unknown; y?: unknown };
+            const cx = Number(c.x);
+            const cy = Number(c.y);
+            if (Number.isFinite(cx) && Number.isFinite(cy)) {
+              center = {
+                x: Math.min(1, Math.max(0, cx)),
+                y: Math.min(1, Math.max(0, cy)),
+              };
+            }
+          }
+          safeCharSlots.push({ caption, negative, center });
+        }
+      }
+
+      const charLogNote = safeCharSlots.length > 0 ? ` · 角色槽位: ${safeCharSlots.length}` : '';
+      logDetail = `格式: ${payloadFormat} · 尺寸: ${safeWidth}×${safeHeight} · 步数: ${effectiveSteps}${charLogNote}`;
       const parameters: Record<string, unknown> = {
         params_version: isV4Plus ? 3 : 1,
         width: safeWidth,
@@ -1532,18 +1570,41 @@ app.post('/api/proxy/image', async (req: Request, res: Response) => {
       };
 
       if (isV4Plus) {
+        const hasCustomCoords = safeCharSlots.some((s) => s.center !== undefined);
+        const posCharCaptions = safeCharSlots.map((slot, idx) => {
+          const defaultX =
+            safeCharSlots.length === 1
+              ? 0.5
+              : Number(((idx + 1) / (safeCharSlots.length + 1)).toFixed(3));
+          const center = slot.center || { x: defaultX, y: 0.5 };
+          return {
+            char_caption: slot.caption,
+            centers: [center],
+          };
+        });
+        const negCharCaptions = safeCharSlots.map((slot, idx) => {
+          const defaultX =
+            safeCharSlots.length === 1
+              ? 0.5
+              : Number(((idx + 1) / (safeCharSlots.length + 1)).toFixed(3));
+          const center = slot.center || { x: defaultX, y: 0.5 };
+          return {
+            char_caption: slot.negative,
+            centers: [center],
+          };
+        });
         parameters.v4_prompt = {
           caption: {
             base_caption: prompt.trim(),
-            char_captions: [],
+            char_captions: posCharCaptions,
           },
-          use_coords: false,
+          use_coords: hasCustomCoords,
           use_order: true,
         };
         parameters.v4_negative_prompt = {
           caption: {
             base_caption: String(negativePrompt || ''),
-            char_captions: [],
+            char_captions: negCharCaptions,
           },
           legacy_uc: false,
         };

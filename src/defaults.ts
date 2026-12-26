@@ -34,6 +34,11 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   bgImageTextTone: 'auto',
 };
 
+export const DEFAULT_STRIP_TAGS =
+  'ta_plan, ta_hub, ta_record, ta_choices, ta_npc_inner, ta_inner, ta_status, ta_time, ta_resolve, ta_noise_pad, think_nya, summary, options, thinking, think, thought, cot, status, statusbar, UpdateVariable, tableEdit';
+
+export const DEFAULT_MAX_CHAPTER_CHARS = 12000;
+
 export const DEFAULT_OPENAI_CONFIG: OpenAiConfig = {
   baseUrl: 'https://api.openai.com/v1',
   apiKey: '',
@@ -43,6 +48,8 @@ export const DEFAULT_OPENAI_CONFIG: OpenAiConfig = {
   contextBefore: 2,
   contextAfter: 1,
   promptMode: 'tags',
+  customStripTags: DEFAULT_STRIP_TAGS,
+  maxChapterChars: DEFAULT_MAX_CHAPTER_CHARS,
 };
 
 export const DEFAULT_ENDPOINTS: ImageEndpoint[] = [
