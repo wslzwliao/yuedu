@@ -23,7 +23,7 @@ import type {
 } from '../types';
 import { applyOutputReplaceRules, stripCustomXmlTags, transformNovelText } from '../lib/textEngine';
 import { DEFAULT_STRIP_TAGS, isNaturalLanguageModel } from '../defaults';
-import { sanitizePromptMessages, summarizeAuditStats, type AuditFilterConfig, type AuditRuleAction } from '../lib/auditFilter';
+import { type AuditFilterConfig, type AuditRuleAction } from '../lib/auditFilter';
 import { loadAuditFilterConfig, saveAuditFilterConfig, prepareReaderPromptMessages, parseAuditFilterConfig, serializeAuditFilterConfig } from '../lib/auditFilterReaderAdapter';
 
 export interface ParagraphTarget {
@@ -416,7 +416,7 @@ export function PromptActionSheet({
     }
     setLlmLoading(true);
     try {
-      const filteredRequest = prepareReaderPromptMessages(compiledMessages);
+      const filteredRequest = prepareReaderPromptMessages(compiledMessages, auditConfig);
       setAuditSummary(filteredRequest.summary);
       let parsed = parseLlmPromptOutput('', stripTags);
       let lastErr = '';
@@ -441,7 +441,7 @@ export function PromptActionSheet({
           if (attempt === 0 && (res.status >= 500 || lastErr.includes('空'))) continue;
           throw new Error(lastErr);
         }
-        parsed = parseLlmPromptOutput(data.content || '', stripTags);
+        parsed = parseLlmPromptOutput(filteredRequest.restoreText(data.content || ''), stripTags);
         if (parsed.rejectedReason) {
           throw new Error(parsed.rejectedReason);
         }
@@ -961,9 +961,9 @@ export function PromptActionSheet({
                 type="button"
                 disabled={!auditConfig.enabled}
                 onClick={() => {
-                  const preview = sanitizePromptMessages(compiledMessages, auditConfig);
-                  setAuditSummary(summarizeAuditStats(preview.stats));
-                  setAuditPreview(preview.value.map((message) => {
+                  const preview = prepareReaderPromptMessages(compiledMessages, auditConfig);
+                  setAuditSummary(preview.summary);
+                  setAuditPreview(preview.messages.map((message) => {
                     const body = typeof message.content === 'string'
                       ? message.content
                       : JSON.stringify(message.content, null, 2);
