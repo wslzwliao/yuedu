@@ -10,6 +10,7 @@ import {
 } from './auditFilter';
 
 import { filterPlainText, restorePlainText, clearShushanSessionCache } from './auditFilter/plainTextProxy';
+import { scanPromptSecurity } from './promptSecurity';
 
 import {
   DEFAULT_AGE_TERMS,
@@ -147,16 +148,23 @@ export function prepareReaderPromptMessages<T extends { role: string; content: u
   const sessionKey = `reader-audit-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const proxyResults: Array<ReturnType<typeof filterPlainText>> = [];
 
+  // Screen untrusted user/tool content before legacy text proxy and lexicon filtering.
+  // System/developer messages are excluded by scanPromptSecurity itself.
+  const securityResult = scanPromptSecurity(messages, {
+    enabled: config.enabled,
+    action: 'isolate',
+  });
+
   // Apply plain-text proxy only to non-JSON string messages when enabled
   const proxyMessages = useProxy
-    ? messages.map((message) => {
+    ? securityResult.messages.map((message) => {
         if (typeof message.content !== 'string') return message;
         if (config.structure.json && looksLikeJsonDocument(message.content)) return message;
         const filtered = filterPlainText(message.content, { sessionKey });
         proxyResults.push(filtered);
         return { ...message, content: filtered.text };
       })
-    : messages;
+    : securityResult.messages;
 
   // Respect user's structure toggles; disable category lexicons when running pure 'proxy' mode so the two systems don't fight
   const effectiveConfig: AuditFilterConfig = useLexicon
@@ -201,7 +209,10 @@ export function prepareReaderPromptMessages<T extends { role: string; content: u
       : mode === 'both'
         ? `代理+词库叠加（代理替换 ${proxyChangedMessages} 条消息）`
         : '分类词库模式';
-  const summary = `${modeLabel} · ${summarizeAuditStats(result.stats)}`;
+  const securityLabel = securityResult.findings.length
+    ? `提示词安全命中 ${securityResult.findings.length} 处（隔离 ${securityResult.isolatedCount} 条）`
+    : '提示词安全未命中';
+  const summary = `${securityLabel} · ${modeLabel} · ${summarizeAuditStats(result.stats)}`;
   return {
     messages: result.value,
     stats: result.stats,
@@ -210,5 +221,10 @@ export function prepareReaderPromptMessages<T extends { role: string; content: u
     restoreText,
     dispose,
     proxyChangedMessages,
+    securityFindings: securityResult.findings,
+    securityStats: {
+      detected: securityResult.findings.length,
+      isolated: securityResult.isolatedCount,
+    },
   };
 }
