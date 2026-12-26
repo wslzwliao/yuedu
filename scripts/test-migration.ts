@@ -10,7 +10,7 @@ import {
 import type { CharacterCard } from '../src/types';
 import { parseExtractedCharacters, parseCharacterUpdatesFromRaw } from '../src/lib/characterExtractor';
 import { buildProviderRequest } from '../src/lib/providerProtocols';
-import { createRunRecord, finishRunRecord, loadRunHistory, saveRunHistory } from '../src/lib/runHistory';
+import { clearRunHistory, createRunRecord, finishRunRecord, loadRunHistory, saveRunHistory } from '../src/lib/runHistory';
 
 const normalized = normalizeReaderMessages([
   { role:'assistant', content:null, tool_calls:[{id:'call-1',type:'function',function:{name:'lookup',arguments:'{"q":"x"}'}}] },
@@ -99,4 +99,7 @@ assert.equal(loadRunHistory().records.find(r=>r.id===runA.record.id)?.status,'ru
 assert.equal(loadRunHistory(true).records.find(r=>r.id===runA.record.id)?.status,'interrupted');
 history=finishRunRecord(loadRunHistory(),runA.record.id,{status:'success'});
 assert.equal(history.records.find(r=>r.id===runB.record.id)?.status,'running');
+clearRunHistory();
+assert.equal(loadRunHistory().records.length,1);
+assert.equal(loadRunHistory().records[0].id,runB.record.id);
 console.log('request pipeline, response recovery, and character memory tests passed');
