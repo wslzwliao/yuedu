@@ -182,8 +182,18 @@ export function createPrivacyStreamBuffer(ledger: AuditLedger) {
   return {
     push(chunk: string, restore = false): string {
       const combined = pending + chunk;
-      const keep = Math.min(Math.max(0, maxTokenLength - 1), combined.length);
-      const boundary = combined.length - keep;
+      let boundary = combined.length;
+      if (restore && maxTokenLength > 1) {
+        for (const entry of ledger.entries) {
+          const token = entry.token;
+          const limit = Math.min(token.length - 1, combined.length);
+          for (let size = 1; size <= limit; size += 1) {
+            if (combined.endsWith(token.slice(0, size))) {
+              boundary = Math.min(boundary, combined.length - size);
+            }
+          }
+        }
+      }
       let safe = combined.slice(0, boundary);
       pending = combined.slice(boundary);
       if (restore) safe = restorePrivacyPlaceholders(safe, ledger);
