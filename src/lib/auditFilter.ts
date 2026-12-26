@@ -11,6 +11,12 @@ export interface AuditRule {
 }
 export interface AuditFilterConfig {
   enabled: boolean;
+  lexicon: {
+    age: { enabled: boolean; action: AuditRuleAction; threshold: number };
+    school: { enabled: boolean; action: AuditRuleAction };
+    occupation: { enabled: boolean; action: AuditRuleAction };
+    sensitive: { enabled: boolean; action: AuditRuleAction };
+  };
   privacy: { email: boolean; phone: boolean; apiKey: boolean; };
   structure: { json: boolean; xml: boolean; yaml: boolean; keyValue: boolean; };
   rules: AuditRule[];
@@ -18,7 +24,8 @@ export interface AuditFilterConfig {
 }
 export interface AuditStats {
   scannedMessages: number; changedMessages: number; privacyHits: number;
-  ruleHits: number; blockedHits: number; structuredValues: number;\n  ageHits: number; schoolHits: number; occupationHits: number; sensitiveHits: number;
+  ruleHits: number; blockedHits: number; structuredValues: number;
+  ageHits: number; schoolHits: number; occupationHits: number; sensitiveHits: number;
 }
 export interface AuditLedger {
   requestId: string;
@@ -28,6 +35,12 @@ export interface AuditResult<T> { value: T; stats: AuditStats; ledger: AuditLedg
 
 export const DEFAULT_AUDIT_FILTER_CONFIG: AuditFilterConfig = {
   enabled: true,
+  lexicon: {
+    age: { enabled: true, action: 'block', threshold: 18 },
+    school: { enabled: true, action: 'flag' },
+    occupation: { enabled: true, action: 'flag' },
+    sensitive: { enabled: true, action: 'block' },
+  },
   privacy: { email: true, phone: true, apiKey: true },
   structure: { json: true, xml: true, yaml: true, keyValue: true },
   rules: [],
@@ -36,8 +49,14 @@ export const DEFAULT_AUDIT_FILTER_CONFIG: AuditFilterConfig = {
   privacyPlaceholder: '[隐私信息]',
 };
 
-import { DEFAULT_AGE_TERMS, DEFAULT_SCHOOL_TERMS, DEFAULT_OCCUPATION_TERMS, DEFAULT_SENSITIVE_TERMS } from './auditFilterLexicon';\n\nfunction createStats(): AuditStats {
-  return { scannedMessages: 0, changedMessages: 0, privacyHits: 0, ruleHits: 0, blockedHits: 0, structuredValues: 0, ageHits: 0, schoolHits: 0, occupationHits: 0, sensitiveHits: 0 };
+import { DEFAULT_AGE_TERMS, DEFAULT_SCHOOL_TERMS, DEFAULT_OCCUPATION_TERMS, DEFAULT_SENSITIVE_TERMS } from './auditFilterLexicon';
+
+function createStats(): AuditStats {
+  return {
+    scannedMessages: 0, changedMessages: 0, privacyHits: 0, ruleHits: 0,
+    blockedHits: 0, structuredValues: 0, ageHits: 0, schoolHits: 0,
+    occupationHits: 0, sensitiveHits: 0,
+  };
 }
 function createLedger(requestId: string): AuditLedger { return { requestId, entries: [] }; }
 function makeToken(index: number): string { return '[[YUE_DU_PRIVATE_' + index + '_END]]'; }
@@ -91,7 +110,7 @@ function applyRules(text: string, config: AuditFilterConfig, stats: AuditStats):
 }
 function parseAgeNumber(raw: string): number {
   const token = String(raw || '').trim();
-  if (/^\\d+$/.test(token)) return Number(token);
+  if (/^\d+$/.test(token)) return Number(token);
   const digits: Record<string, number> = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
   if (token === '十') return 10;
   if (token.length === 1 && digits[token] !== undefined) return digits[token];
@@ -119,7 +138,10 @@ function applyTermLexicon(
   const sorted = [...terms].sort((a, b) => b.length - a.length);
   const regex = new RegExp(sorted.map(escapeRegExp).join('|'), 'giu');
   return text.replace(regex, (match) => {
-    if (category === 'age') stats.ageHits += 1;\n    else if (category === 'school') stats.schoolHits += 1;\n    else if (category === 'occupation') stats.occupationHits += 1;\n    else stats.sensitiveHits += 1;
+    if (category === 'age') stats.ageHits += 1;
+    else if (category === 'school') stats.schoolHits += 1;
+    else if (category === 'occupation') stats.occupationHits += 1;
+    else stats.sensitiveHits += 1;
     if (action === 'block') stats.blockedHits += 1;
     return applyLexiconAction(match, action, config);
   });
@@ -129,7 +151,7 @@ function applyAgeLexicon(text: string, config: AuditFilterConfig, stats: AuditSt
   const setting = config.lexicon.age;
   if (!setting.enabled) return text;
   let result = applyTermLexicon(text, DEFAULT_AGE_TERMS, setting.action, 'age', config, stats);
-  const agePattern = /(\\d{1,3}|[零〇一二两三四五六七八九十]{1,3})\\s*(?:周?岁|岁半|years?\\s*old|yo)/giu;
+  const agePattern = /(\d{1,3}|[零〇一二两三四五六七八九十]{1,3})\s*(?:周?岁|岁半|years?\s*old|yo)/giu;
   result = result.replace(agePattern, (match, raw: string) => {
     const age = parseAgeNumber(raw);
     if (!Number.isFinite(age) || age <= 0 || age >= setting.threshold) return match;
@@ -276,5 +298,6 @@ export function createPrivacyStreamBuffer(ledger: AuditLedger) {
 export function summarizeAuditStats(stats: AuditStats): string {
   return '扫描 ' + stats.scannedMessages + ' 条消息 · 修改 ' + stats.changedMessages +
     ' 条 · 隐私脱敏 ' + stats.privacyHits + ' 处 · 规则命中 ' + stats.ruleHits +
-    ' 处 · 结构化字段 ' + stats.structuredValues + ' 处 · 年龄 ' + stats.ageHits + ' · 校园 ' + stats.schoolHits + ' · 职业 ' + stats.occupationHits + ' · 敏感词 ' + stats.sensitiveHits;
+    ' 处 · 结构化字段 ' + stats.structuredValues + ' 处 · 年龄 ' + stats.ageHits +
+    ' · 校园 ' + stats.schoolHits + ' · 职业 ' + stats.occupationHits + ' · 敏感词 ' + stats.sensitiveHits;
 }
