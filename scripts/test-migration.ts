@@ -33,12 +33,12 @@ assert.equal(tool.outcome,'tool-call');
 const retry = buildRetryPlan({attempt:0,maxTokens:1000,outcome:'truncated'});
 assert.equal(retry.retry,true);
 assert.ok(retry.maxTokens>1000);
-assert.equal(cleanReaderOutput('story\\n<tw-postscript>internal</tw-postscript>'),'story');
+assert.equal(cleanReaderOutput('story\n<tw-postscript>internal</tw-postscript>'),'story');
 
 const recovered = closeTruncatedJson('{"ok":true');
 assert.equal(recovered.changed,true);
 assert.deepEqual(JSON.parse(recovered.text),{ok:true});
-assert.equal(stripKnownTrailingBlocks('正文\\n<xxs-npc-memo>memo</xxs-npc-memo>').text,'正文');
+assert.equal(stripKnownTrailingBlocks('正文\n<xxs-npc-memo>memo</xxs-npc-memo>').text,'正文');
 
 const card:CharacterCard={id:'c1',name:'Alice',aliases:['A'],appearanceTags:'silver hair',bookId:'book1',note:'heroine'};
 let memory=upsertCharacterMemory(EMPTY_CHARACTER_MEMORY,{bookId:'book1',character:card,chapterIndex:1,changes:{personality:'calm'},summary:'first appearance'});
