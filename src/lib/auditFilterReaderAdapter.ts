@@ -4,9 +4,16 @@ import {
   summarizeAuditStats,
   type AuditFilterConfig,
   type AuditRule,
+  type AuditRuleAction,
 } from './auditFilter';
 
 export const AUDIT_FILTER_STORAGE_KEY = 'yuedu:audit-filter:v1';
+
+function normalizeAction(value: unknown, fallback: AuditRuleAction): AuditRuleAction {
+  return value === 'mask' || value === 'remove' || value === 'block' || value === 'flag'
+    ? value
+    : fallback;
+}
 
 function normalizeConfig(input: Partial<AuditFilterConfig>): AuditFilterConfig {
   const rules = Array.isArray(input.rules) ? input.rules.filter((rule): rule is AuditRule =>
@@ -23,13 +30,26 @@ function normalizeConfig(input: Partial<AuditFilterConfig>): AuditFilterConfig {
       age: {
         ...DEFAULT_AUDIT_FILTER_CONFIG.lexicon.age,
         ...(input.lexicon?.age || {}),
+        action: normalizeAction(input.lexicon?.age?.action, DEFAULT_AUDIT_FILTER_CONFIG.lexicon.age.action),
         threshold: Number.isFinite(Number(input.lexicon?.age?.threshold))
           ? Math.max(1, Math.min(99, Math.floor(Number(input.lexicon?.age?.threshold))))
           : DEFAULT_AUDIT_FILTER_CONFIG.lexicon.age.threshold,
       },
-      school: { ...DEFAULT_AUDIT_FILTER_CONFIG.lexicon.school, ...(input.lexicon?.school || {}) },
-      occupation: { ...DEFAULT_AUDIT_FILTER_CONFIG.lexicon.occupation, ...(input.lexicon?.occupation || {}) },
-      sensitive: { ...DEFAULT_AUDIT_FILTER_CONFIG.lexicon.sensitive, ...(input.lexicon?.sensitive || {}) },
+      school: {
+        ...DEFAULT_AUDIT_FILTER_CONFIG.lexicon.school,
+        ...(input.lexicon?.school || {}),
+        action: normalizeAction(input.lexicon?.school?.action, DEFAULT_AUDIT_FILTER_CONFIG.lexicon.school.action),
+      },
+      occupation: {
+        ...DEFAULT_AUDIT_FILTER_CONFIG.lexicon.occupation,
+        ...(input.lexicon?.occupation || {}),
+        action: normalizeAction(input.lexicon?.occupation?.action, DEFAULT_AUDIT_FILTER_CONFIG.lexicon.occupation.action),
+      },
+      sensitive: {
+        ...DEFAULT_AUDIT_FILTER_CONFIG.lexicon.sensitive,
+        ...(input.lexicon?.sensitive || {}),
+        action: normalizeAction(input.lexicon?.sensitive?.action, DEFAULT_AUDIT_FILTER_CONFIG.lexicon.sensitive.action),
+      },
     },
     privacy: { ...DEFAULT_AUDIT_FILTER_CONFIG.privacy, ...(input.privacy || {}) },
     structure: { ...DEFAULT_AUDIT_FILTER_CONFIG.structure, ...(input.structure || {}) },
