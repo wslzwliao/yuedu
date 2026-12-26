@@ -10,6 +10,7 @@ import {
   SAMPLE_BOOKS,
   SAMPLE_CHAPTERS,
 } from '../defaults';
+import type { CharacterMemoryStore } from './characterMemory';
 import type {
   Book,
   BookAsset,
@@ -430,4 +431,27 @@ export async function deleteIllustrations(ids: string[]): Promise<void> {
     await tx.store.delete(id);
   }
   await tx.done;
+}
+
+const CHARACTER_MEMORY_KEY = 'characterMemory:v1';
+
+export async function loadCharacterMemory(): Promise<CharacterMemoryStore> {
+  const db = await getDb();
+  const value = await db.get('kv', CHARACTER_MEMORY_KEY);
+  const { normalizeCharacterMemoryStore } = await import('./characterMemory');
+  return normalizeCharacterMemoryStore(value);
+}
+
+export async function saveCharacterMemory(value: CharacterMemoryStore): Promise<void> {
+  const db = await getDb();
+  await db.put('kv', value, CHARACTER_MEMORY_KEY);
+}
+
+export async function deleteCharacterMemoriesForBook(bookId: string): Promise<void> {
+  const current = await loadCharacterMemory();
+  const next = {
+    version: 1 as const,
+    records: current.records.filter((record) => record.bookId !== bookId),
+  };
+  await saveCharacterMemory(next);
 }
