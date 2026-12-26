@@ -189,6 +189,10 @@ export function ConfigView(props: ConfigViewProps) {
   };
 
   const handleFetchModels = async () => {
+    if ((openaiConfig.protocol || 'openai') !== 'openai') {
+      notify('模型列表拉取目前仅支持 OpenAI 兼容接口，请手动填写模型名称');
+      return;
+    }
     if (!openaiConfig.baseUrl.trim()) {
       notify('请先填写 OpenAI Base URL');
       return;
@@ -200,6 +204,7 @@ export function ConfigView(props: ConfigViewProps) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           baseUrl: openaiConfig.baseUrl,
+            protocol: openaiConfig.protocol || 'openai',
           apiKey: openaiConfig.apiKey,
         }),
       });
@@ -327,6 +332,7 @@ export function ConfigView(props: ConfigViewProps) {
           headers: { 'Content-Type': 'application/json', 'x-log-source': encodeURIComponent('角色提取') },
           body: JSON.stringify({
             baseUrl: openaiConfig.baseUrl,
+            protocol: openaiConfig.protocol || 'openai',
             apiKey: openaiConfig.apiKey,
             model: openaiConfig.model,
             messages: filtered.messages,
@@ -546,13 +552,30 @@ export function ConfigView(props: ConfigViewProps) {
           {/* OpenAI Base URL config */}
           <section className="space-y-4">
             <div>
-              <h2 className="text-base font-semibold">OpenAI 兼容接口（用于提炼提示词）</h2>
+              <h2 className="text-base font-semibold">AI 接口（用于提炼提示词）</h2>
               <p className="text-xs text-[var(--text-secondary)] mt-1">
-                填入你的 Base URL 后，后端代理会自动转发到 /v1/chat/completions，避免浏览器跨域拦截
+                支持 OpenAI Chat Completions、OpenAI Responses、Gemini 原生 generateContent 和 Anthropic Messages 协议；请求由后端代理转发。
               </p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)]">
+              <label className="block sm:col-span-2">
+                <span className="text-xs text-[var(--text-muted)] block mb-1">接口协议</span>
+                <select
+                  value={openaiConfig.protocol || 'openai'}
+                  onChange={(e) => onSetOpenaiConfig({ ...openaiConfig, protocol: e.target.value as OpenAiConfig['protocol'] })}
+                  className="w-full h-11 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
+                >
+                  <option value="openai">OpenAI Chat Completions（兼容接口）</option>
+                  <option value="responses">OpenAI Responses API</option>
+                  <option value="gemini">Google Gemini 原生 API</option>
+                  <option value="anthropic">Anthropic Messages API</option>
+                </select>
+                <span className="text-[11px] text-[var(--text-muted)] mt-1 block">
+                  切换协议后请确认 Base URL 和模型名称对应所选服务；Gemini/Anthropic 的模型列表需手动填写。
+                </span>
+              </label>
+
               <label className="block sm:col-span-2">
                 <span className="text-xs text-[var(--text-muted)] block mb-1">Base URL</span>
                 <input
@@ -590,7 +613,7 @@ export function ConfigView(props: ConfigViewProps) {
                     <button
                       type="button"
                       onClick={handleFetchModels}
-                      disabled={modelsLoading}
+                      disabled={modelsLoading || (openaiConfig.protocol || 'openai') !== 'openai'}
                       className="h-11 px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-xs font-medium hover:bg-[var(--bg-subtle)] whitespace-nowrap shrink-0 flex items-center gap-1"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${modelsLoading ? 'animate-spin' : ''}`} />
