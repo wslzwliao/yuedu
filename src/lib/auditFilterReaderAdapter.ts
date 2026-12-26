@@ -30,6 +30,10 @@ function normalizeAction(value: unknown, fallback: AuditRuleAction): AuditRuleAc
     : fallback;
 }
 
+function normalizeEnabled(value: unknown, fallback: boolean): boolean {
+  return typeof value === 'boolean' ? value : fallback;
+}
+
 function normalizeConfig(input: Partial<AuditFilterConfig>): AuditFilterConfig {
   const rules = Array.isArray(input.rules) ? input.rules.filter((rule): rule is AuditRule =>
     !!rule && typeof rule.id === 'string' && typeof rule.name === 'string' &&
@@ -45,6 +49,7 @@ function normalizeConfig(input: Partial<AuditFilterConfig>): AuditFilterConfig {
       age: {
         ...DEFAULT_AUDIT_FILTER_CONFIG.lexicon.age,
         ...(input.lexicon?.age || {}),
+        enabled: normalizeEnabled(input.lexicon?.age?.enabled, DEFAULT_AUDIT_FILTER_CONFIG.lexicon.age.enabled),
         action: normalizeAction(input.lexicon?.age?.action, DEFAULT_AUDIT_FILTER_CONFIG.lexicon.age.action),
         threshold: Number.isFinite(Number(input.lexicon?.age?.threshold))
           ? Math.max(1, Math.min(99, Math.floor(Number(input.lexicon?.age?.threshold))))
@@ -54,18 +59,21 @@ function normalizeConfig(input: Partial<AuditFilterConfig>): AuditFilterConfig {
       school: {
         ...DEFAULT_AUDIT_FILTER_CONFIG.lexicon.school,
         ...(input.lexicon?.school || {}),
+        enabled: normalizeEnabled(input.lexicon?.school?.enabled, DEFAULT_AUDIT_FILTER_CONFIG.lexicon.school.enabled),
         action: normalizeAction(input.lexicon?.school?.action, DEFAULT_AUDIT_FILTER_CONFIG.lexicon.school.action),
         terms: normalizeTerms(input.lexicon?.school?.terms, DEFAULT_SCHOOL_TERMS),
       },
       occupation: {
         ...DEFAULT_AUDIT_FILTER_CONFIG.lexicon.occupation,
         ...(input.lexicon?.occupation || {}),
+        enabled: normalizeEnabled(input.lexicon?.occupation?.enabled, DEFAULT_AUDIT_FILTER_CONFIG.lexicon.occupation.enabled),
         action: normalizeAction(input.lexicon?.occupation?.action, DEFAULT_AUDIT_FILTER_CONFIG.lexicon.occupation.action),
         terms: normalizeTerms(input.lexicon?.occupation?.terms, DEFAULT_OCCUPATION_TERMS),
       },
       sensitive: {
         ...DEFAULT_AUDIT_FILTER_CONFIG.lexicon.sensitive,
         ...(input.lexicon?.sensitive || {}),
+        enabled: normalizeEnabled(input.lexicon?.sensitive?.enabled, DEFAULT_AUDIT_FILTER_CONFIG.lexicon.sensitive.enabled),
         action: normalizeAction(input.lexicon?.sensitive?.action, DEFAULT_AUDIT_FILTER_CONFIG.lexicon.sensitive.action),
         terms: normalizeTerms(input.lexicon?.sensitive?.terms, DEFAULT_SENSITIVE_TERMS),
       },
