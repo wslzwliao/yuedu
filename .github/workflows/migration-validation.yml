@@ -1,0 +1,24 @@
+name: Migration validation
+
+on:
+  push:
+    branches: [feature/full-plugin-migration]
+  pull_request:
+    branches: [main]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install
+      - run: npm run lint
+      - run: npm run build
+      - run: npm run test:migration
+      - run: npm run test:prompt-security
+      - run: npm run test:audit-core
+      - run: npm run test:core
