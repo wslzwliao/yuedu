@@ -426,6 +426,7 @@ export function PromptActionSheet({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             baseUrl: openaiConfig.baseUrl,
+            protocol: openaiConfig.protocol || 'openai',
             apiKey: openaiConfig.apiKey,
             model: openaiConfig.model,
             messages: filteredRequest.messages,
