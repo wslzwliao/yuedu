@@ -85,6 +85,7 @@ export function recallCharacterMemories(store:CharacterMemoryStore,bookId:string
 export function renderCharacterMemoryContext(records:CharacterMemoryRecord[]):string {
   return records.map(r=>[
     '【'+r.name+'】',r.aliases.length?'别名：'+r.aliases.join('、'):'',
+    r.gender?'性别：'+r.gender:'',
     r.appearance?'外观：'+r.appearance:'',r.personality?'性格：'+r.personality:'',
     r.history?'经历：'+r.history:'',r.status?'当前状态：'+r.status:'',
   ].filter(Boolean).join('\n')).join('\n\n');
