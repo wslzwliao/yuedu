@@ -158,7 +158,7 @@ export function extractProviderResponse(raw: unknown): ResponseClassification {
   }
   const isRefusal = refusal.trim() || finishRaw === 'refusal' || finishRaw === 'SAFETY' || Boolean(promptFeedback?.blockReason) || REFUSAL_PATTERNS.some(re => re.test(text));
   const recoveredToolCalls = recoverToolCallArguments(toolCalls);
-  if (isRefusal) return { outcome:'refusal', finishReason, text, reasoning, refusal:refusal || finishRaw || String(promptFeedback?.blockReason ?? ''), toolCalls:recoveredToolCalls };
+  if (isRefusal) return { outcome:'refusal', finishReason, text, reasoning, refusal:refusal || ((finishRaw === 'refusal' || finishRaw === 'SAFETY') ? finishRaw : String(promptFeedback?.blockReason ?? '')), toolCalls:recoveredToolCalls };
   if (recoveredToolCalls.length) return { outcome:'tool-call', finishReason, text, reasoning, refusal, toolCalls:recoveredToolCalls };
   if (finishReason === 'length') return { outcome:'truncated', finishReason, text, reasoning, refusal, toolCalls:recoveredToolCalls };
   return { outcome: text ? 'success' : 'empty', finishReason, text, reasoning, refusal, toolCalls:recoveredToolCalls };
