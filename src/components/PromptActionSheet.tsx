@@ -967,8 +967,8 @@ export function PromptActionSheet({
                     const body = typeof message.content === 'string'
                       ? message.content
                       : JSON.stringify(message.content, null, 2);
-                    return `[${message.role}]\\n${body || ''}`;
-                  }).join('\\n\\n'));
+                    return `[${message.role}]\n${body || ''}`;
+                  }).join('\n\n'));
                 }}
                 className="rounded-md border border-[var(--border-hairline)] px-2 py-1 text-xs"
               >预览过滤结果</button>
