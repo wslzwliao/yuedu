@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test:audit-filter": "node scripts/test-audit-filter.mjs"
+    "test:audit-filter": "node scripts/test-audit-filter.mjs",
+    "test:prompt-security": "tsx scripts/test-prompt-security.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
