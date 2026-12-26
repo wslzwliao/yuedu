@@ -12,13 +12,25 @@ function normalizeConfig(input: Partial<AuditFilterConfig>): AuditFilterConfig {
   const rules = Array.isArray(input.rules) ? input.rules.filter((rule): rule is AuditRule =>
     !!rule && typeof rule.id === 'string' && typeof rule.name === 'string' &&
     typeof rule.pattern === 'string' &&
-    (rule.action === 'mask' || rule.action === 'remove' || rule.action === 'block') &&
+    (rule.action === 'mask' || rule.action === 'remove' || rule.action === 'block' || rule.action === 'flag') &&
     (rule.kind === 'literal' || rule.kind === 'regex') &&
     typeof rule.enabled === 'boolean'
   ) : [];
   return {
     ...DEFAULT_AUDIT_FILTER_CONFIG,
     ...input,
+    lexicon: {
+      age: {
+        ...DEFAULT_AUDIT_FILTER_CONFIG.lexicon.age,
+        ...(input.lexicon?.age || {}),
+        threshold: Number.isFinite(Number(input.lexicon?.age?.threshold))
+          ? Math.max(1, Math.min(99, Math.floor(Number(input.lexicon?.age?.threshold))))
+          : DEFAULT_AUDIT_FILTER_CONFIG.lexicon.age.threshold,
+      },
+      school: { ...DEFAULT_AUDIT_FILTER_CONFIG.lexicon.school, ...(input.lexicon?.school || {}) },
+      occupation: { ...DEFAULT_AUDIT_FILTER_CONFIG.lexicon.occupation, ...(input.lexicon?.occupation || {}) },
+      sensitive: { ...DEFAULT_AUDIT_FILTER_CONFIG.lexicon.sensitive, ...(input.lexicon?.sensitive || {}) },
+    },
     privacy: { ...DEFAULT_AUDIT_FILTER_CONFIG.privacy, ...(input.privacy || {}) },
     structure: { ...DEFAULT_AUDIT_FILTER_CONFIG.structure, ...(input.structure || {}) },
     rules,
