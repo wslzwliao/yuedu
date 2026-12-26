@@ -13,7 +13,8 @@
     "test:audit-filter": "node scripts/test-audit-filter.mjs",
     "test:prompt-security": "tsx scripts/test-prompt-security.ts",
     "test:core": "tsx scripts/test-core.ts",
-    "test:audit-core": "tsx scripts/test-audit-core.ts"
+    "test:audit-core": "tsx scripts/test-audit-core.ts",
+    "test:migration": "tsx scripts/test-migration.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
