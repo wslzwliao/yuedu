@@ -39,7 +39,7 @@ export function GalleryView({
   const [chapterFilter, setChapterFilter] = useState('all');
   const [characterFilter, setCharacterFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [groupByChapter, setGroupByChapter] = useState(true);
+  const [groupMode, setGroupMode] = useState<'character' | 'chapter' | 'flat'>('character');
   const [exporting, setExporting] = useState(false);
 
   // Batch management state
@@ -77,24 +77,41 @@ export function GalleryView({
     return Array.from(map.values()).sort((a, b) => a.index - b.index);
   }, [scopedByBook]);
 
+  const resolveCharIds = useMemo(() => {
+    return (ill: Illustration): string[] => {
+      const validIds = ill.characterIds.filter((id) => charMap.has(id));
+      if (validIds.length > 0) return Array.from(new Set(validIds));
+      const text = ill.recipe.rawSelection || '';
+      if (!text) return [];
+      const inferred: string[] = [];
+      for (const c of characters) {
+        if (c.bookId && c.bookId !== ill.bookId) continue;
+        const keys = [c.name, ...c.aliases].map((k) => k.trim()).filter(Boolean);
+        if (keys.some((k) => text.includes(k))) inferred.push(c.id);
+      }
+      return Array.from(new Set(inferred));
+    };
+  }, [charMap, characters]);
+
   const availableCharacters = useMemo(() => {
     const ids = new Set<string>();
     for (const ill of scopedByBook) {
-      for (const cid of ill.characterIds) ids.add(cid);
+      for (const cid of resolveCharIds(ill)) ids.add(cid);
     }
     return Array.from(ids)
       .map((id) => charMap.get(id))
       .filter((c): c is CharacterCard => Boolean(c));
-  }, [scopedByBook, charMap]);
+  }, [scopedByBook, resolveCharIds, charMap]);
 
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return scopedByBook.filter((ill) => {
       if (chapterFilter !== 'all' && ill.chapterId !== chapterFilter) return false;
-      if (characterFilter !== 'all' && !ill.characterIds.includes(characterFilter)) return false;
+      const charIds = resolveCharIds(ill);
+      if (characterFilter !== 'all' && !charIds.includes(characterFilter)) return false;
       if (q) {
         const bookTitle = (bookMap.get(ill.bookId)?.title || '').toLowerCase();
-        const charNames = ill.characterIds
+        const charNames = charIds
           .map((id) => charMap.get(id)?.name || '')
           .join(' ')
           .toLowerCase();
@@ -111,9 +128,9 @@ export function GalleryView({
       }
       return true;
     });
-  }, [scopedByBook, chapterFilter, characterFilter, searchQuery, bookMap, charMap]);
+  }, [scopedByBook, chapterFilter, characterFilter, searchQuery, bookMap, charMap, resolveCharIds]);
 
-  const grouped = useMemo(() => {
+  const groupedByChapter = useMemo(() => {
     const groups = new Map<string, { key: string; title: string; index: number; items: Illustration[] }>();
     for (const ill of filtered) {
       const key = `${ill.bookId}::${ill.chapterId}`;
@@ -136,6 +153,46 @@ export function GalleryView({
     }
     return Array.from(groups.values()).sort((a, b) => a.index - b.index);
   }, [filtered, bookMap, selectedBookId]);
+
+  const groupedByCharacter = useMemo(() => {
+    const groups = new Map<string, { key: string; title: string; subtitle?: string; items: Illustration[] }>();
+    const unassigned: Illustration[] = [];
+    for (const ill of filtered) {
+      const ids = resolveCharIds(ill);
+      if (ids.length === 0) {
+        unassigned.push(ill);
+        continue;
+      }
+      for (const id of ids) {
+        const c = charMap.get(id);
+        if (!c) continue;
+        const existing = groups.get(id);
+        if (existing) {
+          existing.items.push(ill);
+        } else {
+          const bookTitle =
+            selectedBookId === 'all' && c.bookId ? bookMap.get(c.bookId)?.title : undefined;
+          groups.set(id, {
+            key: id,
+            title: c.name,
+            subtitle: bookTitle || (c.bookId ? undefined : '全局通用'),
+            items: [ill],
+          });
+        }
+      }
+    }
+    const list = Array.from(groups.values()).sort(
+      (a, b) => b.items.length - a.items.length || a.title.localeCompare(b.title, 'zh-CN')
+    );
+    if (unassigned.length > 0) {
+      list.push({
+        key: '__unassigned__',
+        title: '未关联角色 / 场景与群像',
+        items: unassigned,
+      });
+    }
+    return list;
+  }, [filtered, resolveCharIds, charMap, bookMap, selectedBookId]);
 
   const toggleSelect = (id: string) => {
     setConfirmBatchDelete(false);
@@ -482,9 +539,20 @@ export function GalleryView({
         <div className="inline-flex p-1 rounded-lg bg-[var(--bg-subtle)] ml-auto">
           <button
             type="button"
-            onClick={() => setGroupByChapter(true)}
+            onClick={() => setGroupMode('character')}
             className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-              groupByChapter
+              groupMode === 'character'
+                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                : 'text-[var(--text-secondary)]'
+            }`}
+          >
+            按角色分组
+          </button>
+          <button
+            type="button"
+            onClick={() => setGroupMode('chapter')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+              groupMode === 'chapter'
                 ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
                 : 'text-[var(--text-secondary)]'
             }`}
@@ -493,9 +561,9 @@ export function GalleryView({
           </button>
           <button
             type="button"
-            onClick={() => setGroupByChapter(false)}
+            onClick={() => setGroupMode('flat')}
             className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-              !groupByChapter
+              groupMode === 'flat'
                 ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
                 : 'text-[var(--text-secondary)]'
             }`}
@@ -512,9 +580,36 @@ export function GalleryView({
             还没有符合条件的插画，在阅读页轻点任意段落即可生成并自动归档到这里
           </p>
         </div>
-      ) : groupByChapter ? (
+      ) : groupMode === 'character' ? (
         <div className="space-y-10 pt-2">
-          {grouped.map((group) => (
+          {groupedByCharacter.map((group) => (
+            <section key={group.key}>
+              <h2 className="font-serif-editorial text-lg font-semibold pb-3 border-b border-[var(--border-hairline)] mb-4">
+                {group.title}
+                {group.subtitle && (
+                  <span className="text-xs font-sans font-normal text-[var(--text-muted)] ml-2">
+                    {group.subtitle}
+                  </span>
+                )}
+                <span className="text-xs font-sans font-normal text-[var(--text-muted)] ml-2 tabular-nums">
+                  {group.items.length} 张
+                </span>
+              </h2>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+                {group.items.map((ill) => {
+                  const bookTitle = selectedBookId === 'all' ? bookMap.get(ill.bookId)?.title : '';
+                  return renderCard(
+                    ill,
+                    `${bookTitle ? `${bookTitle} · ` : ''}第 ${ill.chapterIndex + 1} 章 P${ill.paragraphIndex + 1}`
+                  );
+                })}
+              </div>
+            </section>
+          ))}
+        </div>
+      ) : groupMode === 'chapter' ? (
+        <div className="space-y-10 pt-2">
+          {groupedByChapter.map((group) => (
             <section key={group.key}>
               <h2 className="font-serif-editorial text-lg font-semibold pb-3 border-b border-[var(--border-hairline)] mb-4">
                 {group.title}
@@ -524,7 +619,7 @@ export function GalleryView({
               </h2>
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
                 {group.items.map((ill) => {
-                  const charNames = ill.characterIds
+                  const charNames = resolveCharIds(ill)
                     .map((id) => charMap.get(id)?.name)
                     .filter(Boolean)
                     .join(' / ');
@@ -541,7 +636,7 @@ export function GalleryView({
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 pt-2">
           {filtered.map((ill) => {
             const bookTitle = bookMap.get(ill.bookId)?.title || '';
-            const charNames = ill.characterIds
+            const charNames = resolveCharIds(ill)
               .map((id) => charMap.get(id)?.name)
               .filter(Boolean)
               .join(' / ');

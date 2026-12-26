@@ -305,7 +305,7 @@ export function ReaderView({
   const [selEnd, setSelEnd] = useState(0);
   const [chapterTransitionHidden, setChapterTransitionHidden] = useState(false);
   const [autoToast, setAutoToast] = useState<{ text: string; isError?: boolean } | null>(null);
-  const [drawer, setDrawer] = useState<'none' | 'toc' | 'settings' | 'logs'>('none');
+  const [drawer, setDrawer] = useState<'none' | 'toc' | 'settings' | 'logs' | 'gallery'>('none');
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const [paraCollapseOverrides, setParaCollapseOverrides] = useState<Record<string, boolean>>({});
   const [confirmDeleteIllId, setConfirmDeleteIllId] = useState<string | null>(null);
@@ -419,6 +419,76 @@ export function ReaderView({
     () => (chapter ? bookImagesByChapter.get(chapter.id) || new Map<number, Illustration[]>() : new Map<number, Illustration[]>()),
     [bookImagesByChapter, chapter]
   );
+
+  const charMap = useMemo(() => new Map(characters.map((c) => [c.id, c])), [characters]);
+
+  const bookScopedCharacters = useMemo(
+    () => (book ? characters.filter((c) => !c.bookId || c.bookId === book.id) : []),
+    [characters, book]
+  );
+
+  const resolveIllCharIds = useCallback(
+    (ill: Illustration): string[] => {
+      const validIds = ill.characterIds.filter((id) => charMap.has(id));
+      if (validIds.length > 0) return Array.from(new Set(validIds));
+      const text = ill.recipe.rawSelection || '';
+      if (!text) return [];
+      const inferred: string[] = [];
+      for (const c of bookScopedCharacters) {
+        const keys = [c.name, ...c.aliases].map((k) => k.trim()).filter(Boolean);
+        if (keys.some((k) => text.includes(k))) {
+          inferred.push(c.id);
+        }
+      }
+      return Array.from(new Set(inferred));
+    },
+    [charMap, bookScopedCharacters]
+  );
+
+  const currentChapterIllustrations = useMemo(() => {
+    if (!chapter) return [];
+    return bookIllustrations
+      .filter((ill) => ill.chapterId === chapter.id)
+      .sort((a, b) => a.paragraphIndex - b.paragraphIndex || a.createdAt - b.createdAt);
+  }, [bookIllustrations, chapter]);
+
+  const bookGalleryByCharacter = useMemo(() => {
+    const groups = new Map<string, { key: string; name: string; items: Illustration[]; isUnassigned?: boolean }>();
+    const unassigned: Illustration[] = [];
+    for (const ill of bookIllustrations) {
+      const ids = resolveIllCharIds(ill);
+      if (ids.length === 0) {
+        unassigned.push(ill);
+        continue;
+      }
+      for (const id of ids) {
+        const c = charMap.get(id);
+        if (!c) continue;
+        const existing = groups.get(id);
+        if (existing) {
+          existing.items.push(ill);
+        } else {
+          groups.set(id, { key: id, name: c.name, items: [ill] });
+        }
+      }
+    }
+    const list = Array.from(groups.values()).sort(
+      (a, b) => b.items.length - a.items.length || a.name.localeCompare(b.name, 'zh-CN')
+    );
+    list.forEach((g) =>
+      g.items.sort((a, b) => b.chapterIndex - a.chapterIndex || b.createdAt - a.createdAt)
+    );
+    if (unassigned.length > 0) {
+      unassigned.sort((a, b) => b.chapterIndex - a.chapterIndex || b.createdAt - a.createdAt);
+      list.push({
+        key: '__unassigned__',
+        name: '未关联角色 / 场景与群像',
+        items: unassigned,
+        isUnassigned: true,
+      });
+    }
+    return list;
+  }, [bookIllustrations, resolveIllCharIds, charMap]);
 
   const chapterTasksByPara = useMemo(() => {
     const map = new Map<number, QueueTask[]>();
@@ -2485,8 +2555,10 @@ export function ReaderView({
 
             <button
               type="button"
-              onClick={() => onOpenBookGallery(book.id)}
-              className="min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+              onClick={() => setDrawer(drawer === 'gallery' ? 'none' : 'gallery')}
+              className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                drawer === 'gallery' ? 'text-[var(--accent)]' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
             >
               <ImageIcon className="w-[18px] h-[18px]" />
               <span className="text-[11px] font-medium tabular-nums">图库 ({bookIllustrations.length})</span>
@@ -2495,7 +2567,7 @@ export function ReaderView({
         </div>
       </footer>
 
-      {/* Drawer overlay for TOC / Reading Settings / API Logs */}
+      {/* Drawer overlay for TOC / Reading Settings / In-Reader Book Gallery / API Logs */}
       {drawer !== 'none' && (
         <div
           className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-end lg:items-center lg:justify-end"
@@ -2506,18 +2578,42 @@ export function ReaderView({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="lg:hidden w-10 h-1 bg-[var(--text-muted)]/30 rounded-full mx-auto mt-3 shrink-0" />
-            <div className="flex items-center justify-between px-5 pt-3 pb-3 border-b border-[var(--border-hairline)] shrink-0">
-              <h2 className="text-base font-semibold">
-                {drawer === 'toc' ? '章节目录' : drawer === 'logs' ? '接口日志（生图 & OpenAI）' : '阅读设置'}
-              </h2>
-              <button
-                type="button"
-                onClick={() => setDrawer('none')}
-                aria-label="关闭"
-                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg hover:bg-[var(--bg-subtle)]"
-              >
-                <X className="w-5 h-5" />
-              </button>
+            <div className="flex items-center justify-between gap-2 px-5 pt-3 pb-3 border-b border-[var(--border-hairline)] shrink-0">
+              <div className="min-w-0 flex items-center gap-2">
+                <h2 className="text-base font-semibold truncate">
+                  {drawer === 'toc'
+                    ? '章节目录'
+                    : drawer === 'logs'
+                      ? '接口日志（生图 & OpenAI）'
+                      : drawer === 'gallery'
+                        ? '本书图库'
+                        : '阅读设置'}
+                </h2>
+                {drawer === 'gallery' && (
+                  <span className="text-xs text-[var(--text-muted)] tabular-nums shrink-0">
+                    共 {bookIllustrations.length} 张
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                {drawer === 'gallery' && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenBookGallery(book.id)}
+                    className="h-8 px-2.5 rounded-lg border border-[var(--border-hairline)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] whitespace-nowrap"
+                  >
+                    管理 / 导出
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setDrawer('none')}
+                  aria-label="关闭"
+                  className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg hover:bg-[var(--bg-subtle)]"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
             {drawer === 'toc' ? (
@@ -2547,6 +2643,136 @@ export function ReaderView({
                     </button>
                   );
                 })}
+              </div>
+            ) : drawer === 'gallery' ? (
+              <div className="flex-1 overflow-y-auto p-4 space-y-6 pb-safe">
+                {/* Top section: Current chapter illustrations */}
+                <section className="space-y-2.5">
+                  <div className="flex items-center justify-between pb-2 border-b border-[var(--border-hairline)]">
+                    <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                      当前章图片
+                    </h3>
+                    <span className="text-xs text-[var(--text-muted)] tabular-nums">
+                      {currentChapterIllustrations.length} 张
+                    </span>
+                  </div>
+                  {currentChapterIllustrations.length === 0 ? (
+                    <p className="text-xs text-[var(--text-muted)] py-3">
+                      本章暂无插画，双击正文或点击底部「生图」即可生成
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-3">
+                      {currentChapterIllustrations.map((ill) => {
+                        const charNames = resolveIllCharIds(ill)
+                          .map((id) => charMap.get(id)?.name)
+                          .filter(Boolean)
+                          .join(' / ');
+                        return (
+                          <div key={`cur-${ill.id}`} className="group flex flex-col">
+                            <button
+                              type="button"
+                              onClick={() => onOpenLightbox(ill)}
+                              className="relative aspect-[3/4] w-full rounded-xl overflow-hidden bg-[var(--bg-subtle)] border border-[var(--border-hairline)]"
+                            >
+                              <img
+                                src={ill.imageDataUrl}
+                                alt={ill.recipe.rawSelection.slice(0, 32) || '当前章插画'}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                              />
+                            </button>
+                            <div className="flex items-center justify-between gap-1.5 mt-1.5 text-[11px] text-[var(--text-secondary)]">
+                              <span className="truncate">
+                                P{ill.paragraphIndex + 1}
+                                {charNames ? ` · ${charNames}` : ''}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDrawer('none');
+                                  goToChapter(ill.chapterIndex, ill.paragraphIndex);
+                                }}
+                                className="text-[var(--accent)] hover:underline shrink-0"
+                              >
+                                定位
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+
+                {/* Bottom section: Entire book illustrations grouped by character */}
+                <section className="space-y-4">
+                  <div className="flex items-center justify-between pb-2 border-b border-[var(--border-hairline)]">
+                    <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                      本书全部图片（按角色分类）
+                    </h3>
+                    <span className="text-xs text-[var(--text-muted)] tabular-nums">
+                      {bookGalleryByCharacter.length} 组
+                    </span>
+                  </div>
+
+                  {bookIllustrations.length === 0 ? (
+                    <p className="text-xs text-[var(--text-muted)] py-6 text-center">
+                      这本书还没有生成过插画
+                    </p>
+                  ) : (
+                    <div className="space-y-5">
+                      {bookGalleryByCharacter.map((group) => (
+                        <div key={group.key} className="space-y-2.5">
+                          <div className="flex items-center justify-between">
+                            <span
+                              className={`text-xs font-semibold ${
+                                group.isUnassigned ? 'text-[var(--text-secondary)]' : 'text-[var(--accent)]'
+                              }`}
+                            >
+                              {group.name}
+                            </span>
+                            <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                              {group.items.length} 张
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-2 gap-3">
+                            {group.items.map((ill) => (
+                              <div key={`${group.key}-${ill.id}`} className="group flex flex-col">
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenLightbox(ill)}
+                                  className="relative aspect-[3/4] w-full rounded-xl overflow-hidden bg-[var(--bg-subtle)] border border-[var(--border-hairline)]"
+                                >
+                                  <img
+                                    src={ill.imageDataUrl}
+                                    alt={ill.recipe.rawSelection.slice(0, 32) || '插画'}
+                                    referrerPolicy="no-referrer"
+                                    className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                                  />
+                                </button>
+                                <div className="flex items-center justify-between gap-1.5 mt-1.5 text-[11px] text-[var(--text-muted)]">
+                                  <span className="truncate">
+                                    第 {ill.chapterIndex + 1} 章 · P{ill.paragraphIndex + 1}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setDrawer('none');
+                                      goToChapter(ill.chapterIndex, ill.paragraphIndex);
+                                    }}
+                                    className="text-[var(--accent)] hover:underline shrink-0"
+                                  >
+                                    定位
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
               </div>
             ) : drawer === 'logs' ? (
               <div className="flex-1 overflow-y-auto p-4 pb-safe">
