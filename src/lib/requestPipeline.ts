@@ -1,3 +1,4 @@
+import { closeTruncatedJson } from './responseRecovery';
 /**
  * Provider-neutral request/response helpers for reader tasks.
  */
@@ -91,6 +92,17 @@ function extractResponsesText(data: Record<string, unknown>): string {
   }
   return chunks.join('').trim();
 }
+function recoverToolCallArguments(calls: unknown[]): unknown[] {
+  return calls.map((raw) => {
+    if (!raw || typeof raw !== 'object') return raw;
+    const call = raw as Record<string,unknown>;
+    if (!call.function || typeof call.function !== 'object') return raw;
+    const fn = call.function as Record<string,unknown>;
+    if (typeof fn.arguments !== 'string') return raw;
+    const recovered = closeTruncatedJson(fn.arguments);
+    return recovered.changed ? { ...call, function: { ...fn, arguments: recovered.text } } : raw;
+  });
+}
 /** Extracts common provider response envelopes without assuming one provider. */
 export function extractProviderResponse(raw: unknown): ResponseClassification {
   if (!raw || typeof raw !== 'object') return { outcome:'empty', finishReason:'', text:'', reasoning:'', refusal:'', toolCalls:[] };
@@ -141,10 +153,11 @@ export function extractProviderResponse(raw: unknown): ResponseClassification {
     }
   }
   const isRefusal = refusal.trim() || finishRaw === 'refusal' || finishRaw === 'SAFETY' || REFUSAL_PATTERNS.some(re => re.test(text));
-  if (isRefusal) return { outcome:'refusal', finishReason, text, reasoning, refusal:refusal || finishRaw, toolCalls };
-  if (toolCalls.length) return { outcome:'tool-call', finishReason, text, reasoning, refusal, toolCalls };
-  if (finishReason === 'length') return { outcome:'truncated', finishReason, text, reasoning, refusal, toolCalls };
-  return { outcome: text ? 'success' : 'empty', finishReason, text, reasoning, refusal, toolCalls };
+  const recoveredToolCalls = recoverToolCallArguments(toolCalls);
+  if (isRefusal) return { outcome:'refusal', finishReason, text, reasoning, refusal:refusal || finishRaw, toolCalls:recoveredToolCalls };
+  if (recoveredToolCalls.length) return { outcome:'tool-call', finishReason, text, reasoning, refusal, toolCalls:recoveredToolCalls };
+  if (finishReason === 'length') return { outcome:'truncated', finishReason, text, reasoning, refusal, toolCalls:recoveredToolCalls };
+  return { outcome: text ? 'success' : 'empty', finishReason, text, reasoning, refusal, toolCalls:recoveredToolCalls };
 }
 /** Output hygiene: remove known internal helper tails, not ordinary prose. */
 export function cleanReaderOutput(input: string, customTags: string[] = []): string {
