@@ -23,7 +23,8 @@ import type {
 } from '../types';
 import { applyOutputReplaceRules, stripCustomXmlTags, transformNovelText } from '../lib/textEngine';
 import { DEFAULT_STRIP_TAGS, isNaturalLanguageModel } from '../defaults';
-import { loadAuditFilterConfig, saveAuditFilterConfig, sanitizePromptMessages, summarizeAuditStats, type AuditFilterConfig } from '../lib/auditFilter';
+import { type AuditFilterConfig } from '../lib/auditFilter';
+import { loadAuditFilterConfig, saveAuditFilterConfig, prepareReaderPromptMessages } from '../lib/auditFilterReaderAdapter';
 
 export interface ParagraphTarget {
   book: Book;
@@ -364,8 +365,8 @@ export function PromptActionSheet({
     }
     setLlmLoading(true);
     try {
-      const filteredRequest = sanitizePromptMessages(compiledMessages, auditConfig);
-      setAuditSummary(summarizeAuditStats(filteredRequest.stats));
+      const filteredRequest = prepareReaderPromptMessages(compiledMessages);
+      setAuditSummary(filteredRequest.summary);
       let parsed = parseLlmPromptOutput('', stripTags);
       let lastErr = '';
       for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -376,7 +377,7 @@ export function PromptActionSheet({
             baseUrl: openaiConfig.baseUrl,
             apiKey: openaiConfig.apiKey,
             model: openaiConfig.model,
-            messages: filteredRequest.value,
+            messages: filteredRequest.messages,
             temperature: openaiConfig.temperature,
             maxTokens: Math.max(openaiConfig.maxTokens || 1600, 1800 + attempt * 600),
             reasoningEffort: openaiConfig.reasoningEffort || '',
