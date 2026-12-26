@@ -355,12 +355,12 @@ export async function generateAutoParagraphPayload(params: {
       ? scopedChars.map((c) => `- ${c.name}（别名：${c.aliases.join('/') || '无'}）：${c.appearanceTags}`).join('\n')
       : '（暂无预设角色卡，请根据正文描写提取外观）';
 
-  const styleHint = [scheme.name, scheme.prefixPrompt, scheme.suffixPrompt].filter(Boolean).join(' | ');
+  const styleHint = scheme.name || '';
   const focusNote = getFocusInstruction(focus, customFocus);
   const formatInstruction =
     promptMode === 'tags'
-      ? '正面提示词使用英文 Danbooru 标签串（逗号分隔），涵盖人数主体、角色外观、动作表情、服装、场景、光影与镜头景别。'
-      : '正面提示词使用精炼英文自然语言段落描写，按主体与动作、外貌服饰、环境光线、镜头氛围组织。';
+      ? '正面提示词使用英文 Danbooru 标签串（逗号分隔），涵盖人数主体、角色外观、动作表情、服装、场景、光影与镜头景别。请勿自行添加质量词前缀/后缀（如 best quality、amazing quality、very aesthetic、absurdres），程序会自动追加并去重。'
+      : '正面提示词使用精炼英文自然语言段落描写，按主体与动作、外貌服饰、环境光线、镜头氛围组织。请勿重复添加质量词前缀/后缀，程序会自动追加。';
 
   const presetPrefixMessages = compilePresetPrefixMessages({
     preset,
@@ -378,6 +378,7 @@ export async function generateAutoParagraphPayload(params: {
       content: [
         '【当前自动任务协议｜三页窗口选图】以下是当前页及其前后页（约三页范围）的带编号正文窗口。',
         '请仔细通读整段窗口，从中选出 1 个最适合画成插画的精彩场景——优先挑选最好看、最有画面感与表现力的女性角色出场场景（发色、眼眸、服饰、神态、动作或光影互动）；若该范围内确实没有女性角色，再挑选视觉效果最强的核心场景。',
+        '【背景与世界观还原铁律】1) 明确标注文化与题材锚点（例如东方仙侠/古风须写 chinese style / xianxia / ancient china / east asian architecture 等，避免画成西幻）；2) 不要机械直译修辞意象（如“赤霞金光”应译为穿透云层的温暖金霞/日光而非 red mist；“阴阳五行阵法结界”应译为淡雅透明的道家阴阳八卦光幕而非西幻 magic circle；“水草丰茂的修行洞府”应译为云雾掩映的清幽山巅仙府门庭而非阴暗石洞 cave entrance）；3) 同一帧保持统一的时间、光源和清晰的前中后景层次，不要把文中提到但不在镜头里的所有元素堆砌在一起。',
         `附加偏好：${focusNote}`,
         `输出规范：${formatInstruction}`,
         '如前方预设包含 <thinking> 清单，请先完成单个简短的 <thinking>...</thinking> 结论块，然后立即输出下方 JSON；务必直接给出结果，不要返回空内容或多余解释。',
@@ -561,7 +562,7 @@ export async function generateAutoChapterPayloads(params: {
       ? availableChars.map((c) => `- ${c.name}（别名：${c.aliases.join('/') || '无'}）：${c.appearanceTags}`).join('\n')
       : '（暂无预设角色卡，请根据正文描写提取外观）';
 
-  const styleHint = [scheme.name, scheme.prefixPrompt, scheme.suffixPrompt].filter(Boolean).join(' | ');
+  const styleHint = scheme.name || '';
   const focusNote = getFocusInstruction(focus, customFocus);
 
   const numberedChapter = promptZones
@@ -574,8 +575,8 @@ export async function generateAutoChapterPayloads(params: {
 
   const formatInstruction =
     promptMode === 'tags'
-      ? '正面提示词使用英文 Danbooru 标签串（逗号分隔），涵盖人数主体、角色外观、动作表情、服装、场景、光影与镜头景别。'
-      : '正面提示词使用精炼英文自然语言段落描写，按主体与动作、外貌服饰、环境光线、镜头氛围组织。';
+      ? '正面提示词使用英文 Danbooru 标签串（逗号分隔），涵盖人数主体、角色外观、动作表情、服装、场景、光影与镜头景别。请勿自行添加质量词前缀/后缀（如 best quality、amazing quality、very aesthetic、absurdres），程序会自动追加并去重。'
+      : '正面提示词使用精炼英文自然语言段落描写，按主体与动作、外貌服饰、环境光线、镜头氛围组织。请勿重复添加质量词前缀/后缀，程序会自动追加。';
 
   const distributionRule =
     effectiveTarget > 1
@@ -595,7 +596,7 @@ export async function generateAutoChapterPayloads(params: {
     ...presetPrefixMessages,
     {
       role: 'system',
-      content: `【当前自动任务协议｜整章区间均匀选图】请从下方带编号的章节段落中，选出最适合配图的 ${effectiveTarget} 个段落，并直接为每个段落生成英文绘图提示词。\n${distributionRule}\n剧情/画面偏好：${focusNote}\n输出规范：${formatInstruction}\n如前方预设包含 <thinking> 清单，请先完成单个 <thinking>...</thinking> 结论块，然后立即输出下方 JSON；不要返回空内容或多余解释。\n${buildCharacterSyncInstruction(availableChars, promptMode)}\n最终 JSON 必须严格使用以下字段：\n{\n  "picks": [\n    { "index": 段落编号整数, "positive": "正面提示词", "negative": "可选负面词", "aspect": "portrait 或 landscape 或 square" }\n  ],\n  "characters": [\n    { "name": "新增或外貌有变化的角色原名", "aliases": ["简称"], "appearanceTags": "最新完整英文外貌", "note": "简短中文说明" }\n  ]\n}`,
+      content: `【当前自动任务协议｜整章区间均匀选图】请从下方带编号的章节段落中，选出最适合配图的 ${effectiveTarget} 个段落，并直接为每个段落生成英文绘图提示词。\n${distributionRule}\n【背景与世界观还原铁律】1) 明确标注文化与题材锚点（例如东方仙侠/古风须写 chinese style / xianxia / ancient china / east asian architecture 等，避免画成西幻）；2) 不要机械直译修辞意象（如“赤霞金光”应译为穿透云层的温暖金霞/日光而非 red mist；“阴阳五行阵法结界”应译为淡雅透明的道家阴阳八卦光幕而非西幻 magic circle；“水草丰茂的修行洞府”应译为云雾掩映的清幽山巅仙府门庭而非阴暗石洞 cave entrance）；3) 同一帧保持统一的时间、光源和清晰的前中后景层次，不要堆砌无关元素。\n剧情/画面偏好：${focusNote}\n输出规范：${formatInstruction}\n如前方预设包含 <thinking> 清单，请先完成单个 <thinking>...</thinking> 结论块，然后立即输出下方 JSON；不要返回空内容或多余解释。\n${buildCharacterSyncInstruction(availableChars, promptMode)}\n最终 JSON 必须严格使用以下字段：\n{\n  "picks": [\n    { "index": 段落编号整数, "positive": "正面提示词", "negative": "可选负面词", "aspect": "portrait 或 landscape 或 square" }\n  ],\n  "characters": [\n    { "name": "新增或外貌有变化的角色原名", "aliases": ["简称"], "appearanceTags": "最新完整英文外貌", "note": "简短中文说明" }\n  ]\n}`,
     },
     {
       role: 'user',

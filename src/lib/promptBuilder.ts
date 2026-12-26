@@ -55,9 +55,7 @@ export function compilePresetMessages(params: {
           .join('\n')
       : '（本段未匹配到固定角色卡，请根据正文描写提取）';
 
-  const styleHint = [scheme.name, scheme.prefixPrompt, scheme.suffixPrompt]
-    .filter(Boolean)
-    .join(' | ');
+  const styleHint = scheme.name || '';
 
   const vars: Record<string, string> = {
     selection,
@@ -98,9 +96,7 @@ export function compilePresetPrefixMessages(params: {
           .join('\n')
       : '（本范围暂无已匹配角色卡，请根据正文描写提取）';
 
-  const styleHint = [scheme.name, scheme.prefixPrompt, scheme.suffixPrompt]
-    .filter(Boolean)
-    .join(' | ');
+  const styleHint = scheme.name || '';
 
   const vars: Record<string, string> = {
     selection,
@@ -223,5 +219,18 @@ export function combineFullPrompt(basePrompt: string, scheme: ImageScheme): stri
   const parts = [scheme.prefixPrompt.trim(), basePrompt.trim(), scheme.suffixPrompt.trim()].filter(
     Boolean
   );
-  return parts.join(', ');
+  if (parts.length === 0) return '';
+  const joined = parts.join(', ');
+  // Deduplicate comma-separated tags case-insensitively (e.g., avoid repeated quality tags)
+  const segments = joined.split(',').map((s) => s.trim()).filter(Boolean);
+  if (segments.length <= 2) return joined;
+  const seen = new Set<string>();
+  const deduped: string[] = [];
+  for (const seg of segments) {
+    const key = seg.toLowerCase().replace(/\s+/g, ' ');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(seg);
+  }
+  return deduped.join(', ');
 }

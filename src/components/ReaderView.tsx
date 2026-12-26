@@ -320,6 +320,7 @@ export function ReaderView({
   // Pagination state (used in 'slide' mode)
   const [pageIndex, setPageIndex] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
+  const [scrollProgressPct, setScrollProgressPct] = useState(0);
   const [pageSize, setPageSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
   const [dragOffsetX, setDragOffsetX] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
@@ -773,11 +774,28 @@ export function ReaderView({
     [pageSize.width]
   );
 
+  const syncScrollProgressPct = useCallback(() => {
+    const container = scrollContainerRef.current;
+    if (!container) {
+      setScrollProgressPct(0);
+      return;
+    }
+    const maxScroll = container.scrollHeight - container.clientHeight;
+    if (maxScroll <= 1) {
+      setScrollProgressPct(100);
+      return;
+    }
+    const pct = Math.round(Math.min(100, Math.max(0, (container.scrollTop / maxScroll) * 100)));
+    setScrollProgressPct(pct);
+  }, []);
+
   const handleScrollProgress = useCallback(() => {
-    if (isPaginated || restoringRef.current) return;
+    if (isPaginated) return;
+    syncScrollProgressPct();
+    if (restoringRef.current) return;
     const idx = getFirstVisibleParagraphInScroll();
     scheduleProgressSave(chapterIndex, idx);
-  }, [isPaginated, chapterIndex, getFirstVisibleParagraphInScroll, scheduleProgressSave]);
+  }, [isPaginated, chapterIndex, syncScrollProgressPct, getFirstVisibleParagraphInScroll, scheduleProgressSave]);
 
   // Reset per-chapter state on chapter change
   useEffect(() => {
@@ -787,9 +805,17 @@ export function ReaderView({
     setSelEnd(0);
     setConfirmDeleteIllId(null);
     setParaCollapseOverrides({});
+    setScrollProgressPct(0);
     clearCrossTimers();
     setCrossTurn(null);
   }, [book?.id, chapter?.id, clearCrossTimers]);
+
+  // Keep scroll progress slider accurate when opening the overlay menu in scroll mode
+  useEffect(() => {
+    if (!isPaginated && menuVisible) {
+      syncScrollProgressPct();
+    }
+  }, [isPaginated, menuVisible, syncScrollProgressPct]);
 
   // Keep latestProgressRef in sync when opening a different book or chapter
   const currentBookId = book?.id || '';
@@ -2059,7 +2085,7 @@ export function ReaderView({
 
               {/* AI-generated inline illustrations */}
               {paraImages.length > 0 && (
-                <div className="mt-3 space-y-2" data-no-reader-tap>
+                <div className="mt-3 space-y-2 break-inside-avoid" data-no-reader-tap>
                   {isParaCollapsed ? (
                     <div className="flex flex-wrap items-center gap-2">
                       <button
@@ -2094,16 +2120,16 @@ export function ReaderView({
                         {paraImages.map((ill) => (
                           <div
                             key={ill.id}
-                            className={`snap-start shrink-0 rounded-xl overflow-hidden border border-[var(--border-hairline)] bg-[var(--bg-surface)] ${
+                            className={`snap-start shrink-0 rounded-xl overflow-hidden border border-[var(--border-hairline)] bg-[var(--bg-surface)] break-inside-avoid ${
                               paraImages.length === 1
-                                ? 'w-full max-w-[420px]'
+                                ? 'w-fit max-w-full mx-auto'
                                 : 'w-[76%] sm:w-[260px]'
                             }`}
                           >
                             <button
                               type="button"
                               onClick={() => onOpenLightbox(ill)}
-                              className="w-full block"
+                              className="w-full flex items-center justify-center bg-[var(--bg-subtle)]/35"
                             >
                               <img
                                 src={ill.imageDataUrl}
@@ -2116,7 +2142,14 @@ export function ReaderView({
                                       : measurePrevChapter
                                     : undefined
                                 }
-                                className="w-full h-auto max-h-[48vh] object-cover block"
+                                style={
+                                  isPaginated && pageSize.height > 0
+                                    ? { maxHeight: `${Math.max(200, Math.floor(pageSize.height - 132))}px` }
+                                    : undefined
+                                }
+                                className={`max-w-full w-auto h-auto object-contain block ${
+                                  isPaginated ? 'max-h-[60vh]' : 'max-h-[78vh]'
+                                }`}
                               />
                             </button>
                             <div className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)] border-t border-[var(--border-hairline)]">
@@ -2490,7 +2523,7 @@ export function ReaderView({
         }`}
       >
         <div className="max-w-4xl mx-auto px-4 pt-3 pb-2 space-y-2.5">
-          {/* Chapter slider row */}
+          {/* Single-chapter progress slider row */}
           <div className="flex items-center gap-3 text-xs">
             <button
               type="button"
@@ -2503,13 +2536,31 @@ export function ReaderView({
             <input
               type="range"
               min={0}
-              max={Math.max(0, chapters.length - 1)}
+              max={isPaginated ? Math.max(0, totalPages - 1) : 100}
               step={1}
-              value={chapterIndex}
-              onChange={(e) => goToChapter(Number(e.target.value))}
-              className="flex-1 accent-[var(--accent)]"
-              aria-label="切换章节"
+              disabled={isPaginated && totalPages <= 1}
+              value={isPaginated ? Math.min(pageIndex, Math.max(0, totalPages - 1)) : scrollProgressPct}
+              onChange={(e) => {
+                const val = Number(e.target.value);
+                if (isPaginated) {
+                  setPageIndex(Math.max(0, Math.min(Math.max(0, totalPages - 1), val)));
+                } else {
+                  setScrollProgressPct(val);
+                  const container = scrollContainerRef.current;
+                  if (container) {
+                    const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+                    container.scrollTop = (maxScroll * val) / 100;
+                    const idx = getFirstVisibleParagraphInScroll();
+                    scheduleProgressSave(chapterIndex, idx);
+                  }
+                }
+              }}
+              className="flex-1 accent-[var(--accent)] disabled:opacity-40"
+              aria-label="本章阅读进度"
             />
+            <span className="tabular-nums text-[var(--text-muted)] shrink-0 min-w-[3.2rem] text-center">
+              {isPaginated ? `${Math.min(pageIndex + 1, Math.max(1, totalPages))}/${Math.max(1, totalPages)}` : `${scrollProgressPct}%`}
+            </span>
             <button
               type="button"
               disabled={chapterIndex >= chapters.length - 1}
