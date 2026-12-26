@@ -99,6 +99,7 @@ assert.equal(loadRunHistory().records.find(r=>r.id===runA.record.id)?.status,'ru
 assert.equal(loadRunHistory(true).records.find(r=>r.id===runA.record.id)?.status,'interrupted');
 history=finishRunRecord(loadRunHistory(),runA.record.id,{status:'success'});
 assert.equal(history.records.find(r=>r.id===runB.record.id)?.status,'running');
+saveRunHistory(history);
 clearRunHistory();
 assert.equal(loadRunHistory().records.length,1);
 assert.equal(loadRunHistory().records[0].id,runB.record.id);
