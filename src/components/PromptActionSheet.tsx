@@ -141,6 +141,21 @@ export function PromptActionSheet({
     saveAuditFilterConfig(next);
   };
 
+  const applyAuditLexiconPreset = (preset: 'light' | 'standard' | 'strict') => {
+    const current = auditConfig.lexicon;
+    const next = {
+      ...auditConfig,
+      lexicon: {
+        age: { ...current.age, enabled: true, action: 'block' as const },
+        school: { ...current.school, enabled: true, action: preset === 'strict' ? 'block' as const : 'flag' as const },
+        occupation: { ...current.occupation, enabled: true, action: 'flag' as const },
+        sensitive: { ...current.sensitive, enabled: true, action: preset === 'light' ? 'flag' as const : 'block' as const },
+      },
+    };
+    setAuditConfig(next);
+    saveAuditFilterConfig(next);
+  };
+
   useEffect(() => {
     if (!target) return;
     const latest = loadAuditFilterConfig();
@@ -806,6 +821,11 @@ export function PromptActionSheet({
               <p className="text-[10px] leading-relaxed text-[var(--text-muted)]">
                 使用年龄、校园、职业和敏感词词表识别正文。标记只统计命中，不改写原文；屏蔽、替换和删除只作用于发给模型的消息副本。
               </p>
+              <div className="flex flex-wrap gap-1.5">
+                <button type="button" disabled={!auditConfig.enabled} onClick={() => applyAuditLexiconPreset('light')} className="rounded-md border border-[var(--border-hairline)] px-2 py-1 text-[10px]">轻度</button>
+                <button type="button" disabled={!auditConfig.enabled} onClick={() => applyAuditLexiconPreset('standard')} className="rounded-md border border-[var(--border-hairline)] px-2 py-1 text-[10px]">标准</button>
+                <button type="button" disabled={!auditConfig.enabled} onClick={() => applyAuditLexiconPreset('strict')} className="rounded-md border border-[var(--border-hairline)] px-2 py-1 text-[10px]">严格</button>
+              </div>
               {([
                 ['age', '年龄', auditConfig.lexicon.age],
                 ['school', '校园', auditConfig.lexicon.school],
