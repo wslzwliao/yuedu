@@ -334,7 +334,7 @@ export function ConfigView(props: ConfigViewProps) {
       });
       const data = (await res.json()) as { content?: string; error?: string };
       if (!res.ok) throw new Error(data.error || `提取失败 (${res.status})`);
-      const drafts = parseExtractedCharacters(data.content || '', existingForBook);
+      const drafts = parseExtractedCharacters(filtered.restoreText(data.content || ''), existingForBook);
       if (drafts.length === 0) {
         setExtractError('未在所选章节中发现新的重要角色外观更新');
       } else {
