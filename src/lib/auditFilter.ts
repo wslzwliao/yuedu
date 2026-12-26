@@ -27,6 +27,7 @@ export interface AuditFilterConfig {
   };
   rules: AuditRule[];
   blockedPlaceholder: string;
+  maskPlaceholder: string;
   privacyPlaceholder: string;
 }
 
@@ -56,6 +57,7 @@ export const DEFAULT_AUDIT_FILTER_CONFIG: AuditFilterConfig = {
   privacy: { email: true, phone: true, apiKey: true },
   rules: [],
   blockedPlaceholder: '[内容已屏蔽]',
+  maskPlaceholder: '[已替换]',
   privacyPlaceholder: '[隐私信息]',
 };
 
@@ -139,6 +141,10 @@ function redactPrivacy(
   return result;
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[|\\{}()[\\]^$+*?.]/g, '\\\\function applyRules(text: string, config: AuditFilterConfig, stats: AuditStats): string {');
+}
+
 function applyRules(text: string, config: AuditFilterConfig, stats: AuditStats): string {
   let result = text;
   for (const rule of config.rules) {
@@ -157,7 +163,7 @@ function applyRules(text: string, config: AuditFilterConfig, stats: AuditStats):
       hits += 1;
       return rule.action === 'remove' ? '' : rule.action === 'block'
         ? config.blockedPlaceholder
-        : config.blockedPlaceholder;
+        : config.maskPlaceholder;
     });
     if (hits > 0) {
       stats.ruleHits += hits;
