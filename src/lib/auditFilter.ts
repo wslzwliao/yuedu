@@ -50,39 +50,6 @@ export interface AuditResult<T> {
   ledger: AuditLedger;
 }
 
-export const AUDIT_FILTER_STORAGE_KEY = 'yuedu:audit-filter:v1';
-
-export const DEFAULT_AUDIT_FILTER_CONFIG: AuditFilterConfig = {
-  enabled: true,
-  privacy: { email: true, phone: true, apiKey: true },
-  rules: [],
-  blockedPlaceholder: '[内容已屏蔽]',
-  maskPlaceholder: '[已替换]',
-  privacyPlaceholder: '[隐私信息]',
-};
-
-export function loadAuditFilterConfig(): AuditFilterConfig {
-  if (typeof localStorage === 'undefined') return DEFAULT_AUDIT_FILTER_CONFIG;
-  try {
-    const raw = localStorage.getItem(AUDIT_FILTER_STORAGE_KEY);
-    if (!raw) return DEFAULT_AUDIT_FILTER_CONFIG;
-    const parsed = JSON.parse(raw) as Partial<AuditFilterConfig>;
-    return {
-      ...DEFAULT_AUDIT_FILTER_CONFIG,
-      ...parsed,
-      privacy: { ...DEFAULT_AUDIT_FILTER_CONFIG.privacy, ...(parsed.privacy || {}) },
-      rules: Array.isArray(parsed.rules) ? parsed.rules : [],
-    };
-  } catch {
-    return DEFAULT_AUDIT_FILTER_CONFIG;
-  }
-}
-
-export function saveAuditFilterConfig(config: AuditFilterConfig): void {
-  if (typeof localStorage === 'undefined') return;
-  localStorage.setItem(AUDIT_FILTER_STORAGE_KEY, JSON.stringify(config));
-}
-
 function createStats(): AuditStats {
   return { scannedMessages: 0, changedMessages: 0, privacyHits: 0, ruleHits: 0, blockedHits: 0 };
 }
