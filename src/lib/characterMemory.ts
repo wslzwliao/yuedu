@@ -45,7 +45,7 @@ export function upsertCharacterMemory(storeInput: CharacterMemoryStore, params: 
 }): CharacterMemoryStore {
   const store=normalizeCharacterMemoryStore(storeInput), now=Date.now();
   const index=store.records.findIndex(r=>r.bookId===params.bookId && r.characterId===params.character.id);
-  const old=index>=0?store.records[index]:undefined, changes=params.changes;
+  const old=index>=0?store.records[index]:undefined, changes=old?.locked?{}:params.changes;
   const next:CharacterMemoryRecord={
     id:old?.id || 'memory-'+params.bookId+'-'+params.character.id, bookId:params.bookId,
     characterId:params.character.id, name:params.character.name,
