@@ -184,7 +184,7 @@ function getElementStartX(el: HTMLElement, colEl: HTMLElement | null): number {
 }
 
 function splitIntoSentences(text: string): string[] {
-  const parts = text.match(/[^。！？；\n]+[。！？；]?/g);
+  const parts = text.match(/[^。！？；，、：…\n]*[。！？；，、：…]+[”’」』）)]*|[^。！？；，、：…\n]+/g);
   if (!parts) return text.trim() ? [text.trim()] : [];
   return parts.map((s) => s.trim()).filter(Boolean);
 }
@@ -3524,6 +3524,8 @@ export function ReaderView({
         };
 
         const handleUnitTap = (uIdx: number) => {
+          const activeSel = window.getSelection()?.toString().trim() || '';
+          if (activeSel.length > 0) return;
           if (uIdx < rangeMin) {
             setSelStart(uIdx);
             setSelEnd(rangeMax);
@@ -3603,13 +3605,13 @@ export function ReaderView({
                   </button>
                 </div>
                 <span className="text-[11px] text-[var(--text-muted)] hidden sm:inline">
-                  拖动「起/止」或点句子微调
+                  拖动「起/止」或点分句微调
                 </span>
               </div>
 
               {/* Clean whole-page reading surface with draggable start/end handles */}
               <div
-                className="flex-1 overflow-y-auto px-5 py-4 bg-[var(--reader-bg)] text-[var(--reader-text)] font-serif-editorial text-[14px] leading-[1.8] select-none"
+                className="flex-1 overflow-y-auto px-5 py-4 bg-[var(--reader-bg)] text-[var(--reader-text)] font-serif-editorial text-[14px] leading-[1.8] select-text"
                 onTouchMove={(e) => {
                   if (!selDragRef.current) return;
                   const t = e.touches[0];
@@ -3646,7 +3648,7 @@ export function ReaderView({
                                   data-sel-handle="start"
                                   onTouchStart={(e) => startHandleDrag('start', e)}
                                   onMouseDown={(e) => startHandleDrag('start', e)}
-                                  className="inline-flex items-center align-middle mr-1 px-1.5 py-0.5 rounded-full bg-[var(--accent)] text-white text-[10px] font-sans font-semibold leading-none touch-none cursor-grab active:cursor-grabbing shadow-xs"
+                                  className="inline-flex items-center align-middle mr-1 px-1.5 py-0.5 rounded-full bg-[var(--accent)] text-white text-[10px] font-sans font-semibold leading-none select-none touch-none cursor-grab active:cursor-grabbing shadow-xs"
                                 >
                                   起
                                 </span>
@@ -3667,7 +3669,7 @@ export function ReaderView({
                                   data-sel-handle="end"
                                   onTouchStart={(e) => startHandleDrag('end', e)}
                                   onMouseDown={(e) => startHandleDrag('end', e)}
-                                  className="inline-flex items-center align-middle ml-1 px-1.5 py-0.5 rounded-full bg-[var(--accent)] text-white text-[10px] font-sans font-semibold leading-none touch-none cursor-grab active:cursor-grabbing shadow-xs"
+                                  className="inline-flex items-center align-middle ml-1 px-1.5 py-0.5 rounded-full bg-[var(--accent)] text-white text-[10px] font-sans font-semibold leading-none select-none touch-none cursor-grab active:cursor-grabbing shadow-xs"
                                 >
                                   止
                                 </span>
