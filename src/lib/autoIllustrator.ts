@@ -292,7 +292,7 @@ async function callOpenAiProxy(
         }
         throw new Error(lastError);
       }
-      const text = (data.content || '').trim();
+      const text = filtered.restoreText((data.content || '').trim());
       if (text) return text;
       lastError = '模型返回了空内容（空回）';
     } catch (err) {
