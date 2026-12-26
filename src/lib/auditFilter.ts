@@ -194,7 +194,7 @@ function sanitizeJson(text: string, config: AuditFilterConfig, ledger: AuditLedg
         for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
           const isAgeField = /^(?:真实)?(?:年龄|年纪|岁数|芳龄|age)$/i.test(key.trim());
           if (config.lexicon.age.enabled && isAgeField && (typeof child === 'number' || typeof child === 'string')) {
-            const raw = String(child).match(/^(\\d{1,3}|[零〇一二两三四五六七八九十]{1,3})(?:\\s*(?:周?岁|岁半|years?\\s*old|yo))?$/iu)?.[1];
+            const raw = String(child).match(/^(\d{1,3}|[零〇一二两三四五六七八九十]{1,3})(?:\s*(?:周?岁|岁半|years?\s*old|yo))?$/iu)?.[1];
             const age = raw ? parseAgeNumber(raw) : Number.NaN;
             if (Number.isFinite(age) && age > 0 && age < config.lexicon.age.threshold) {
               stats.ageHits += 1;
