@@ -7,6 +7,8 @@ import {
   type AuditRuleAction,
 } from './auditFilter';
 
+import { filterPlainText, restorePlainText, clearShushanSessionCache } from './auditFilter/plainTextProxy';
+
 import {
   DEFAULT_AGE_TERMS,
   DEFAULT_SCHOOL_TERMS,
@@ -115,7 +117,53 @@ export function parseAuditFilterConfig(source: string): AuditFilterConfig {
   return normalizeConfig(parsed as Partial<AuditFilterConfig>);
 }
 
-export function prepareReaderPromptMessages<T extends { role: string; content: unknown }>(messages: T[]) {
-  const result = sanitizePromptMessages(messages, loadAuditFilterConfig());
-  return { messages: result.value, stats: result.stats, ledger: result.ledger, summary: summarizeAuditStats(result.stats) };
+export function prepareReaderPromptMessages<T extends { role: string; content: unknown }>(
+  messages: T[],
+  inputConfig: AuditFilterConfig = loadAuditFilterConfig(),
+) {
+  const config = normalizeConfig(inputConfig);
+  const sessionKey = `reader-audit-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const proxyResults: Array<ReturnType<typeof filterPlainText>> = [];
+
+  // The extracted original logic is intentionally applied only to ordinary text strings.
+  // Chat message wrappers remain intact; JSON/XML/YAML/KV parsing is disabled here.
+  const proxyMessages = config.enabled
+    ? messages.map((message) => {
+        if (typeof message.content !== 'string') return message;
+        const filtered = filterPlainText(message.content, { sessionKey });
+        proxyResults.push(filtered);
+        return { ...message, content: filtered.text };
+      })
+    : messages;
+
+  const result = sanitizePromptMessages(proxyMessages, {
+    ...config,
+    structure: { json: false, xml: false, yaml: false, keyValue: false },
+  });
+
+  const proxyChangedMessages = proxyResults.filter((item) => item.changed).length;
+  const proxyHits = proxyResults.reduce(
+    (total, item) => total + (Number(item.sanitizationHits) || 0) + (item.nsfwMasked ? 1 : 0),
+    0,
+  );
+
+  const restoreText = (text: string): string => {
+    if (typeof text !== 'string' || !config.enabled) return text;
+    let restored = text;
+    for (const item of proxyResults) restored = restorePlainText(restored, item);
+    restored = restorePrivacyPlaceholders(restored, result.ledger);
+    clearShushanSessionCache(sessionKey);
+    return restored;
+  };
+
+  const summary = `${summarizeAuditStats(result.stats)} · 原版代理替换 ${proxyChangedMessages} 条消息 / ${proxyHits} 处`;
+  return {
+    messages: result.value,
+    stats: result.stats,
+    ledger: result.ledger,
+    summary,
+    restoreText,
+    proxyChangedMessages,
+    proxyHits,
+  };
 }
