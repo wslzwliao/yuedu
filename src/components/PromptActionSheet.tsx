@@ -119,7 +119,7 @@ export function PromptActionSheet({
   const [error, setError] = useState('');
   const [auditConfig, setAuditConfig] = useState<AuditFilterConfig>(() => loadAuditFilterConfig());
   const [auditSummary, setAuditSummary] = useState('');
-  const [auditRulesText, setAuditRulesText] = useState(() => loadAuditFilterConfig().rules.map((rule) => rule.pattern).join('\\n'));
+  const [auditRulesText, setAuditRulesText] = useState(() => loadAuditFilterConfig().rules.map((rule) => rule.pattern).join('\n'));
   const autoExtractKeyRef = useRef<string | null>(null);
 
   const availableCharacters = useMemo(() => {
@@ -755,7 +755,7 @@ export function PromptActionSheet({
                 onChange={(e) => {
                   const action = e.target.value as AuditRuleAction;
                   setAuditRuleAction(action);
-                  const rules = auditRulesText.split('\\n').map((pattern) => pattern.trim()).filter(Boolean).map((pattern, index) => ({
+                  const rules = auditRulesText.split('\n').map((pattern) => pattern.trim()).filter(Boolean).map((pattern, index) => ({
                     id: `custom-${index}-${pattern}`, name: pattern, pattern,
                     kind: 'literal' as const, action, enabled: true, category: 'custom',
                   }));
@@ -824,7 +824,7 @@ export function PromptActionSheet({
                   try {
                     const next = parseAuditFilterConfig(source);
                     setAuditConfig(next);
-                    setAuditRulesText(next.rules.map((rule) => rule.pattern).join('\\n'));
+                    setAuditRulesText(next.rules.map((rule) => rule.pattern).join('\n'));
                     setAuditRuleAction(next.rules[0]?.action || 'block');
                     saveAuditFilterConfig(next);
                     setAuditSummary('配置导入成功');
