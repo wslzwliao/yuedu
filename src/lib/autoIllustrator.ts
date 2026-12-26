@@ -264,8 +264,8 @@ async function callOpenAiProxy(
   const maxAttempts = 2;
   let lastError = '模型返回为空，请稍后重试';
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const filtered = prepareReaderPromptMessages(messages);
     try {
-      const filtered = prepareReaderPromptMessages(messages);
       if (filtered.stats.changedMessages > 0) console.info('[audit-filter]', filtered.summary);
       const res = await fetch('/api/proxy/openai', {
         method: 'POST',
@@ -292,12 +292,14 @@ async function callOpenAiProxy(
         }
         throw new Error(lastError);
       }
-      const text = (data.content || '').trim();
+      const text = filtered.restoreText((data.content || '').trim());
       if (text) return text;
       lastError = '模型返回了空内容（空回）';
     } catch (err) {
       lastError = err instanceof Error ? err.message : '提炼提示词失败';
       if (attempt >= maxAttempts - 1) throw new Error(lastError);
+    } finally {
+      filtered.dispose();
     }
   }
   throw new Error(lastError);

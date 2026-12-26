@@ -320,29 +320,33 @@ class ImageQueueManager {
         sourceLabel = '手动选区'
       ): Promise<string> => {
         const filtered = prepareReaderPromptMessages(msgs);
-        if (filtered.stats.changedMessages > 0) console.info('[audit-filter]', filtered.summary);
-        const res = await fetch('/api/proxy/openai', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-log-source': sourceLabel,
-          },
-          body: JSON.stringify({
-            baseUrl: openaiConfig.baseUrl,
-            apiKey: openaiConfig.apiKey,
-            model: openaiConfig.model,
-            messages: filtered.messages,
-            temperature: openaiConfig.temperature,
-            maxTokens: Math.max(openaiConfig.maxTokens || 1600, tokens),
-            reasoningEffort: openaiConfig.reasoningEffort || '',
-            jsonMode: allowJsonMode && Boolean(openaiConfig.jsonMode),
-          }),
-        });
-        const data = (await res.json()) as { content?: string; error?: string };
-        if (!res.ok) {
-          throw new Error(data.error || `提炼提示词失败 (${res.status})`);
+        try {
+          if (filtered.stats.changedMessages > 0) console.info('[audit-filter]', filtered.summary);
+          const res = await fetch('/api/proxy/openai', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-log-source': sourceLabel,
+            },
+            body: JSON.stringify({
+              baseUrl: openaiConfig.baseUrl,
+              apiKey: openaiConfig.apiKey,
+              model: openaiConfig.model,
+              messages: filtered.messages,
+              temperature: openaiConfig.temperature,
+              maxTokens: Math.max(openaiConfig.maxTokens || 1600, tokens),
+              reasoningEffort: openaiConfig.reasoningEffort || '',
+              jsonMode: allowJsonMode && Boolean(openaiConfig.jsonMode),
+            }),
+          });
+          const data = (await res.json()) as { content?: string; error?: string };
+          if (!res.ok) {
+            throw new Error(data.error || `提炼提示词失败 (${res.status})`);
+          }
+          return filtered.restoreText((data.content || '').trim());
+        } finally {
+          filtered.dispose();
         }
-        return (data.content || '').trim();
       };
 
       let rawOutput = '';

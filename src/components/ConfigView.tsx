@@ -319,22 +319,27 @@ export function ConfigView(props: ConfigViewProps) {
       });
 
       const filtered = prepareReaderPromptMessages(messages);
-      if (filtered.stats.changedMessages > 0) console.info('[audit-filter]', filtered.summary);
-      const res = await fetch('/api/proxy/openai', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-log-source': '角色提取' },
-        body: JSON.stringify({
-          baseUrl: openaiConfig.baseUrl,
-          apiKey: openaiConfig.apiKey,
-          model: openaiConfig.model,
-          messages: filtered.messages,
-          temperature: 0.4,
-          maxTokens: 1600,
-        }),
-      });
-      const data = (await res.json()) as { content?: string; error?: string };
-      if (!res.ok) throw new Error(data.error || `提取失败 (${res.status})`);
-      const drafts = parseExtractedCharacters(data.content || '', existingForBook);
+      let drafts: ExtractedCharacterDraft[] = [];
+      try {
+        if (filtered.stats.changedMessages > 0) console.info('[audit-filter]', filtered.summary);
+        const res = await fetch('/api/proxy/openai', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-log-source': '角色提取' },
+          body: JSON.stringify({
+            baseUrl: openaiConfig.baseUrl,
+            apiKey: openaiConfig.apiKey,
+            model: openaiConfig.model,
+            messages: filtered.messages,
+            temperature: 0.4,
+            maxTokens: 1600,
+          }),
+        });
+        const data = (await res.json()) as { content?: string; error?: string };
+        if (!res.ok) throw new Error(data.error || `提取失败 (${res.status})`);
+        drafts = parseExtractedCharacters(filtered.restoreText(data.content || ''), existingForBook);
+      } finally {
+        filtered.dispose();
+      }
       if (drafts.length === 0) {
         setExtractError('未在所选章节中发现新的重要角色外观更新');
       } else {

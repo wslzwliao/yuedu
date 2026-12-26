@@ -3,14 +3,24 @@
  * This module has no browser, storage, or reader dependencies.
  * Privacy restoration is explicit and request-scoped. Content blocks are never reversible.
  */
-export type AuditRuleAction = 'mask' | 'remove' | 'block';
+import { DEFAULT_AGE_TERMS, DEFAULT_SCHOOL_TERMS, DEFAULT_OCCUPATION_TERMS, DEFAULT_SENSITIVE_TERMS } from './auditFilterLexicon';
+
+export type AuditRuleAction = 'mask' | 'remove' | 'block' | 'flag';
 export type AuditRuleKind = 'literal' | 'regex';
+export type ContentFilterMode = 'lexicon' | 'proxy' | 'both';
 export interface AuditRule {
   id: string; name: string; pattern: string; flags?: string;
   action: AuditRuleAction; enabled: boolean; kind: AuditRuleKind; category?: string;
 }
 export interface AuditFilterConfig {
   enabled: boolean;
+  contentFilterMode: ContentFilterMode;
+  lexicon: {
+    age: { enabled: boolean; action: AuditRuleAction; threshold: number; terms: string[] };
+    school: { enabled: boolean; action: AuditRuleAction; terms: string[] };
+    occupation: { enabled: boolean; action: AuditRuleAction; terms: string[] };
+    sensitive: { enabled: boolean; action: AuditRuleAction; terms: string[] };
+  };
   privacy: { email: boolean; phone: boolean; apiKey: boolean; };
   structure: { json: boolean; xml: boolean; yaml: boolean; keyValue: boolean; };
   rules: AuditRule[];
@@ -19,6 +29,7 @@ export interface AuditFilterConfig {
 export interface AuditStats {
   scannedMessages: number; changedMessages: number; privacyHits: number;
   ruleHits: number; blockedHits: number; structuredValues: number;
+  ageHits: number; schoolHits: number; occupationHits: number; sensitiveHits: number;
 }
 export interface AuditLedger {
   requestId: string;
@@ -28,6 +39,13 @@ export interface AuditResult<T> { value: T; stats: AuditStats; ledger: AuditLedg
 
 export const DEFAULT_AUDIT_FILTER_CONFIG: AuditFilterConfig = {
   enabled: true,
+  contentFilterMode: 'lexicon',
+  lexicon: {
+    age: { enabled: true, action: 'block', threshold: 18, terms: [...DEFAULT_AGE_TERMS] },
+    school: { enabled: true, action: 'flag', terms: [...DEFAULT_SCHOOL_TERMS] },
+    occupation: { enabled: true, action: 'flag', terms: [...DEFAULT_OCCUPATION_TERMS] },
+    sensitive: { enabled: true, action: 'flag', terms: [...DEFAULT_SENSITIVE_TERMS] },
+  },
   privacy: { email: true, phone: true, apiKey: true },
   structure: { json: true, xml: true, yaml: true, keyValue: true },
   rules: [],
@@ -37,7 +55,11 @@ export const DEFAULT_AUDIT_FILTER_CONFIG: AuditFilterConfig = {
 };
 
 function createStats(): AuditStats {
-  return { scannedMessages: 0, changedMessages: 0, privacyHits: 0, ruleHits: 0, blockedHits: 0, structuredValues: 0 };
+  return {
+    scannedMessages: 0, changedMessages: 0, privacyHits: 0, ruleHits: 0,
+    blockedHits: 0, structuredValues: 0, ageHits: 0, schoolHits: 0,
+    occupationHits: 0, sensitiveHits: 0,
+  };
 }
 function createLedger(requestId: string): AuditLedger { return { requestId, entries: [] }; }
 function makeToken(index: number): string { return '[[YUE_DU_PRIVATE_' + index + '_END]]'; }
@@ -78,9 +100,10 @@ function applyRules(text: string, config: AuditFilterConfig, stats: AuditStats):
         : new RegExp(escapeRegExp(rule.pattern), 'gi');
     } catch { continue; }
     let hits = 0;
-    result = result.replace(regex, () => {
+    result = result.replace(regex, (match) => {
       hits += 1;
       if (rule.action === 'remove') return '';
+      if (rule.action === 'flag') return match;
       return rule.action === 'block' ? config.blockedPlaceholder : config.maskPlaceholder;
     });
     stats.ruleHits += hits;
@@ -88,9 +111,93 @@ function applyRules(text: string, config: AuditFilterConfig, stats: AuditStats):
   }
   return result;
 }
+function parseAgeNumber(raw: string): number {
+  const token = String(raw || '').trim();
+  if (/^\d+$/.test(token)) return Number(token);
+  const digits: Record<string, number> = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+  if (token === '十') return 10;
+  if (token.length === 1 && digits[token] !== undefined) return digits[token];
+  if (token.length === 2 && token[0] === '十' && digits[token[1]] !== undefined) return 10 + digits[token[1]];
+  if (token.length === 2 && token[1] === '十' && digits[token[0]] !== undefined) return digits[token[0]] * 10;
+  if (token.length === 3 && token[1] === '十' && digits[token[0]] !== undefined && digits[token[2]] !== undefined) return digits[token[0]] * 10 + digits[token[2]];
+  return Number.NaN;
+}
+
+function applyLexiconAction(match: string, action: AuditRuleAction, config: AuditFilterConfig): string {
+  if (action === 'flag') return match;
+  if (action === 'remove') return '';
+  return action === 'mask' ? config.maskPlaceholder : config.blockedPlaceholder;
+}
+
+function applyTermLexicon(
+  text: string,
+  terms: readonly string[],
+  action: AuditRuleAction,
+  category: 'age' | 'school' | 'occupation' | 'sensitive',
+  config: AuditFilterConfig,
+  stats: AuditStats,
+): string {
+  if (!terms.length) return text;
+  const sorted = [...terms].sort((a, b) => b.length - a.length);
+  const regex = new RegExp(sorted.map(escapeRegExp).join('|'), 'giu');
+  return text.replace(regex, (match) => {
+    if (category === 'age') stats.ageHits += 1;
+    else if (category === 'school') stats.schoolHits += 1;
+    else if (category === 'occupation') stats.occupationHits += 1;
+    else stats.sensitiveHits += 1;
+    if (action === 'block') stats.blockedHits += 1;
+    return applyLexiconAction(match, action, config);
+  });
+}
+
+function applyAgeLexicon(text: string, config: AuditFilterConfig, stats: AuditStats): string {
+  const setting = config.lexicon.age;
+  if (!setting.enabled) return text;
+  let result = applyTermLexicon(text, setting.terms, setting.action, 'age', config, stats);
+  const agePattern = /(\d{1,3}|[零〇一二两三四五六七八九十]{1,3})\s*(?:周?岁|岁半|years?\s*old|yo)/giu;
+  result = result.replace(agePattern, (match, raw: string) => {
+    const age = parseAgeNumber(raw);
+    if (!Number.isFinite(age) || age <= 0 || age >= setting.threshold) return match;
+    stats.ageHits += 1;
+    if (setting.action === 'block') stats.blockedHits += 1;
+    return applyLexiconAction(match, setting.action, config);
+  });
+  return result;
+}
+
+function sanitizeAgeFieldScalar(value: string, config: AuditFilterConfig, stats: AuditStats): string | null {
+  const setting = config.lexicon.age;
+  if (!setting.enabled) return null;
+  const match = value.match(/^(\s*)(['"]?)(\d{1,3}|[零〇一二两三四五六七八九十]{1,3})(?:\s*(?:周?岁|岁半|years?\s*old|yo))?\2(\s*)$/iu);
+  if (!match) return null;
+  const age = parseAgeNumber(match[3]);
+  if (!Number.isFinite(age) || age <= 0 || age >= setting.threshold) return null;
+  stats.ageHits += 1;
+  if (setting.action === 'block') stats.blockedHits += 1;
+  if (setting.action === 'flag') return value;
+  if (setting.action === 'remove') return '';
+  const placeholder = setting.action === 'mask' ? config.maskPlaceholder : config.blockedPlaceholder;
+  const replacement = match[2] ? match[2] + placeholder + match[2] : JSON.stringify(placeholder);
+  return match[1] + replacement + match[4];
+}
+
+function applyLexicons(text: string, config: AuditFilterConfig, stats: AuditStats): string {
+  let result = applyAgeLexicon(text, config, stats);
+  if (config.lexicon.school.enabled) {
+    result = applyTermLexicon(result, config.lexicon.school.terms, config.lexicon.school.action, 'school', config, stats);
+  }
+  if (config.lexicon.occupation.enabled) {
+    result = applyTermLexicon(result, config.lexicon.occupation.terms, config.lexicon.occupation.action, 'occupation', config, stats);
+  }
+  if (config.lexicon.sensitive.enabled) {
+    result = applyTermLexicon(result, config.lexicon.sensitive.terms, config.lexicon.sensitive.action, 'sensitive', config, stats);
+  }
+  return result;
+}
+
 function sanitizeScalar(value: string, config: AuditFilterConfig, ledger: AuditLedger, stats: AuditStats): string {
   const before = value;
-  const filtered = applyRules(redactPrivacy(value, config, ledger, stats), config, stats);
+  const filtered = applyRules(applyLexicons(redactPrivacy(value, config, ledger, stats), config, stats), config, stats);
   if (filtered !== before) stats.structuredValues += 1;
   return filtered;
 }
@@ -103,7 +210,23 @@ function sanitizeJson(text: string, config: AuditFilterConfig, ledger: AuditLedg
       if (Array.isArray(value)) return value.map(walk);
       if (value && typeof value === 'object') {
         const output: Record<string, unknown> = {};
-        for (const [key, child] of Object.entries(value as Record<string, unknown>)) output[key] = walk(child);
+        for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+          const isAgeField = /^(?:真实)?(?:年龄|年纪|岁数|芳龄|age)$/i.test(key.trim());
+          if (config.lexicon.age.enabled && isAgeField && (typeof child === 'number' || typeof child === 'string')) {
+            const raw = String(child).match(/^(\d{1,3}|[零〇一二两三四五六七八九十]{1,3})(?:\s*(?:周?岁|岁半|years?\s*old|yo))?$/iu)?.[1];
+            const age = raw ? parseAgeNumber(raw) : Number.NaN;
+            if (Number.isFinite(age) && age > 0 && age < config.lexicon.age.threshold) {
+              stats.ageHits += 1;
+              if (config.lexicon.age.action === 'block') stats.blockedHits += 1;
+              if (config.lexicon.age.action === 'remove') continue;
+              output[key] = config.lexicon.age.action === 'flag'
+                ? child
+                : applyLexiconAction(String(child), config.lexicon.age.action, config);
+              continue;
+            }
+          }
+          output[key] = walk(child);
+        }
         return output;
       }
       return value;
@@ -129,6 +252,11 @@ function sanitizeYamlAndKeyValue(text: string, config: AuditFilterConfig, ledger
     const match = yaml || kv;
     if (!match || !match[2]) return line;
     const value = match[2];
+    const keyName = match[1].replace(/^\s*(?:-\s*)?/, '').replace(/[:=]\s*$/, '').replace(/^['"]|['"]$/g, '').trim();
+    if (/^(?:真实)?(?:年龄|年纪|岁数|芳龄|age)$/i.test(keyName)) {
+      const ageValue = sanitizeAgeFieldScalar(value, config, stats);
+      if (ageValue !== null) return match[1] + ageValue;
+    }
     const quote = value.match(/^(['"])([\s\S]*)\1$/);
     const nextValue = quote ? quote[1] + sanitizeScalar(quote[2], config, ledger, stats) + quote[1] : sanitizeScalar(value, config, ledger, stats);
     return match[1] + nextValue;
@@ -210,5 +338,6 @@ export function createPrivacyStreamBuffer(ledger: AuditLedger) {
 export function summarizeAuditStats(stats: AuditStats): string {
   return '扫描 ' + stats.scannedMessages + ' 条消息 · 修改 ' + stats.changedMessages +
     ' 条 · 隐私脱敏 ' + stats.privacyHits + ' 处 · 规则命中 ' + stats.ruleHits +
-    ' 处 · 结构化字段 ' + stats.structuredValues + ' 处';
+    ' 处 · 结构化字段 ' + stats.structuredValues + ' 处 · 年龄 ' + stats.ageHits +
+    ' · 校园 ' + stats.schoolHits + ' · 职业 ' + stats.occupationHits + ' · 敏感词 ' + stats.sensitiveHits;
 }

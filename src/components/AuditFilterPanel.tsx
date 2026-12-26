@@ -10,19 +10,59 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_AUDIT_FILTER_CONFIG,
-  sanitizePromptMessages,
-  summarizeAuditStats,
   type AuditFilterConfig,
   type AuditRule,
   type AuditRuleAction,
   type AuditRuleKind,
+  type ContentFilterMode,
 } from '../lib/auditFilter';
+import {
+  DEFAULT_AGE_TERMS,
+  DEFAULT_OCCUPATION_TERMS,
+  DEFAULT_SCHOOL_TERMS,
+  DEFAULT_SENSITIVE_TERMS,
+} from '../lib/auditFilterLexicon';
 import {
   loadAuditFilterConfig,
   parseAuditFilterConfig,
+  prepareReaderPromptMessages,
   saveAuditFilterConfig,
   serializeAuditFilterConfig,
 } from '../lib/auditFilterReaderAdapter';
+
+type LexiconKey = keyof AuditFilterConfig['lexicon'];
+
+const LEXICON_META: Array<{
+  key: LexiconKey;
+  label: string;
+  desc: string;
+  defaults: readonly string[];
+}> = [
+  {
+    key: 'age',
+    label: '年龄',
+    desc: '识别词表词条及正文/JSON/YAML/KV 中低于阈值的年龄表达',
+    defaults: DEFAULT_AGE_TERMS,
+  },
+  {
+    key: 'school',
+    label: '校园',
+    desc: '校园阶段与学生身份相关词条',
+    defaults: DEFAULT_SCHOOL_TERMS,
+  },
+  {
+    key: 'occupation',
+    label: '职业',
+    desc: '通用职业词条（默认仅标记，避免误伤正常剧情）',
+    defaults: DEFAULT_OCCUPATION_TERMS,
+  },
+  {
+    key: 'sensitive',
+    label: '敏感词',
+    desc: '高风险敏感词条（支持仅标记、屏蔽、替换或删除）',
+    defaults: DEFAULT_SENSITIVE_TERMS,
+  },
+];
 
 function makeRuleId(): string {
   return `rule-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
@@ -44,8 +84,10 @@ export function AuditFilterPanel() {
   const [notice, setNotice] = useState<{ text: string; isError?: boolean } | null>(null);
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteText, setPasteText] = useState('');
+  const [expandedLexicons, setExpandedLexicons] = useState<Partial<Record<LexiconKey, boolean>>>({});
+  const [lexiconDrafts, setLexiconDrafts] = useState<Partial<Record<LexiconKey, string>>>({});
   const [testInput, setTestInput] = useState(
-    '{"author":"user@example.com","note":"这里是一段含 sk-1234567890abcdefghijklmnop 的测试文本","phone":"13800138000"}'
+    '{"author":"user@example.com","age":16,"role":"高中女生","note":"这里是一段含 sk-1234567890abcdefghijklmnop 的测试文本","phone":"13800138000"}'
   );
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -96,6 +138,7 @@ export function AuditFilterPanel() {
     try {
       const text = await file.text();
       const next = parseAuditFilterConfig(text);
+      setLexiconDrafts({});
       commit(next);
       showNotice(`已导入配置（共 ${next.rules.length} 条规则）`);
     } catch (err) {
@@ -111,6 +154,7 @@ export function AuditFilterPanel() {
     }
     try {
       const next = parseAuditFilterConfig(trimmed);
+      setLexiconDrafts({});
       commit(next);
       setPasteOpen(false);
       setPasteText('');
@@ -140,22 +184,65 @@ export function AuditFilterPanel() {
     showNotice('已导出 audit-filter-config.json');
   };
 
+  const updateLexicon = (
+    key: LexiconKey,
+    patch: { enabled?: boolean; action?: AuditRuleAction; threshold?: number; terms?: string[] }
+  ) => {
+    const current = config.lexicon;
+    const lexicon: AuditFilterConfig['lexicon'] = {
+      age: key === 'age' ? { ...current.age, ...patch } : current.age,
+      school: key === 'school' ? { ...current.school, ...patch } : current.school,
+      occupation: key === 'occupation' ? { ...current.occupation, ...patch } : current.occupation,
+      sensitive: key === 'sensitive' ? { ...current.sensitive, ...patch } : current.sensitive,
+    };
+    commit({ ...config, lexicon });
+  };
+
+  const applyLexiconPreset = (preset: 'light' | 'standard' | 'strict') => {
+    const current = config.lexicon;
+    commit({
+      ...config,
+      lexicon: {
+        age: { ...current.age, enabled: true, action: 'block' },
+        school: { ...current.school, enabled: true, action: preset === 'strict' ? 'block' : 'flag' },
+        occupation: { ...current.occupation, enabled: true, action: 'flag' },
+        sensitive: { ...current.sensitive, enabled: true, action: preset === 'light' ? 'flag' : 'block' },
+      },
+    });
+    showNotice(
+      preset === 'light'
+        ? '已切换为「轻度」词库预设（年龄屏蔽，其余仅标记）'
+        : preset === 'standard'
+          ? '已切换为「标准」词库预设（年龄与敏感词屏蔽，校园/职业仅标记）'
+          : '已切换为「严格」词库预设（年龄/校园/敏感词屏蔽，职业仅标记）'
+    );
+  };
+
   const handleReset = () => {
+    setLexiconDrafts({});
     commit({
       ...DEFAULT_AUDIT_FILTER_CONFIG,
+      lexicon: {
+        age: { ...DEFAULT_AUDIT_FILTER_CONFIG.lexicon.age, terms: [...DEFAULT_AGE_TERMS] },
+        school: { ...DEFAULT_AUDIT_FILTER_CONFIG.lexicon.school, terms: [...DEFAULT_SCHOOL_TERMS] },
+        occupation: { ...DEFAULT_AUDIT_FILTER_CONFIG.lexicon.occupation, terms: [...DEFAULT_OCCUPATION_TERMS] },
+        sensitive: { ...DEFAULT_AUDIT_FILTER_CONFIG.lexicon.sensitive, terms: [...DEFAULT_SENSITIVE_TERMS] },
+      },
       privacy: { ...DEFAULT_AUDIT_FILTER_CONFIG.privacy },
       structure: { ...DEFAULT_AUDIT_FILTER_CONFIG.structure },
       rules: [],
     });
-    showNotice('已恢复默认审核过滤配置');
+    showNotice('已恢复默认审核过滤与词库配置');
   };
 
   const testPreview = useMemo(() => {
-    const res = sanitizePromptMessages([{ role: 'user', content: testInput }], config, 'preview');
-    const first = res.value[0];
+    const res = prepareReaderPromptMessages([{ role: 'user', content: testInput }], config, {
+      preview: true,
+    });
+    const first = res.messages[0];
     return {
       output: typeof first?.content === 'string' ? first.content : '',
-      summary: summarizeAuditStats(res.stats),
+      summary: res.summary,
       stats: res.stats,
     };
   }, [config, testInput]);
@@ -317,7 +404,7 @@ export function AuditFilterPanel() {
               ))}
             </div>
             <p className="text-[11px] text-[var(--text-muted)]">
-              命中的隐私值会替换为 <span className="font-mono-tabular">[[YUE_DU_PRIVATE_n_END]]</span> 令牌，不会随模型输出自动还原。
+              命中的隐私值会替换为 <span className="font-mono-tabular">[[YUE_DU_PRIVATE_n_END]]</span> 令牌，并在模型返回文本中尝试还原。
             </p>
           </div>
 
@@ -379,6 +466,218 @@ export function AuditFilterPanel() {
         </div>
       </div>
 
+      {/* Unified Content Lexicon & Bidirectional Proxy */}
+      <section className="p-5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-4">
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold">内容词库与年龄代理</h3>
+              <p className="text-xs text-[var(--text-muted)] mt-0.5 leading-relaxed">
+                分类词库与原版普通文本代理同属一类：统一在此选择处理策略，避免两套规则互相冲突。
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  ['lexicon', '分类词库（推荐）'],
+                  ['proxy', '双向文本代理'],
+                  ['both', '代理 + 词库叠加'],
+                ] as Array<[ContentFilterMode, string]>
+              ).map(([modeId, label]) => {
+                const active = config.contentFilterMode === modeId;
+                return (
+                  <button
+                    key={modeId}
+                    type="button"
+                    disabled={!config.enabled}
+                    onClick={() => commit({ ...config, contentFilterMode: modeId })}
+                    className={`h-8 px-3 rounded-lg border text-xs font-medium transition-colors disabled:opacity-50 ${
+                      active
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <p className="text-[11px] text-[var(--text-secondary)] bg-[var(--bg-canvas)] border border-[var(--border-hairline)] rounded-lg px-3 py-2 leading-relaxed">
+            {config.contentFilterMode === 'lexicon'
+              ? '当前仅执行下方 4 类词库与年龄阈值（可选仅标记 / 屏蔽 / 替换 / 删除），不会改写为中文代称，适合英文生图提示词。'
+              : config.contentFilterMode === 'proxy'
+                ? '当前仅使用原版普通文本代理（如 17岁→19岁、学生→研修生、敏感词映射），收到回复后尝试还原中文；纯 JSON 消息会自动跳过代理以防破坏结构。下方分类词库暂不重复执行。'
+                : '先执行普通文本代理替换，再执行下方分类词库与自定义规则；若不想双重处理，建议将对应类别设为「仅标记」。'}
+          </p>
+        </div>
+
+        <div
+          className={`space-y-4 pt-3 border-t border-[var(--border-hairline)] ${
+            config.contentFilterMode === 'proxy' ? 'opacity-55' : ''
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h4 className="text-xs font-semibold text-[var(--text-primary)]">分类词库与年龄阈值</h4>
+              <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                {config.contentFilterMode === 'proxy'
+                  ? '「双向文本代理」模式下暂不执行下方分类词库（切回「分类词库」或「代理 + 词库叠加」后生效）'
+                  : '支持轻度 / 标准 / 严格预设一键切换；可逐类设置动作与自定义词表'}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {(
+                [
+                  ['light', '轻度'],
+                  ['standard', '标准'],
+                  ['strict', '严格'],
+                ] as const
+              ).map(([presetId, label]) => (
+                <button
+                  key={presetId}
+                  type="button"
+                  disabled={!config.enabled || config.contentFilterMode === 'proxy'}
+                  onClick={() => applyLexiconPreset(presetId)}
+                  className="h-8 px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-xs font-medium hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-50"
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {LEXICON_META.map((meta) => {
+            const setting = config.lexicon[meta.key];
+            const isExpanded = Boolean(expandedLexicons[meta.key]);
+            return (
+              <div
+                key={meta.key}
+                className="p-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <label className="flex items-center gap-2 cursor-pointer min-w-0">
+                    <input
+                      type="checkbox"
+                      checked={setting.enabled}
+                      disabled={!config.enabled}
+                      onChange={(e) => updateLexicon(meta.key, { enabled: e.target.checked })}
+                      className="w-4 h-4 accent-[var(--accent)] shrink-0"
+                    />
+                    <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                      {meta.label}
+                    </span>
+                    <span className="text-[11px] text-[var(--text-muted)] tabular-nums shrink-0">
+                      {setting.terms.length} 词
+                    </span>
+                  </label>
+                  <select
+                    value={setting.action}
+                    disabled={!config.enabled || !setting.enabled}
+                    onChange={(e) =>
+                      updateLexicon(meta.key, { action: e.target.value as AuditRuleAction })
+                    }
+                    className="h-8 px-2 rounded-md bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs disabled:opacity-50"
+                  >
+                    <option value="flag">仅标记</option>
+                    <option value="block">屏蔽</option>
+                    <option value="mask">替换</option>
+                    <option value="remove">删除</option>
+                  </select>
+                </div>
+
+                <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">{meta.desc}</p>
+
+                {meta.key === 'age' && (
+                  <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+                    <span>年龄阈值（小于此值命中）</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={99}
+                      value={config.lexicon.age.threshold}
+                      disabled={!config.enabled || !setting.enabled}
+                      onChange={(e) => {
+                        const raw = Number(e.target.value);
+                        const threshold = Number.isFinite(raw)
+                          ? Math.max(1, Math.min(99, Math.floor(raw)))
+                          : 18;
+                        updateLexicon('age', { threshold });
+                      }}
+                      className="w-16 h-8 px-2 rounded-md bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs font-mono-tabular disabled:opacity-50"
+                    />
+                    <span>岁</span>
+                  </label>
+                )}
+
+                <div className="flex items-center justify-between pt-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedLexicons((prev) => ({ ...prev, [meta.key]: !prev[meta.key] }))
+                    }
+                    className="text-[11px] font-medium text-[var(--accent)] hover:underline"
+                  >
+                    {isExpanded ? '收起词表' : '编辑词表'}
+                  </button>
+                  {isExpanded && (
+                    <button
+                      type="button"
+                      disabled={!config.enabled}
+                      onClick={() => {
+                        updateLexicon(meta.key, { terms: [...meta.defaults] });
+                        setLexiconDrafts((prev) => {
+                          const next = { ...prev };
+                          delete next[meta.key];
+                          return next;
+                        });
+                        showNotice(`已恢复「${meta.label}」默认词表`);
+                      }}
+                      className="text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-50"
+                    >
+                      恢复默认词表
+                    </button>
+                  )}
+                </div>
+
+                {isExpanded && (
+                  <textarea
+                    rows={4}
+                    disabled={!config.enabled}
+                    value={lexiconDrafts[meta.key] ?? setting.terms.join('\n')}
+                    onChange={(e) => {
+                      const rawText = e.target.value;
+                      setLexiconDrafts((prev) => ({ ...prev, [meta.key]: rawText }));
+                      const terms = Array.from(
+                        new Set(
+                          rawText
+                            .split('\n')
+                            .map((t) => t.trim())
+                            .filter(Boolean)
+                        )
+                      );
+                      updateLexicon(meta.key, { terms });
+                    }}
+                    onBlur={() => {
+                      setLexiconDrafts((prev) => {
+                        const next = { ...prev };
+                        delete next[meta.key];
+                        return next;
+                      });
+                    }}
+                    placeholder="每行一个词条"
+                    className="w-full p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs font-mono-tabular disabled:opacity-60"
+                  />
+                )}
+              </div>
+            );
+          })}
+        </div>
+        </div>
+      </section>
+
       {/* Custom rules list */}
       <section className="space-y-3">
         <div className="flex items-center justify-between gap-3">
@@ -387,7 +686,7 @@ export function AuditFilterPanel() {
               自定义过滤规则（{config.rules.length}）
             </h3>
             <p className="text-xs text-[var(--text-muted)] mt-0.5">
-              支持普通文本或正则表达式，每条规则可单独设置启停与处理动作（屏蔽 / 替换 / 删除）
+              支持普通文本或正则表达式，每条规则可单独设置启停与处理动作（仅标记 / 屏蔽 / 替换 / 删除）
             </p>
           </div>
           <button
@@ -446,6 +745,7 @@ export function AuditFilterPanel() {
                       }
                       className="h-9 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
                     >
+                      <option value="flag">仅标记（不改原文）</option>
                       <option value="block">屏蔽（{config.blockedPlaceholder || '占位'}）</option>
                       <option value="mask">替换（{config.maskPlaceholder || '占位'}）</option>
                       <option value="remove">直接删除</option>
