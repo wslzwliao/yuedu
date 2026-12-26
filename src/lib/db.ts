@@ -411,6 +411,7 @@ export async function deleteBookAndData(bookId: string): Promise<void> {
   const illKeys = await tx.objectStore('illustrations').index('by-book').getAllKeys(bookId);
   for (const k of illKeys) await tx.objectStore('illustrations').delete(k);
   await tx.done;
+  await deleteCharacterMemoriesForBook(bookId);
 }
 
 export async function saveIllustration(illustration: Illustration): Promise<void> {
