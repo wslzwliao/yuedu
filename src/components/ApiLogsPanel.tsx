@@ -332,7 +332,7 @@ export function ApiLogsPanel({ compact = false, onCountsChange }: ApiLogsPanelPr
                         {formatTime(entry.time)}
                       </span>
                       <span className="font-medium text-[var(--text-primary)]">
-                        {entry.category === 'image' ? '生图' : 'OpenAI'} · {ACTION_LABELS[entry.action]}
+                        {entry.category === 'image' ? '生图' : 'AI 接口'} · {ACTION_LABELS[entry.action]}
                       </span>
                       {entry.source && (
                         <span className="text-[11px] text-[var(--text-muted)]">[{entry.source}]</span>
