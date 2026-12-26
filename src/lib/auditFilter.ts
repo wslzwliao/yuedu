@@ -78,9 +78,10 @@ function applyRules(text: string, config: AuditFilterConfig, stats: AuditStats):
         : new RegExp(escapeRegExp(rule.pattern), 'gi');
     } catch { continue; }
     let hits = 0;
-    result = result.replace(regex, () => {
+    result = result.replace(regex, (match) => {
       hits += 1;
       if (rule.action === 'remove') return '';
+      if (rule.action === 'flag') return match;
       return rule.action === 'block' ? config.blockedPlaceholder : config.maskPlaceholder;
     });
     stats.ruleHits += hits;
