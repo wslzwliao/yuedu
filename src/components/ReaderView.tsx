@@ -139,6 +139,50 @@ function isInteractiveTarget(target: EventTarget | null): boolean {
   return Boolean(target.closest('button, a, input, select, textarea, [data-no-reader-tap]'));
 }
 
+function measureColumnPageCount(colEl: HTMLElement, stride: number): number {
+  if (stride <= 0) return 1;
+  const scrollBasedCount = Math.max(1, Math.ceil((colEl.scrollWidth - 2) / stride));
+  const colLeft = colEl.getBoundingClientRect().left;
+  let maxPaintedPage = 0;
+
+  // Measure real visible content fragments (never scrolled-off horizontal carousel items)
+  const targets = colEl.querySelectorAll('header, [data-para-content], [data-page-leaf]');
+  targets.forEach((node) => {
+    if (!(node instanceof HTMLElement)) return;
+    const rects = node.getClientRects();
+    for (let i = 0; i < rects.length; i += 1) {
+      const rect = rects[i];
+      if (rect.width <= 0.5 || rect.height <= 0.5) continue;
+      const relLeft = rect.left - colLeft;
+      const relRight = rect.right - colLeft;
+      if (relRight <= 2) continue;
+      const startPage = Math.max(1, Math.floor((relLeft + 2) / stride) + 1);
+      const endPage = Math.max(startPage, Math.ceil((relRight - 2) / stride));
+      if (endPage > maxPaintedPage) maxPaintedPage = endPage;
+    }
+  });
+
+  if (maxPaintedPage <= 0) {
+    return scrollBasedCount;
+  }
+  return Math.max(1, maxPaintedPage);
+}
+
+function getElementStartX(el: HTMLElement, colEl: HTMLElement | null): number {
+  if (!colEl) return el.offsetLeft;
+  const colLeft = colEl.getBoundingClientRect().left;
+  const rects = el.getClientRects();
+  let minLeft = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < rects.length; i += 1) {
+    const r = rects[i];
+    if (r.width <= 0.5 && r.height <= 0.5) continue;
+    const rel = r.left - colLeft;
+    if (rel < minLeft) minLeft = rel;
+  }
+  if (Number.isFinite(minLeft)) return minLeft;
+  return el.getBoundingClientRect().left - colLeft;
+}
+
 function splitIntoSentences(text: string): string[] {
   const parts = text.match(/[^。！？；\n]+[。！？；]?/g);
   if (!parts) return text.trim() ? [text.trim()] : [];
@@ -742,12 +786,16 @@ export function ReaderView({
       const colLeft = colEl.getBoundingClientRect().left;
       const indices: number[] = [];
       paragraphRefs.current.forEach((el, idx) => {
-        const rect = el.getBoundingClientRect();
-        if (rect.height <= 0 || rect.width <= 0) return;
-        const relLeft = rect.left - colLeft;
-        const relRight = rect.right - colLeft;
-        if (relRight > winLeft && relLeft < winRight) {
-          indices.push(idx);
+        const rects = el.getClientRects();
+        for (let i = 0; i < rects.length; i += 1) {
+          const rect = rects[i];
+          if (rect.height <= 0.5 || rect.width <= 0.5) continue;
+          const relLeft = rect.left - colLeft;
+          const relRight = rect.right - colLeft;
+          if (relRight > winLeft && relLeft < winRight) {
+            indices.push(idx);
+            break;
+          }
         }
       });
       indices.sort((a, b) => a - b);
@@ -759,12 +807,13 @@ export function ReaderView({
   const getFirstVisibleParagraphInPage = useCallback(
     (targetPage: number): number => {
       if (targetPage <= 0 || pageSize.width <= 0) return 0;
+      const colEl = columnsRef.current;
       const stride = pageSize.width + PAGE_GAP;
       const pageStartX = targetPage * stride - 24;
       let bestIdx = Number.POSITIVE_INFINITY;
       let lastBeforeIdx = 0;
       paragraphRefs.current.forEach((el, idx) => {
-        if (el.offsetLeft >= pageStartX) {
+        if (getElementStartX(el, colEl) >= pageStartX) {
           if (idx < bestIdx) bestIdx = idx;
         } else if (idx > lastBeforeIdx) {
           lastBeforeIdx = idx;
@@ -838,10 +887,11 @@ export function ReaderView({
     const update = () => {
       const rect = el.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
-        setPageSize({
-          width: Math.floor(rect.width),
-          height: Math.floor(rect.height),
-        });
+        const nextW = Math.floor(rect.width);
+        const nextH = Math.floor(rect.height);
+        setPageSize((prev) =>
+          prev.width === nextW && prev.height === nextH ? prev : { width: nextW, height: nextH }
+        );
       }
     };
     update();
@@ -851,26 +901,13 @@ export function ReaderView({
     return () => ro.disconnect();
   }, [isPaginated, chapter?.id]);
 
-  // Compute totalPages whenever layout, typography, or images change (avoid phantom blank trailing pages)
+  // Compute totalPages whenever layout, typography, fonts, or images change (avoid phantom blank trailing pages)
   const recomputePages = useCallback(() => {
     if (!isPaginated || pageSize.width <= 0) return;
     const colEl = columnsRef.current;
     if (!colEl) return;
     const stride = pageSize.width + PAGE_GAP;
-    // Allow small subpixel/rounding tolerance so exact-fit chapters don't create a trailing blank page
-    const scrollBasedCount = Math.max(1, Math.ceil((colEl.scrollWidth - 12) / stride));
-    const colLeft = colEl.getBoundingClientRect().left;
-    let maxPaintedPage = 1;
-    paragraphRefs.current.forEach((el) => {
-      const rect = el.getBoundingClientRect();
-      if (rect.height <= 0) return;
-      const relRight = rect.right - colLeft;
-      if (relRight > 4) {
-        const pageNum = Math.ceil((relRight - 8) / stride);
-        if (pageNum > maxPaintedPage) maxPaintedPage = pageNum;
-      }
-    });
-    const nextTotal = Math.max(1, Math.min(scrollBasedCount, maxPaintedPage));
+    const nextTotal = measureColumnPageCount(colEl, stride);
     setTotalPages(nextTotal);
 
     if (pendingLastPageRef.current) {
@@ -893,8 +930,8 @@ export function ReaderView({
       pendingFocusParaRef.current = null;
       const paraNode = paragraphRefs.current.get(targetPara);
       if (paraNode && viewportRef.current) {
-        const offset = paraNode.offsetLeft;
-        const targetPage = Math.min(nextTotal - 1, Math.max(0, Math.floor(offset / stride)));
+        const offset = getElementStartX(paraNode, colEl);
+        const targetPage = Math.min(nextTotal - 1, Math.max(0, Math.floor(Math.max(0, offset) / stride)));
         setPageIndex(targetPage);
         latestProgressRef.current = { chapterIndex, paragraphIndex: targetPara };
         if (highlight) triggerHighlight(targetPara);
@@ -1178,19 +1215,7 @@ export function ReaderView({
     const colEl = prevMeasureRef.current;
     if (!colEl) return;
     const stride = pageSize.width + PAGE_GAP;
-    const scrollBasedCount = Math.max(1, Math.ceil((colEl.scrollWidth - 12) / stride));
-    const colLeft = colEl.getBoundingClientRect().left;
-    let maxPaintedPage = 1;
-    colEl.querySelectorAll('[data-para-measure]').forEach((node) => {
-      const rect = node.getBoundingClientRect();
-      if (rect.height <= 0) return;
-      const relRight = rect.right - colLeft;
-      if (relRight > 4) {
-        const pageNum = Math.ceil((relRight - 8) / stride);
-        if (pageNum > maxPaintedPage) maxPaintedPage = pageNum;
-      }
-    });
-    const lastPage = Math.max(0, Math.min(scrollBasedCount, maxPaintedPage) - 1);
+    const lastPage = Math.max(0, measureColumnPageCount(colEl, stride) - 1);
     setPrevLastPageInfo((prev) =>
       prev && prev.chapterId === prevChapter.id && prev.lastPage === lastPage
         ? prev
@@ -1205,23 +1230,35 @@ export function ReaderView({
 
   useLayoutEffect(() => {
     if (!isPaginated) return;
+    let cancelled = false;
+    let timerId: number | null = null;
     const raf = window.requestAnimationFrame(() => {
+      if (cancelled) return;
       recomputePages();
-      measurePrevChapter();
-      // Second pass catches late font/layout settling
-      window.setTimeout(() => {
-        recomputePages();
-        measurePrevChapter();
+      // Second pass catches late layout settling
+      timerId = window.setTimeout(() => {
+        if (!cancelled) recomputePages();
       }, 120);
     });
-    return () => window.cancelAnimationFrame(raf);
+    const fonts = typeof document !== 'undefined' ? document.fonts : undefined;
+    const handleFontsDone = () => {
+      if (!cancelled) recomputePages();
+    };
+    if (fonts) {
+      void fonts.ready.then(handleFontsDone);
+      fonts.addEventListener?.('loadingdone', handleFontsDone);
+    }
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(raf);
+      if (timerId !== null) window.clearTimeout(timerId);
+      fonts?.removeEventListener?.('loadingdone', handleFontsDone);
+    };
   }, [
     isPaginated,
     pageSize.width,
     pageSize.height,
     chapter?.id,
-    prevChapter?.id,
-    pageIndex,
     readerSettings.fontSize,
     readerSettings.lineHeight,
     readerSettings.paragraphGap,
@@ -1231,6 +1268,48 @@ export function ReaderView({
     paraCollapseOverrides,
     bookIllustrations.length,
     recomputePages,
+  ]);
+
+  const isAtFirstPage = pageIndex === 0;
+  useLayoutEffect(() => {
+    if (!isPaginated || !isAtFirstPage || !prevChapter) return;
+    let cancelled = false;
+    let timerId: number | null = null;
+    const raf = window.requestAnimationFrame(() => {
+      if (cancelled) return;
+      measurePrevChapter();
+      timerId = window.setTimeout(() => {
+        if (!cancelled) measurePrevChapter();
+      }, 120);
+    });
+    const fonts = typeof document !== 'undefined' ? document.fonts : undefined;
+    const handleFontsDone = () => {
+      if (!cancelled) measurePrevChapter();
+    };
+    if (fonts) {
+      void fonts.ready.then(handleFontsDone);
+      fonts.addEventListener?.('loadingdone', handleFontsDone);
+    }
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(raf);
+      if (timerId !== null) window.clearTimeout(timerId);
+      fonts?.removeEventListener?.('loadingdone', handleFontsDone);
+    };
+  }, [
+    isPaginated,
+    isAtFirstPage,
+    prevChapter,
+    pageSize.width,
+    pageSize.height,
+    readerSettings.fontSize,
+    readerSettings.lineHeight,
+    readerSettings.paragraphGap,
+    readerSettings.horizontalPadding,
+    readerSettings.fontFamily,
+    readerSettings.collapseImages,
+    paraCollapseOverrides,
+    bookIllustrations.length,
     measurePrevChapter,
   ]);
 
@@ -1435,11 +1514,17 @@ export function ReaderView({
     if (isPaginated && viewportRef.current) {
       const vpRect = viewportRef.current.getBoundingClientRect();
       paragraphRefs.current.forEach((el, idx) => {
-        const rect = el.getBoundingClientRect();
-        if (rect.height <= 0 || rect.width <= 0) return;
-        const horizOverlap = rect.right > vpRect.left + 8 && rect.left < vpRect.right - 8;
-        const vertOverlap = rect.bottom > vpRect.top + 4 && rect.top < vpRect.bottom - 4;
-        if (horizOverlap && vertOverlap) indices.push(idx);
+        const rects = el.getClientRects();
+        for (let i = 0; i < rects.length; i += 1) {
+          const rect = rects[i];
+          if (rect.height <= 0.5 || rect.width <= 0.5) continue;
+          const horizOverlap = rect.right > vpRect.left + 8 && rect.left < vpRect.right - 8;
+          const vertOverlap = rect.bottom > vpRect.top + 4 && rect.top < vpRect.bottom - 4;
+          if (horizOverlap && vertOverlap) {
+            indices.push(idx);
+            break;
+          }
+        }
       });
     } else if (scrollContainerRef.current) {
       const scRect = scrollContainerRef.current.getBoundingClientRect();
@@ -1945,6 +2030,7 @@ export function ReaderView({
                   }`}
                 >
                   <p
+                    data-para-content
                     style={{ orphans: 2, widows: 2 }}
                     className={`break-words select-text ${
                       block?.isHeading ? 'font-semibold text-[1.15em] leading-snug mt-2 break-after-avoid' : ''
@@ -2002,6 +2088,7 @@ export function ReaderView({
                   {isParaCollapsed ? (
                     <button
                       type="button"
+                      data-page-leaf
                       onClick={toggleParaFold}
                       className="min-h-[36px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] text-xs flex items-center gap-1.5"
                     >
@@ -2011,7 +2098,7 @@ export function ReaderView({
                   ) : (
                     <div className="space-y-2">
                       {epubImages.map((img) => (
-                        <figure key={img.assetId} className="my-1 break-inside-avoid">
+                        <figure key={img.assetId} data-page-leaf className="my-1 break-inside-avoid">
                           <button
                             type="button"
                             onClick={(e) => {
@@ -2023,8 +2110,15 @@ export function ReaderView({
                             <img
                               src={img.dataUrl}
                               alt={img.alt || '原书插图'}
-                              loading="lazy"
+                              loading={isPaginated ? 'eager' : 'lazy'}
                               onLoad={
+                                isPaginated
+                                  ? isPrimary
+                                    ? recomputePages
+                                    : measurePrevChapter
+                                  : undefined
+                              }
+                              onError={
                                 isPaginated
                                   ? isPrimary
                                     ? recomputePages
@@ -2050,7 +2144,7 @@ export function ReaderView({
 
               {/* Pending / running / failed queue indicators */}
               {paraTasks.length > 0 && (
-                <div className="mt-2 space-y-1.5 break-inside-avoid" data-no-reader-tap>
+                <div data-page-leaf className="mt-2 space-y-1.5 break-inside-avoid" data-no-reader-tap>
                   {paraTasks.map((task) => (
                     <div
                       key={task.id}
@@ -2091,7 +2185,7 @@ export function ReaderView({
               {paraImages.length > 0 && (
                 <div className="mt-3 space-y-2 break-inside-avoid" data-no-reader-tap>
                   {isParaCollapsed ? (
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div data-page-leaf className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={toggleParaFold}
@@ -2110,7 +2204,7 @@ export function ReaderView({
                     </div>
                   ) : (
                     <>
-                      <div className="flex items-center gap-2 text-xs">
+                      <div data-page-leaf className="flex items-center gap-2 text-xs">
                         <button
                           type="button"
                           onClick={toggleParaFold}
@@ -2120,7 +2214,7 @@ export function ReaderView({
                           <span>收起插画（{paraImages.length}）</span>
                         </button>
                       </div>
-                      <div className="flex gap-3 overflow-x-auto pb-1 touch-pan-x">
+                      <div data-page-leaf className="flex gap-3 overflow-x-auto pb-1 touch-pan-x">
                         {paraImages.map((ill) => (
                           <div
                             key={ill.id}
@@ -2143,6 +2237,13 @@ export function ReaderView({
                                 alt={ill.recipe.rawSelection.slice(0, 40) || '插画'}
                                 referrerPolicy="no-referrer"
                                 onLoad={
+                                  isPaginated
+                                    ? isPrimary
+                                      ? recomputePages
+                                      : measurePrevChapter
+                                    : undefined
+                                }
+                                onError={
                                   isPaginated
                                     ? isPrimary
                                       ? recomputePages
@@ -2286,14 +2387,14 @@ export function ReaderView({
           onMouseDown={handleMouseDown}
           onMouseUp={handleMouseUp}
         >
-          <div className="h-full w-full max-w-[920px] mx-auto pt-8 pb-10 flex flex-col">
+          <div className="h-full w-full max-w-[920px] min-h-0 mx-auto pt-8 pb-10 flex flex-col">
             <div
               ref={viewportRef}
               onScroll={(e) => {
                 if (e.currentTarget.scrollLeft !== 0) e.currentTarget.scrollLeft = 0;
                 if (e.currentTarget.scrollTop !== 0) e.currentTarget.scrollTop = 0;
               }}
-              className={`relative flex-1 overflow-clip transition-opacity duration-200 ${
+              className={`relative flex-1 min-h-0 min-w-0 overflow-clip transition-opacity duration-200 ${
                 readerSettings.bgImageDataUrl ? 'bg-transparent' : 'bg-[var(--reader-bg)]'
               } ${chapterTransitionHidden ? 'opacity-0' : 'opacity-100'}`}
             >
@@ -2306,6 +2407,7 @@ export function ReaderView({
                 style={
                   pageSize.width > 0 && pageSize.height > 0
                     ? {
+                        width: `${pageSize.width}px`,
                         columnWidth: `${pageSize.width}px`,
                         columnGap: '0px',
                         columnFill: 'auto',
@@ -2340,6 +2442,7 @@ export function ReaderView({
                 >
                   <div
                     style={{
+                      width: `${pageSize.width}px`,
                       columnWidth: `${pageSize.width}px`,
                       columnGap: '0px',
                       columnFill: 'auto',
@@ -2367,6 +2470,7 @@ export function ReaderView({
                 >
                   <div
                     style={{
+                      width: `${pageSize.width}px`,
                       columnWidth: `${pageSize.width}px`,
                       columnGap: '0px',
                       columnFill: 'auto',
@@ -2389,6 +2493,7 @@ export function ReaderView({
                   <div
                     ref={prevMeasureRef}
                     style={{
+                      width: `${pageSize.width}px`,
                       columnWidth: `${pageSize.width}px`,
                       columnGap: '0px',
                       columnFill: 'auto',
