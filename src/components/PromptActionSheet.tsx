@@ -23,7 +23,7 @@ import type {
 } from '../types';
 import { applyOutputReplaceRules, stripCustomXmlTags, transformNovelText } from '../lib/textEngine';
 import { DEFAULT_STRIP_TAGS, isNaturalLanguageModel } from '../defaults';
-import { type AuditFilterConfig, type AuditRuleAction } from '../lib/auditFilter';
+import { sanitizePromptMessages, summarizeAuditStats, type AuditFilterConfig, type AuditRuleAction } from '../lib/auditFilter';
 import { loadAuditFilterConfig, saveAuditFilterConfig, prepareReaderPromptMessages, parseAuditFilterConfig, serializeAuditFilterConfig } from '../lib/auditFilterReaderAdapter';
 
 export interface ParagraphTarget {
@@ -119,6 +119,7 @@ export function PromptActionSheet({
   const [error, setError] = useState('');
   const [auditConfig, setAuditConfig] = useState<AuditFilterConfig>(() => loadAuditFilterConfig());
   const [auditSummary, setAuditSummary] = useState('');
+  const [auditPreview, setAuditPreview] = useState('');
   const [auditRuleAction, setAuditRuleAction] = useState<AuditRuleAction>(() => loadAuditFilterConfig().rules[0]?.action || 'block');
   const [auditRulesText, setAuditRulesText] = useState(() => loadAuditFilterConfig().rules.map((rule) => rule.pattern).join('\n'));
   const [auditPasteOpen, setAuditPasteOpen] = useState(false);
@@ -959,6 +960,21 @@ export function PromptActionSheet({
               <button
                 type="button"
                 disabled={!auditConfig.enabled}
+                onClick={() => {
+                  const preview = sanitizePromptMessages(compiledMessages, auditConfig);
+                  setAuditSummary(summarizeAuditStats(preview.stats));
+                  setAuditPreview(preview.value.map((message) => {
+                    const body = typeof message.content === 'string'
+                      ? message.content
+                      : JSON.stringify(message.content, null, 2);
+                    return `[${message.role}]\\n${body || ''}`;
+                  }).join('\\n\\n'));
+                }}
+                className="rounded-md border border-[var(--border-hairline)] px-2 py-1 text-xs"
+              >预览过滤结果</button>
+              <button
+                type="button"
+                disabled={!auditConfig.enabled}
                 onClick={() => setAuditPasteOpen((prev) => !prev)}
                 className="rounded-md border border-[var(--border-hairline)] px-2 py-1 text-xs"
               >导入配置 JSON</button>
@@ -1015,6 +1031,9 @@ export function PromptActionSheet({
               完整逐条规则、正则、占位符与测试台可在「配置 → 审核过滤」中管理。仅处理消息副本，不改动书籍原文；隐私值不会自动恢复到模型输出。
             </p>
             {auditSummary && <p className="text-[10px] text-[var(--text-secondary)]">{auditSummary}</p>}
+            {auditPreview && (
+              <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 text-[10px] leading-relaxed">{auditPreview}</pre>
+            )}
           </div>
 
           {/* LLM Extract button + Preview toggle */}
