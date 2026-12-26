@@ -59,7 +59,7 @@ export function RunHistoryPanel() {
       </div>
       {confirmClear && (
         <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 text-sm">
-          <p>确定清空全部任务运行历史吗？这不会影响书籍、角色卡或图片。</p>
+          <p>确定清空已完成任务历史吗？正在运行的任务会保留，不影响书籍、角色卡或图片。</p>
           <div className="mt-2 flex gap-2">
             <button type="button" onClick={() => { clearRunHistory(); setConfirmClear(false); refresh(); }}
               className="rounded-lg bg-[var(--danger)] px-3 py-1.5 text-xs text-white">确认清空</button>
