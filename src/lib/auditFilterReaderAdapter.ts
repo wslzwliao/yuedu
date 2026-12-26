@@ -167,29 +167,11 @@ export function prepareReaderPromptMessages<T extends { role: string; content: u
   // Apply plain-text proxy only to non-JSON string messages when enabled
   const proxyMessages = useProxy
     ? securityResult.messages.map((message) => {
-        if (typeof message.content === 'string') {
-          if (config.structure.json && looksLikeJsonDocument(message.content)) return message;
-          const filtered = filterPlainText(message.content, { sessionKey });
-          proxyResults.push(filtered);
-          return { ...message, content: filtered.text };
-        }
-        // OpenAI multimodal content is an array of typed parts. Transform text
-        // segments while leaving image/audio/other payloads byte-for-byte intact.
-        if (Array.isArray(message.content)) {
-          let changed = false;
-          const content = message.content.map((part) => {
-            if (!part || typeof part !== 'object') return part;
-            const item = part as Record<string, unknown>;
-            if (typeof item.text !== 'string') return part;
-            if (config.structure.json && looksLikeJsonDocument(item.text)) return part;
-            const filtered = filterPlainText(item.text, { sessionKey });
-            proxyResults.push(filtered);
-            changed ||= filtered.changed;
-            return { ...item, text: filtered.text };
-          });
-          return changed ? { ...message, content } : message;
-        }
-        return message;
+        if (typeof message.content !== 'string') return message;
+        if (config.structure.json && looksLikeJsonDocument(message.content)) return message;
+        const filtered = filterPlainText(message.content, { sessionKey });
+        proxyResults.push(filtered);
+        return { ...message, content: filtered.text };
       })
     : securityResult.messages;
 
