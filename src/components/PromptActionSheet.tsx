@@ -755,7 +755,7 @@ export function PromptActionSheet({
                 onChange={(e) => {
                   const value = e.target.value;
                   setAuditRulesText(value);
-                  const rules = value.split('\\n').map((pattern) => pattern.trim()).filter(Boolean).map((pattern, index) => ({
+                  const rules = value.split('\n').map((pattern) => pattern.trim()).filter(Boolean).map((pattern, index) => ({
                     id: `custom-${index}-${pattern}`,
                     name: pattern,
                     pattern,
@@ -767,7 +767,7 @@ export function PromptActionSheet({
                   setAuditConfig(next);
                   saveAuditFilterConfig(next);
                 }}
-                placeholder={'每行一个词或短语\\n例如：私人邮箱地址'}
+                placeholder={'每行一个词或短语\n例如：私人邮箱地址'}
                 className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2 text-xs"
               />
             </label>
