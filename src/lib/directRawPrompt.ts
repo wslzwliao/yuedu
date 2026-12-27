@@ -15,6 +15,48 @@ import type { CharacterCard, ImageScheme, PromptMode, ReplaceRule } from '../typ
 
 export const MAX_DIRECT_PROMPT_CHARS = 1900;
 
+const NON_VISUAL_SCORING_RULES: readonly RegExp[] = [
+  // 多字明确比喻词 + 短喻体（遇到标点/引号/换行即停，上限 16 字；排除心理动词/固定词）
+  /(?:长得像|看上去像|看起来像|听起来像|感觉像|简直像|活像|酷似|宛如|宛若|如同|犹如|恰似|好似|好比|正似|胜似|形如|仿佛)(?![的了着过]?[想知忘记得以为已经并没不要会能在被把让给]|样|素)[^，。！？；：、…\n“”"「」『』]{1,16}(?:一般|一样|似的|般)?/g,
+  // “好像”仅当带明确比喻尾词或量词喻体时剔除，避免误伤“好像有点紧张”等普通叙述
+  /好像(?:[^，。！？；：、…\n“”"「」『』]{1,14}(?:一般|一样|似的|般)|(?:个|一个|一只|一条|一朵|一尊|一位|一名|块|张|把|根|道|团|阵)[^，。！？；：、…\n“”"「」『』]{1,12})/g,
+  // 补语比喻（白得像雪、笑得像狐狸一样、冷得跟冰似的）
+  /得[像如似跟][^，。！？；：、…\n“”"「」『』]{1,14}(?:一般|一样|似的|般)?/g,
+  // 跟……一样/似的/一般/般
+  /跟[^，。！？；：、…\n“”"「」『』]{1,14}(?:一样|一般|似的|般)/g,
+  // 单字“像”（排除肖像/画像/雕像/偶像/好像/不像/像样/像素等）
+  /(?<![肖画塑石铜铁佛神头影图录摄偶好不雕蜡泥])像(?![样素片册])(?:[^，。！？；：、…\n“”"「」『』]{1,14}(?:一般|一样|似的|般)|(?:个|一个|一只|一条|一朵|一尊|一位|一名|块|张|把|根|道|团|阵)[^，。！？；：、…\n“”"「」『』]{1,12})/g,
+  // 单字“如/似”（仅限带一般/一样/似的/般收尾的明确比喻结构，避免误删如果/似乎/肤如凝脂）
+  /(?<![例假比正恰宛犹真相好])[如似](?![果此乎今意何同若])[^，。！？；：、…\n“”"「」『』]{1,12}(?:一般|一样|似的|般)/g,
+  // 明确否定短语（避免“不像女孩/没有穿裙子/并非少女”误计入正分或性别）
+  /(?:不像|并非|不是|绝非|算不上|谈不上|没穿|没有穿|没戴|没有戴|没扎|没有扎|没留|没有留|并无|毫无)[^，。！？；：、…\n“”"「」『』却但而]{1,8}/g,
+  // 假设/反事实/误认短语
+  /(?:误以为|假装(?:是|成|在)?|差一点(?:就)?(?:变成|成为|以为))[^，。！？；：、…\n“”"「」『』]{1,10}/g,
+  /(?:如果|要是|哪怕|就算)(?:她|他|我|你)?(?:是|穿|变成)[^，。！？；：、…\n“”"「」『』]{1,10}/g,
+];
+
+/**
+ * 剔除比喻喻体、否定短语和反事实假设，同时用于本地正向视觉打分、性别倾向判断以及
+ * 发给生图模型的正文摘录与英文标签提示提取；严禁作用于任何负分/硬拦截违禁词检测。
+ */
+export function stripNonVisualClausesForScoring(text: string): string {
+  if (!text) return '';
+  let out = text;
+  for (const re of NON_VISUAL_SCORING_RULES) {
+    re.lastIndex = 0;
+    out = out.replace(re, ' ');
+  }
+  return out
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\s*([，。！？；、：])\s*/g, '$1')
+    .replace(/[，、]{2,}/g, '，')
+    .replace(/；{2,}/g, '；')
+    .replace(/([。！？；])[，、]+/g, '$1')
+    .replace(/[，、]+([。！？；])/g, '$1')
+    .replace(/^[，、；。\s]+/, '')
+    .trim();
+}
+
 const MALE_ONLY_PRONOUN_RE =
   /(?<![其吉排利维无非])他(?!人|们|乡|处|日|年|时|方|国|物|事|者|的|山)|少年|男人|男子|男孩|大叔|老者|老头|师兄|师弟|哥哥|弟弟|少爷|公子|皇上|皇帝|王爷|父亲|爸爸|爷爷|男主|丈夫|男友/;
 
@@ -138,13 +180,14 @@ export function scoreFemaleSceneParagraph(
   let hardBlockHit: GroupHitResult | null = null;
 
   const maskedForNegative = maskWhitelistTerms(clean, activeLexicon.whitelistTerms);
+  const scoringText = stripNonVisualClausesForScoring(clean);
 
   for (const group of activeLexicon.groups) {
     const rule = getGroupRule(group, profile);
     if (!rule.enabled || group.terms.length === 0) continue;
     if (group.isFemaleGate) hasEnabledFemaleGate = true;
     const isNegGroup = rule.weight < 0 || Boolean(rule.hardBlock);
-    const targetText = isNegGroup ? maskedForNegative : clean;
+    const targetText = isNegGroup ? maskedForNegative : scoringText;
     const hits = matchLexiconTerms(targetText, group.terms);
     if (hits.length === 0) continue;
 
@@ -194,7 +237,7 @@ export function scoreFemaleSceneParagraph(
   const directFemaleCards = directChars.filter(isProbablyFemaleCharacter);
   const contextFemaleCards = contextChars.filter(isProbablyFemaleCharacter);
   const directMaleOnlyCards = directChars.filter(isProbablyMaleOnlyCharacter);
-  const maleMatches = clean.match(new RegExp(MALE_ONLY_PRONOUN_RE.source, 'g')) || [];
+  const maleMatches = scoringText.match(new RegExp(MALE_ONLY_PRONOUN_RE.source, 'g')) || [];
 
   const hasFemaleSignal =
     !hasEnabledFemaleGate ||
@@ -369,9 +412,10 @@ export function selectBestExcerptByVisualDensity(
   let bestIdx = 0;
   let bestScore = -1;
   for (let i = 0; i < sentences.length; i += 1) {
+    const scoringSentence = stripNonVisualClausesForScoring(sentences[i]);
     let sc = 0;
     for (const { group, rule } of posGroups) {
-      const hits = matchLexiconTerms(sentences[i], group.terms);
+      const hits = matchLexiconTerms(scoringSentence, group.terms);
       if (hits.length > 0) sc += Math.min(hits.length, rule.cap) * rule.weight;
     }
     if (sc > bestScore) {
@@ -490,7 +534,10 @@ export function pickBestFemaleScene(params: {
       const rule = getGroupRule(g, activeProfile);
       return rule.enabled && rule.weight > 0 && g.terms.length > 0;
     });
-    const hasPositiveCue = (sent: string) => posGroups.some((g) => matchLexiconTerms(sent, g.terms).length > 0);
+    const hasPositiveCue = (sent: string) => {
+      const scoringSent = stripNonVisualClausesForScoring(sent);
+      return posGroups.some((g) => matchLexiconTerms(scoringSent, g.terms).length > 0);
+    };
     let enrichedText = text;
     if (enrichedText.length < 180 && prevClean) {
       const prevSentence = splitSentences(prevClean).slice(-1)[0] || '';
@@ -573,6 +620,9 @@ export function buildDirectRawPrompt(params: {
 
   const rawCleaned = cleanExcerptForImage(rawText);
   const cleanedExcerpt = shouldStripDialogue ? stripDialogueQuotes(rawCleaned) : rawCleaned;
+  const nonVisualStripped = stripNonVisualClausesForScoring(cleanedExcerpt);
+  const substantiveLen = nonVisualStripped.replace(/[，。！？；、：…“”"「」『』\s]/g, '').length;
+  const promptExcerpt = substantiveLen >= 2 ? nonVisualStripped : '';
   const wish = userWish.trim();
 
   // Prioritize female character cards when femaleFocus is enabled, cap at 3 cards
@@ -605,7 +655,7 @@ export function buildDirectRawPrompt(params: {
   let tagHintPart = '';
   if (promptMode === 'tags' && shouldAddTagHints) {
     const existingLower = `${leadPart} ${charPart}`.toLowerCase();
-    const hints = extractTagHintsFromText(rawCleaned, 12).filter(
+    const hints = extractTagHintsFromText(promptExcerpt, 12).filter(
       (tag) => !existingLower.includes(tag.toLowerCase())
     );
     tagHintPart = hints.join(', ');
@@ -626,12 +676,12 @@ export function buildDirectRawPrompt(params: {
     maxChars - prefixLen - suffixLen - fixedText.length - sepOverhead
   );
   const excerpt = selectBestExcerptByVisualDensity(
-    cleanedExcerpt,
+    promptExcerpt,
     availableForExcerpt,
     activeLexicon,
     activeProfile
   );
-  const truncated = excerpt.length < cleanedExcerpt.length;
+  const truncated = excerpt.length < promptExcerpt.length;
 
   const bodyParts = [
     leadPart,

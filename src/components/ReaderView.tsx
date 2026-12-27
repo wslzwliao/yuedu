@@ -405,6 +405,7 @@ export function ReaderView({
   const autoTriggeredKeysRef = useRef<Set<string>>(new Set());
   const recentAutoTextsRef = useRef<Map<string, string[]>>(new Map());
   const forwardPageCountRef = useRef(0);
+  const furthestPageByChapterRef = useRef<Map<string, number>>(new Map());
   const pendingPageAutoGenRef = useRef(false);
 
   const isPaginated = readerSettings.pageTurnMode === 'slide';
@@ -662,10 +663,17 @@ export function ReaderView({
     return { scheme, endpoint } as const;
   }, [book, chapter, schemes, endpoints, activeSchemeId, activeEndpointId]);
 
-  // Reset forward page counter when disabling or changing interval
+  // Reset forward page counter & visited page watermark when switching books or changing interval settings
   useEffect(() => {
     forwardPageCountRef.current = 0;
-  }, [readerSettings.autoGenEnabled, readerSettings.autoGenPageIntervalEnabled, readerSettings.autoGenPageInterval]);
+    pendingPageAutoGenRef.current = false;
+    furthestPageByChapterRef.current.clear();
+  }, [
+    book?.id,
+    readerSettings.autoGenEnabled,
+    readerSettings.autoGenPageIntervalEnabled,
+    readerSettings.autoGenPageInterval,
+  ]);
 
   // Trigger chapter auto-illustration once per chapter when enabled
   useEffect(() => {
@@ -1397,23 +1405,53 @@ export function ReaderView({
       if (crossTurn?.animate) return;
       setMenuVisible(false);
       setSelectedParagraph(null);
-      if (delta === 1) {
-        if (readerSettings.autoGenEnabled && readerSettings.autoGenPageIntervalEnabled) {
-          const threshold = clampNumber(Math.round(readerSettings.autoGenPageInterval || 5), 1, 20);
-          forwardPageCountRef.current += 1;
-          if (forwardPageCountRef.current >= threshold) {
-            forwardPageCountRef.current = 0;
-            pendingPageAutoGenRef.current = true;
-          }
+      const recordForwardProgress = (isNewAdvance: boolean) => {
+        if (!isNewAdvance) return;
+        if (!readerSettings.autoGenEnabled || !readerSettings.autoGenPageIntervalEnabled) return;
+        const threshold = clampNumber(Math.round(readerSettings.autoGenPageInterval || 5), 1, 20);
+        forwardPageCountRef.current += 1;
+        if (forwardPageCountRef.current >= threshold) {
+          forwardPageCountRef.current = 0;
+          pendingPageAutoGenRef.current = true;
         }
+      };
+
+      if (delta === 1) {
         if (pageIndex < totalPages - 1) {
-          setPageIndex(Math.min(totalPages - 1, pageIndex + 1));
+          const nextPage = Math.min(totalPages - 1, pageIndex + 1);
+          let isNewAdvance = false;
+          if (chapter) {
+            const curFurthest = furthestPageByChapterRef.current.get(chapter.id);
+            const baseline = curFurthest !== undefined ? curFurthest : pageIndex;
+            if (nextPage > baseline) {
+              furthestPageByChapterRef.current.set(chapter.id, nextPage);
+              isNewAdvance = true;
+            } else if (curFurthest === undefined) {
+              furthestPageByChapterRef.current.set(chapter.id, baseline);
+            }
+          }
+          recordForwardProgress(isNewAdvance);
+          setPageIndex(nextPage);
         } else if (chapterIndex < chapters.length - 1) {
+          if (chapter && !furthestPageByChapterRef.current.has(chapter.id)) {
+            furthestPageByChapterRef.current.set(chapter.id, pageIndex);
+          }
+          const isNewChapter = Boolean(nextChapter && !furthestPageByChapterRef.current.has(nextChapter.id));
+          if (isNewChapter && nextChapter) {
+            furthestPageByChapterRef.current.set(nextChapter.id, 0);
+          }
+          recordForwardProgress(isNewChapter);
           startCrossTurn('next', dragStartOffsetX ?? 0);
         }
       } else if (pageIndex > 0) {
+        if (chapter && !furthestPageByChapterRef.current.has(chapter.id)) {
+          furthestPageByChapterRef.current.set(chapter.id, pageIndex);
+        }
         setPageIndex(Math.max(0, pageIndex - 1));
       } else if (chapterIndex > 0) {
+        if (chapter && !furthestPageByChapterRef.current.has(chapter.id)) {
+          furthestPageByChapterRef.current.set(chapter.id, pageIndex);
+        }
         startCrossTurn('prev', dragStartOffsetX ?? 0);
       }
     },
@@ -1422,6 +1460,8 @@ export function ReaderView({
       crossTurn,
       pageIndex,
       totalPages,
+      chapter,
+      nextChapter,
       chapterIndex,
       chapters.length,
       readerSettings.autoGenEnabled,
@@ -3285,7 +3325,7 @@ export function ReaderView({
                           />
                         </div>
                         <p className="text-[11px] text-[var(--text-muted)]">
-                          在“左右平移”模式下每向后翻页达到间隔时，从后方目标页开始在后台预生成
+                          在“左右平移”模式下，仅累计向前推进的新页（往回翻再重翻、或在最后一页继续点击都不计数），满间隔页数后从前方目标页预生成
                         </p>
                       </div>
 

@@ -7,6 +7,7 @@ import {
   scoreFemaleSceneParagraph,
   selectBestExcerptByVisualDensity,
   stripDialogueQuotes,
+  stripNonVisualClausesForScoring,
 } from '../src/lib/directRawPrompt';
 import {
   PROHIBITED_TYPE_IDS,
@@ -403,6 +404,72 @@ assert.ok(migratedFromV4.groups.some((g) => g.id === 'custom_user'));
 assert.equal(getGroup(migratedFromV4, 'custom_user').scoring.sfw.weight, 200);
 assert.ok(getGroup(migratedFromV4, 'banCoercion').terms.includes('自定义侵害词'));
 assert.deepEqual(getGroup(migratedFromV4, 'excludeTerms').terms, ['自定义排除']);
+
+// 18. Similes, negations, and counterfactuals must not pollute positive/gender scoring,
+//     while fixed words stay intact and safety hard-blocks still scan the original unstripped text.
+const simileClean = stripNonVisualClausesForScoring(
+  '他长得像女孩，笑得像狐狸一样，声音宛如银铃般清脆，手里拿着玉扇，没有穿裙子，好像有点紧张。'
+);
+assert.ok(!simileClean.includes('女孩'));
+assert.ok(!simileClean.includes('狐狸'));
+assert.ok(!simileClean.includes('银铃'));
+assert.ok(!simileClean.includes('裙子'));
+assert.ok(simileClean.includes('玉扇'));
+assert.ok(simileClean.includes('好像有点紧张'));
+
+assert.equal(
+  scoreFemaleSceneParagraph('他长得像女孩一样清秀，冷笑一声转身走进了昏暗的长廊。', [], [], lex).eligible,
+  false
+);
+const negDressScore = scoreFemaleSceneParagraph(
+  '她并非少女，也没有穿裙子，只披着银色披风站在月光下的窗边回眸。',
+  [],
+  [],
+  lex
+);
+assert.ok(!(findHit(negDressScore, 'clothing')?.hits || []).includes('裙子'));
+// Fixed idioms / words stay preserved
+assert.ok(stripNonVisualClausesForScoring('她肤如凝脂，站在雕像旁边微笑。').includes('肤如凝脂'));
+assert.ok(stripNonVisualClausesForScoring('她肤如凝脂，站在雕像旁边微笑。').includes('雕像'));
+// Safety hard-block MUST still match inside simile/negation phrases
+assert.equal(
+  scoreFemaleSceneParagraph('她看起来像未成年一样站在窗边，长发披散。', [], [], lex).eligible,
+  false
+);
+assert.equal(
+  scoreFemaleSceneParagraph('她并非被强迫，而是按在床边。', [], [], lex).eligible,
+  false
+);
+// Punctuation cleanup after clause removal
+assert.ok(!/ ，|，，|。，|，。/.test(simileClean), `broken punctuation: ${simileClean}`);
+// buildDirectRawPrompt MUST strip similes, negations, and counterfactuals from prompt text and tag hints
+const strippedPrompt = buildDirectRawPrompt({
+  rawText: '林晚晴笑得像狐狸一样，声音宛如银铃般清脆，没有穿裙子，假装在窗边看书，手里拿着玉扇站在月光下的窗边。',
+  matchedChars: [],
+  scheme,
+  promptMode: 'tags',
+  femaleFocus: true,
+  lexicon: lex,
+});
+assert.ok(!strippedPrompt.bodyPrompt.includes('狐狸'), `simile vehicle leaked: ${strippedPrompt.bodyPrompt}`);
+assert.ok(!strippedPrompt.bodyPrompt.includes('银铃'), `simile vehicle leaked: ${strippedPrompt.bodyPrompt}`);
+assert.ok(!strippedPrompt.bodyPrompt.includes('裙子'), `negated clothing leaked: ${strippedPrompt.bodyPrompt}`);
+assert.ok(!strippedPrompt.bodyPrompt.includes('dress'), `negated clothing tag hint leaked: ${strippedPrompt.bodyPrompt}`);
+assert.ok(!strippedPrompt.bodyPrompt.includes('看书'), `counterfactual leaked: ${strippedPrompt.bodyPrompt}`);
+assert.ok(strippedPrompt.positivePrompt.includes('玉扇'), `valid visual detail lost: ${strippedPrompt.positivePrompt}`);
+assert.ok(strippedPrompt.positivePrompt.includes('月光'), `valid visual detail lost: ${strippedPrompt.positivePrompt}`);
+assert.ok(strippedPrompt.positivePrompt.includes('moonlight'), `valid tag hint lost: ${strippedPrompt.positivePrompt}`);
+assert.ok(!/ ，|，，|。，|，。/.test(strippedPrompt.bodyPrompt), `broken punctuation: ${strippedPrompt.bodyPrompt}`);
+// Ultra-short clause that becomes empty after stripping must not fall back to the negated/simile text
+const onlyNegPrompt = buildDirectRawPrompt({
+  rawText: '她没有穿裙子。',
+  matchedChars: [],
+  scheme,
+  promptMode: 'natural',
+  femaleFocus: true,
+  lexicon: lex,
+});
+assert.ok(!onlyNegPrompt.bodyPrompt.includes('裙子'));
 
 console.log(
   `SFW/NSFW 双分组评分与纯简体性违禁词测试通过（共 ${seenProhibited.size} 个违禁词，${PROHIBITED_TYPE_IDS.length} 类）：`,
