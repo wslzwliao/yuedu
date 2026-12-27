@@ -349,7 +349,7 @@ export default function App() {
     });
   };
 
-  const handleRewriteFromLightbox = async (ill: Illustration) => {
+  const handleRewriteFromLightbox = async (ill: Illustration, useDirectRaw = false) => {
     const book = books.find((b) => b.id === ill.bookId);
     if (!book) return;
     const chs = book.id === activeBookId ? activeChapters : await getChaptersByBook(book.id);
@@ -360,12 +360,13 @@ export default function App() {
       chapter: ch,
       paragraphIndex: ill.paragraphIndex,
       initialSelectedText: ill.recipe.rawSelection,
-      initialPositivePrompt: ill.recipe.positivePrompt,
+      initialPositivePrompt: useDirectRaw ? '' : ill.recipe.positivePrompt,
       initialNegativePrompt: ill.recipe.negativePrompt,
-      initialCharCaptions: ill.recipe.charCaptions,
+      initialCharCaptions: useDirectRaw ? undefined : ill.recipe.charCaptions,
       initialUserWish: ill.recipe.userWish,
       initialCharacterIds: ill.characterIds,
       initialSeed: ill.recipe.seed,
+      initialUseDirectRaw: useDirectRaw,
     });
   };
 
@@ -520,7 +521,6 @@ export default function App() {
           onEnqueueImage={(payload) => {
             imageQueue.enqueue(payload);
           }}
-          onCharacterUpdates={handleApplyCharacterUpdates}
           onOpenLightbox={(ill) => setLightboxIll(ill)}
           onDeleteIllustration={(id) => void handleDeleteIllustration(id)}
           onQuickAddReplaceRule={(pattern, bookId) =>
@@ -674,7 +674,8 @@ export default function App() {
             bookTitle={lightboxBookTitle}
             onClose={() => setLightboxIll(null)}
             onRegenerateSame={handleRegenerateSame}
-            onRewritePrompt={(ill) => void handleRewriteFromLightbox(ill)}
+            onRewritePrompt={(ill) => void handleRewriteFromLightbox(ill, false)}
+            onUseDirectRaw={(ill) => void handleRewriteFromLightbox(ill, true)}
             onJumpToParagraph={(ill) => void handleJumpFromLightbox(ill)}
             onSetAsCover={(ill) => handleUpdateBook(ill.bookId, { coverDataUrl: ill.imageDataUrl })}
             onDelete={(id) => void handleDeleteIllustration(id)}

@@ -4,6 +4,7 @@ import {
   BookmarkCheck,
   Copy,
   Download,
+  FileText,
   RefreshCw,
   Trash2,
   Wand2,
@@ -18,6 +19,7 @@ interface ImageLightboxProps {
   onClose: () => void;
   onRegenerateSame: (ill: Illustration) => void;
   onRewritePrompt: (ill: Illustration) => void;
+  onUseDirectRaw?: (ill: Illustration) => void;
   onJumpToParagraph: (ill: Illustration) => void;
   onSetAsCover: (ill: Illustration) => void;
   onDelete: (id: string) => void;
@@ -30,6 +32,7 @@ export function ImageLightbox({
   onClose,
   onRegenerateSame,
   onRewritePrompt,
+  onUseDirectRaw,
   onJumpToParagraph,
   onSetAsCover,
   onDelete,
@@ -246,6 +249,19 @@ export function ImageLightbox({
                 <span>改词 / 重写</span>
               </button>
             </div>
+            {onUseDirectRaw && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onUseDirectRaw(illustration);
+                }}
+                className="w-full h-10 px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] text-xs font-medium flex items-center justify-center gap-1.5 hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>用原文填入并修改重绘</span>
+              </button>
+            )}
             <div className="flex items-center justify-between gap-2 pt-1">
               <button
                 type="button"

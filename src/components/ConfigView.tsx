@@ -20,7 +20,6 @@ import {
   X,
 } from 'lucide-react';
 import {
-  DEFAULT_MAX_CHAPTER_CHARS,
   DEFAULT_STRIP_TAGS,
   IMAGE_MODEL_PRESETS,
   isNaturalLanguageModel,
@@ -49,6 +48,7 @@ import {
   type ReplaceRuleScope,
 } from '../lib/textEngine';
 import { AuditFilterPanel } from './AuditFilterPanel';
+import { VisualSceneLexiconPanel } from './VisualSceneLexiconPanel';
 import { SystemUpdatePanel } from './SystemUpdatePanel';
 import { prepareReaderPromptMessages } from '../lib/auditFilterReaderAdapter';
 import type {
@@ -118,6 +118,7 @@ const SECTION_TABS: Array<{ id: ConfigSection; label: string }> = [
   { id: 'schemes', label: '画风方案' },
   { id: 'characters', label: '角色卡' },
   { id: 'rules', label: '替换净化' },
+  { id: 'visual-lexicon', label: '视觉词库' },
   { id: 'audit', label: '审核过滤' },
   { id: 'system', label: '系统更新' },
 ];
@@ -743,42 +744,6 @@ export function ConfigView(props: ConfigViewProps) {
                   />
                 </label>
               </div>
-
-              <label className="block sm:col-span-2">
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <span className="text-xs text-[var(--text-muted)]">
-                    按章节生图单次字数上限（防超长章节全部发送）
-                  </span>
-                  <span className="text-[11px] text-[var(--text-secondary)] tabular-nums">
-                    当前 {openaiConfig.maxChapterChars ?? DEFAULT_MAX_CHAPTER_CHARS} 字（约{' '}
-                    {Math.max(
-                      1,
-                      Math.round((openaiConfig.maxChapterChars ?? DEFAULT_MAX_CHAPTER_CHARS) / 550)
-                    )}{' '}
-                    页）
-                  </span>
-                </div>
-                <input
-                  type="number"
-                  min={2000}
-                  max={40000}
-                  step={1000}
-                  value={openaiConfig.maxChapterChars ?? DEFAULT_MAX_CHAPTER_CHARS}
-                  onChange={(e) => {
-                    const n = Number(e.target.value);
-                    onSetOpenaiConfig({
-                      ...openaiConfig,
-                      maxChapterChars: Number.isFinite(n)
-                        ? Math.min(40000, Math.max(2000, Math.round(n)))
-                        : DEFAULT_MAX_CHAPTER_CHARS,
-                    });
-                  }}
-                  className="w-full h-11 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular"
-                />
-                <span className="text-[11px] text-[var(--text-muted)] mt-1 block">
-                  超长章节会在各区间内均匀抽样并严格截断至此上限（默认 12,000 字，支持 2,000–40,000 字）。
-                </span>
-              </label>
 
               <label className="block">
                 <span className="text-xs text-[var(--text-muted)] block mb-1">
@@ -2488,6 +2453,18 @@ export function ConfigView(props: ConfigViewProps) {
       )}
 
       {/* 6. Prompt Audit & Privacy Filter */}
+      {section === 'visual-lexicon' && (
+        <VisualSceneLexiconPanel
+          books={books}
+          activeBookId={activeBookId}
+          characters={characters}
+          replaceRules={replaceRules}
+          schemes={schemes}
+          activeSchemeId={activeSchemeId}
+          defaultPromptMode={openaiConfig.promptMode}
+          stripTags={openaiConfig.customStripTags}
+        />
+      )}
       {section === 'audit' && <AuditFilterPanel />}
 
       {/* 7. Local Manual Git Update */}

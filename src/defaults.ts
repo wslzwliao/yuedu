@@ -27,7 +27,6 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   autoGenPageIntervalEnabled: false,
   autoGenPageInterval: 5,
   autoGenPageLead: 2,
-  autoGenFocus: 'female',
   autoGenCustomFocus: '',
   bgImageDataUrl: '',
   bgImageOpacity: 0.72,
@@ -37,8 +36,6 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
 
 export const DEFAULT_STRIP_TAGS =
   'ta_plan, ta_hub, ta_record, ta_choices, ta_npc_inner, ta_inner, ta_status, ta_time, ta_resolve, ta_noise_pad, think_nya, summary, options, thinking, think, thought, cot, status, statusbar, UpdateVariable, tableEdit';
-
-export const DEFAULT_MAX_CHAPTER_CHARS = 12000;
 
 export const DEFAULT_OPENAI_CONFIG: OpenAiConfig = {
   protocol: 'openai',
@@ -51,7 +48,6 @@ export const DEFAULT_OPENAI_CONFIG: OpenAiConfig = {
   contextAfter: 1,
   promptMode: 'tags',
   customStripTags: DEFAULT_STRIP_TAGS,
-  maxChapterChars: DEFAULT_MAX_CHAPTER_CHARS,
   reasoningEffort: '',
   jsonMode: false,
 };

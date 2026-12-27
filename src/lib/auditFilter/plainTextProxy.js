@@ -2987,10 +2987,72 @@ function maskSensitiveTerms(input, options = {}) {
     });
 }
 
+let _cachedProxyLexiconBuckets = null;
+
+/**
+ * 提取双向文本代理内置的源词表（按风险与用途分桶，去重且只读）。
+ * 供本地视觉词库进行分级负分筛选使用，避免重复硬编码两份词库。
+ */
+function getProxyLexiconBuckets() {
+    if (_cachedProxyLexiconBuckets) return _cachedProxyLexiconBuckets;
+    const dedupe = (items) => {
+        const seen = new Set();
+        const out = [];
+        for (const raw of items) {
+            if (typeof raw !== 'string') continue;
+            const t = raw.trim();
+            if (!t || seen.has(t)) continue;
+            seen.add(t);
+            out.push(t);
+        }
+        return out;
+    };
+
+    const minorStrict = dedupe([
+        ...SHUSHAN_MINOR_STRIP_LIST,
+        ...SHUSHAN_STUDENT_ENTRIES.map((e) => e.term),
+        ...SHUSHAN_WELFARE_LIST,
+    ]);
+    const school = dedupe([
+        ...SHUSHAN_SCHOOL_LIST,
+        ...SHUSHAN_WEAK_SCHOOL_LIST,
+    ]);
+    const identityWeak = dedupe([
+        ...SHUSHAN_FEMALE_ID_LIST,
+        ...SHUSHAN_MALE_ID_LIST,
+        ...SHUSHAN_NEUTRAL_ID_LIST,
+    ]);
+    const nsfwCore = dedupe(CORE_NSFW_PAIRS.map((p) => p[0]));
+    const gatewayCjk = dedupe(GATEWAY_CJK_TERMS);
+    const gatewayEn = dedupe(GATEWAY_EN_WORDS);
+    const contextual = dedupe([
+        ...CONTEXTUAL_CROSSOVER_PAIRS.map((p) => p[0]),
+        ...EXTRA_UNMASK_ONLY_PAIRS.map((p) => p[0]),
+    ]);
+    const zhuyinExtra = dedupe(
+        TA_ZHUYIN_MASK_ROWS
+            .map((r) => r[0])
+            .filter((t) => typeof t === 'string' && Array.from(t.trim()).length >= 2)
+    );
+
+    _cachedProxyLexiconBuckets = Object.freeze({
+        minorStrict: Object.freeze(minorStrict),
+        school: Object.freeze(school),
+        identityWeak: Object.freeze(identityWeak),
+        nsfwCore: Object.freeze(nsfwCore),
+        gatewayCjk: Object.freeze(gatewayCjk),
+        gatewayEn: Object.freeze(gatewayEn),
+        contextual: Object.freeze(contextual),
+        zhuyinExtra: Object.freeze(zhuyinExtra),
+    });
+    return _cachedProxyLexiconBuckets;
+}
+
 export {
         filterPlainText,
         restorePlainText,
         maskSensitiveTerms,
+        getProxyLexiconBuckets,
         // 底层接口
         maskNSFWTokens,
         maskNSFWTokensSafe,

@@ -168,48 +168,6 @@ export function compilePresetMessages(params: {
     .filter((m) => m.content.length > 0);
 }
 
-/**
- * Compile enabled `system` blocks from a PromptPreset for automated flows
- * (chapter auto-gen & lookahead pre-gen) so user preset edits apply everywhere.
- */
-export function compilePresetPrefixMessages(params: {
-  preset: PromptPreset;
-  promptMode: PromptMode;
-  matchedCharacters: CharacterCard[];
-  scheme: ImageScheme;
-  selection?: string;
-  context?: string;
-}): CompiledMessage[] {
-  const { preset, promptMode, matchedCharacters, scheme, selection = '', context = '' } = params;
-
-  const charactersText =
-    matchedCharacters.length > 0
-      ? matchedCharacters
-          .map((c) => `- ${c.name}：${c.appearanceTags}`)
-          .join('\n')
-      : '（本范围暂无已匹配角色卡，请根据正文描写提取）';
-
-  const styleHint = scheme.name || '';
-
-  const vars: Record<string, string> = {
-    selection,
-    context: context || '（见下方候选段落窗口）',
-    characters: charactersText,
-    style: styleHint || '无固定画风词',
-    mode: promptMode === 'tags' ? 'Danbooru 标签模式' : '自然语言描述模式',
-  };
-
-  return orderPresetBlocks(preset)
-    .filter((block) => block.enabled)
-    .filter((block) => block.modeFilter === 'all' || block.modeFilter === promptMode)
-    .filter((block) => block.role === 'system' || !isContextOrOutputBlock(block))
-    .map((block) => ({
-      role: block.role,
-      content: renderPresetTemplate(block.content, vars, promptMode),
-    }))
-    .filter((m) => m.content.length > 0);
-}
-
 export interface ParsedPromptResult {
   positive: string;
   negative: string;

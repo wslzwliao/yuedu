@@ -1,5 +1,5 @@
 export type AppTab = 'shelf' | 'gallery' | 'logs' | 'config';
-export type ConfigSection = 'endpoints' | 'presets' | 'schemes' | 'characters' | 'rules' | 'audit' | 'system';
+export type ConfigSection = 'endpoints' | 'presets' | 'schemes' | 'characters' | 'rules' | 'visual-lexicon' | 'audit' | 'system';
 export type ReaderTheme =
   | 'paper'
   | 'parchment'
@@ -12,7 +12,6 @@ export type ReaderTheme =
   | 'oled';
 export type PageTurnMode = 'scroll' | 'slide';
 export type ReaderFontFamily = 'serif' | 'sans' | 'kai';
-export type AutoSceneFocus = 'female' | 'highlight' | 'scenery' | 'balanced';
 export type ConversionMode = 'none' | 't2s' | 'tw2sp' | 's2t' | 's2twp';
 export type PromptMode = 'tags' | 'natural';
 export type AspectPreset = 'portrait' | 'landscape' | 'square' | 'auto';
@@ -142,7 +141,6 @@ export interface OpenAiConfig {
   contextAfter: number;
   promptMode: PromptMode;
   customStripTags?: string;
-  maxChapterChars?: number;
   reasoningEffort?: ReasoningEffort;
   jsonMode?: boolean;
 }
@@ -223,7 +221,6 @@ export interface ReaderSettings {
   autoGenPageIntervalEnabled: boolean;
   autoGenPageInterval: number;
   autoGenPageLead: number;
-  autoGenFocus: AutoSceneFocus;
   autoGenCustomFocus: string;
   bgImageDataUrl?: string;
   bgImageOpacity?: number;

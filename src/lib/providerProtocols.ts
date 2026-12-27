@@ -1,4 +1,4 @@
-import type { PipelineMessage } from './requestPipeline';
+import type { PipelineMessage } from './requestPipeline.ts';
 
 export type ProviderProtocol = 'openai' | 'responses' | 'gemini' | 'anthropic';
 export interface ProviderRequestInput {

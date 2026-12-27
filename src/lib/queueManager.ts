@@ -31,6 +31,7 @@ import {
 } from './promptBuilder';
 import { applyOutputReplaceRules, stripCustomXmlTags, transformNovelText } from './textEngine';
 import { prepareReaderPromptMessages } from './auditFilterReaderAdapter';
+import { buildDirectRawPrompt } from './directRawPrompt';
 
 type Listener = (tasks: QueueTask[], newIllustration?: Illustration) => void;
 
@@ -71,6 +72,8 @@ class ImageQueueManager {
   private tasks: QueueTask[] = [];
   private extractInputs = new Map<string, BackgroundExtractInput>();
   private activePerEndpoint = new Map<string, number>();
+  private endpointCooldownUntil = new Map<string, number>();
+  private endpointCooldownTimers = new Map<string, number>();
   private endpointsProvider: () => ImageEndpoint[] = () => [];
   private openAiConfigProvider: () => OpenAiConfig | null = () => null;
   private charactersProvider: () => CharacterCard[] = () => [];
@@ -196,22 +199,6 @@ class ImageQueueManager {
       return;
     }
 
-    const openaiConfig = this.openAiConfigProvider();
-    if (!openaiConfig || !openaiConfig.baseUrl.trim() || !openaiConfig.model.trim()) {
-      task.status = 'error';
-      task.error = '请先在配置中填写 OpenAI Base URL 和模型名称';
-      reportClientLog({
-        category: 'openai',
-        action: 'chat',
-        outcome: 'error',
-        source: '手动选区',
-        summary: task.error,
-        detail: `${input.chapter.title} · P${input.paragraphIndex + 1}`,
-      });
-      this.emit();
-      return;
-    }
-
     const { book, chapter, paragraphIndex, preset, scheme, characters, replaceRules } = input;
     const endpoints = this.endpointsProvider();
     const endpoint =
@@ -221,9 +208,71 @@ class ImageQueueManager {
       input.endpoint ||
       endpoints[0];
 
-    if (!preset || !scheme || !endpoint) {
+    const openaiConfig = this.openAiConfigProvider();
+    const missingLlm = !openaiConfig || !openaiConfig.baseUrl.trim() || !openaiConfig.model.trim();
+    if (missingLlm || !preset) {
+      const fallbackText = (input.selectedText || task.rawSelection || '').trim();
+      if (fallbackText && scheme && endpoint) {
+        const latestCharacters = this.charactersProvider();
+        const activeCharacters = latestCharacters.length > 0 ? latestCharacters : characters;
+        const matchedChars = matchCharactersInText(
+          `${fallbackText}\n${task.contextSnippet || ''}`,
+          activeCharacters,
+          book.id
+        );
+        const promptMode: PromptMode =
+          scheme.preferredPromptMode ||
+          (isNaturalLanguageModel(scheme.model) ? 'natural' : openaiConfig?.promptMode || 'tags');
+        const direct = buildDirectRawPrompt({
+          rawText: fallbackText,
+          matchedChars,
+          scheme,
+          promptMode,
+          femaleFocus: false,
+          userWish: (input.userWish || task.userWish || '').trim(),
+        });
+        const dims = resolveDimensions(scheme);
+        task.endpointId = endpoint.id;
+        task.endpointName = endpoint.name;
+        task.characterIds = direct.matchedChars.map((c) => c.id);
+        task.positivePrompt = direct.positivePrompt;
+        task.negativePrompt = direct.negativePrompt;
+        task.schemeName = scheme.name;
+        task.model = scheme.model;
+        task.sampler = scheme.sampler;
+        task.steps = scheme.steps;
+        task.scale = scheme.scale;
+        task.width = dims.width;
+        task.height = dims.height;
+        task.noiseSchedule = scheme.noiseSchedule;
+        task.promptMode = promptMode;
+        task.presetName = missingLlm ? '原文直发（未配LLM）' : '原文直发（无预设）';
+        task.error = undefined;
+        task.status = 'queued';
+        this.extractInputs.delete(task.id);
+        this.emit();
+        this.pump();
+        return;
+      }
       task.status = 'error';
-      task.error = '请先在配置中设置提示词预设、画风方案和生图接入点';
+      task.error = missingLlm
+        ? '请先在配置中填写 AI 接口和模型名称（或配置画风方案与生图接入点以直发原文）'
+        : '请先在配置中设置提示词预设、画风方案和生图接入点';
+      reportClientLog({
+        category: 'openai',
+        action: 'chat',
+        outcome: 'error',
+        source: '手动选区',
+        summary: task.error,
+        detail: `${chapter.title} · P${paragraphIndex + 1}`,
+      });
+      this.emit();
+      return;
+    }
+
+    if (!scheme || !endpoint) {
+      task.status = 'error';
+      task.error = '请先在配置中设置画风方案和生图接入点';
       reportClientLog({
         category: 'openai',
         action: 'chat',
@@ -502,8 +551,72 @@ class ImageQueueManager {
       this.emit();
       this.pump();
     } catch (err) {
+      const reason = err instanceof Error ? err.message : '提炼提示词失败';
+      const fallbackText = (input.selectedText || task.rawSelection || '').trim();
+      if (fallbackText && scheme && endpoint) {
+        const latestCharacters = this.charactersProvider();
+        const activeCharacters = latestCharacters.length > 0 ? latestCharacters : characters;
+        const matchedChars = matchCharactersInText(
+          `${fallbackText}\n${task.contextSnippet || ''}`,
+          activeCharacters,
+          book.id
+        );
+        const promptMode: PromptMode =
+          scheme.preferredPromptMode ||
+          (isNaturalLanguageModel(scheme.model) ? 'natural' : openaiConfig?.promptMode || 'tags');
+        const direct = buildDirectRawPrompt({
+          rawText: fallbackText,
+          matchedChars,
+          scheme,
+          promptMode,
+          femaleFocus: false,
+          userWish: (input.userWish || task.userWish || '').trim(),
+        });
+        const dims = resolveDimensions(scheme);
+        task.endpointId = endpoint.id;
+        task.endpointName = endpoint.name;
+        task.characterIds = direct.matchedChars.map((c) => c.id);
+        task.positivePrompt = direct.positivePrompt;
+        task.negativePrompt = direct.negativePrompt;
+        task.charCaptions = undefined;
+        task.schemeName = scheme.name;
+        task.model = scheme.model;
+        task.sampler = scheme.sampler;
+        task.steps = scheme.steps;
+        task.scale = scheme.scale;
+        task.width = dims.width;
+        task.height = dims.height;
+        task.noiseSchedule = scheme.noiseSchedule;
+        task.promptMode = promptMode;
+        task.presetName = '原文直发（提炼失败兜底）';
+        task.error = undefined;
+        task.status = 'queued';
+        this.extractInputs.delete(task.id);
+        if (extractionRunId) {
+          saveRunHistory(
+            finishRunRecord(loadRunHistory(), extractionRunId, {
+              status: 'success',
+              outputPreview: `fallback-direct-raw: ${direct.positivePrompt.slice(0, 180)}`,
+              error: `已降级为原文直发（原原因：${reason}）`,
+              attempts: 1,
+            })
+          );
+        }
+        reportClientLog({
+          category: 'openai',
+          action: 'chat',
+          outcome: 'empty',
+          source: '后台兜底',
+          model: openaiConfig?.model,
+          summary: `提炼失败/空回，已自动改用选中段原文生图`,
+          detail: reason,
+        });
+        this.emit();
+        this.pump();
+        return;
+      }
       task.status = 'error';
-      task.error = err instanceof Error ? err.message : '提炼提示词失败';
+      task.error = reason;
       if (extractionRunId) saveRunHistory(finishRunRecord(loadRunHistory(), extractionRunId, { status: 'error', error: task.error, attempts: 1 }));
       this.emit();
     }
@@ -563,6 +676,20 @@ class ImageQueueManager {
       const runningCount = this.activePerEndpoint.get(endpoint.id) || 0;
       if (runningCount >= limit) continue;
 
+      const cooldownUntil = this.endpointCooldownUntil.get(endpoint.id) || 0;
+      const now = Date.now();
+      if (cooldownUntil > now) {
+        if (!this.endpointCooldownTimers.has(endpoint.id)) {
+          const waitMs = Math.max(250, cooldownUntil - now);
+          const timer = window.setTimeout(() => {
+            this.endpointCooldownTimers.delete(endpoint.id);
+            this.pump();
+          }, waitMs);
+          this.endpointCooldownTimers.set(endpoint.id, timer);
+        }
+        continue;
+      }
+
       this.runTask(task, endpoint);
     }
   }
@@ -579,44 +706,74 @@ class ImageQueueManager {
     this.emit();
 
     try {
-      const response = await fetch('/api/proxy/image', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-log-source': encodeURIComponent('生图队列'),
-        },
-        body: JSON.stringify({
-          endpointUrl: endpoint.url,
-          apiKey: endpoint.apiKey,
-          authHeaderMode: endpoint.authHeaderMode,
-          payloadFormat: endpoint.payloadFormat,
-          prompt: task.positivePrompt,
-          negativePrompt: task.negativePrompt,
-          model: task.model,
-          width: task.width,
-          height: task.height,
-          steps: task.steps,
-          scale: task.scale,
-          sampler: task.sampler,
-          noiseSchedule: task.noiseSchedule,
-          seed: task.seed,
-          ...(task.charCaptions && task.charCaptions.length > 0
-            ? { charCaptions: task.charCaptions }
-            : {}),
-        }),
-      });
+      const maxAttempts = 2;
+      let finalPayload: { imageDataUrl?: string; seed?: number; error?: string } | null = null;
+      let attemptsUsed = 0;
 
-      const payload = (await response.json()) as {
-        imageDataUrl?: string;
-        seed?: number;
-        error?: string;
-      };
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+        attemptsUsed = attempt + 1;
+        const response = await fetch('/api/proxy/image', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-log-source': encodeURIComponent('生图队列'),
+          },
+          body: JSON.stringify({
+            endpointUrl: endpoint.url,
+            apiKey: endpoint.apiKey,
+            authHeaderMode: endpoint.authHeaderMode,
+            payloadFormat: endpoint.payloadFormat,
+            prompt: task.positivePrompt,
+            negativePrompt: task.negativePrompt,
+            model: task.model,
+            width: task.width,
+            height: task.height,
+            steps: task.steps,
+            scale: task.scale,
+            sampler: task.sampler,
+            noiseSchedule: task.noiseSchedule,
+            seed: task.seed,
+            ...(task.charCaptions && task.charCaptions.length > 0
+              ? { charCaptions: task.charCaptions }
+              : {}),
+          }),
+        });
 
-      if (!response.ok || !payload.imageDataUrl) {
-        throw new Error(payload.error || `生图失败 (${response.status})`);
+        const payload = (await response.json()) as {
+          imageDataUrl?: string;
+          seed?: number;
+          error?: string;
+        };
+
+        if (response.ok && payload.imageDataUrl) {
+          finalPayload = payload;
+          break;
+        }
+
+        const errMsg = payload.error || `生图失败 (${response.status})`;
+        const isRateLimited =
+          response.status === 429 ||
+          response.status === 503 ||
+          /\((?:429|503)\)|请求受限|队列已满|too many requests/i.test(errMsg);
+
+        if (isRateLimited) {
+          const secMatch = errMsg.match(/(\d+)\s*s/i);
+          const waitSec = secMatch ? Math.max(2, Math.min(15, Number(secMatch[1]))) : 4;
+          const waitMs = waitSec * 1000;
+          this.endpointCooldownUntil.set(endpoint.id, Date.now() + waitMs);
+          if (attempt < maxAttempts - 1) {
+            await new Promise((resolve) => window.setTimeout(resolve, waitMs));
+            continue;
+          }
+        }
+        throw new Error(errMsg);
       }
 
-      const compressed = await compressImageDataUrl(payload.imageDataUrl, {
+      if (!finalPayload?.imageDataUrl) {
+        throw new Error('生图接口未返回有效图片');
+      }
+
+      const compressed = await compressImageDataUrl(finalPayload.imageDataUrl, {
         format: 'webp',
         quality: 0.84,
         keepSmallerOnly: true,
@@ -648,7 +805,7 @@ class ImageQueueManager {
           scale: task.scale,
           width: task.width,
           height: task.height,
-          seed: typeof payload.seed === 'number' ? payload.seed : task.seed || 0,
+          seed: typeof finalPayload.seed === 'number' ? finalPayload.seed : task.seed || 0,
           promptMode: task.promptMode,
           presetName: task.presetName,
           ...(task.userWish ? { userWish: task.userWish } : {}),
@@ -658,7 +815,7 @@ class ImageQueueManager {
       await saveIllustration(illustration);
       task.status = 'done';
       task.resultId = illustration.id;
-      saveRunHistory(finishRunRecord(loadRunHistory(), imageRun.record.id, { status: 'success', outputPreview: 'illustration:' + illustration.id, attempts: 1 }));
+      saveRunHistory(finishRunRecord(loadRunHistory(), imageRun.record.id, { status: 'success', outputPreview: 'illustration:' + illustration.id, attempts: attemptsUsed }));
       this.emit(illustration);
     } catch (err) {
       task.status = 'error';

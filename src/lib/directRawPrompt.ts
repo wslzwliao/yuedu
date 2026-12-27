@@ -1,0 +1,656 @@
+import { combineFullPrompt, matchCharactersInText } from './promptBuilder';
+import { DEFAULT_STRIP_TAGS } from '../defaults';
+import { stripCustomXmlTags, transformNovelText } from './textEngine';
+import {
+  extractTagHintsFromText,
+  getGroupRule,
+  getProfileMinScore,
+  loadVisualSceneLexicon,
+  maskWhitelistTerms,
+  matchLexiconTerms,
+  type ScoringProfileId,
+  type VisualSceneLexicon,
+} from './visualSceneLexicon';
+import type { CharacterCard, ImageScheme, PromptMode, ReplaceRule } from '../types';
+
+export const MAX_DIRECT_PROMPT_CHARS = 1900;
+
+const MALE_ONLY_PRONOUN_RE =
+  /(?<![其吉排利维无非])他(?!人|们|乡|处|日|年|时|方|国|物|事|者|的|山)|少年|男人|男子|男孩|大叔|老者|老头|师兄|师弟|哥哥|弟弟|少爷|公子|皇上|皇帝|王爷|父亲|爸爸|爷爷|男主|丈夫|男友/;
+
+const NON_SCENE_META_RE =
+  /^(?:第[一二三四五六七八九十百千万零\d]+[章节卷回]|作者说|作者有话|ps[：:]|PS[：:]|求收藏|求推荐|求月票|感谢.*打赏|【系统|\[系统|叮[！!，,]|经验值|生命值|魔法值|等级\s*[:：]|技能点|属性面板|HP\s*[:：]|MP\s*[:：])/i;
+
+const FEMALE_CARD_HINT_RE =
+  /\b(?:1girl|girls|woman|female|lady|maiden|princess|dress|skirt|ponytail|twintails|braid|long hair|breasts|thighhighs)\b|女|少女|小姐|姑娘|夫人|姐姐|妹妹|公主|仙子|学姐|学妹|师姐|师妹|妻|母/i;
+
+const MALE_ONLY_CARD_HINT_RE =
+  /\b(?:1boy|man|male|gentleman|beard|mustache|adam's apple|muscular male)\b|男主|男性|少年|大叔|老者|壮汉|师兄|师弟|公子|少爷|王爷|父亲/i;
+
+export function cleanExcerptForImage(text: string): string {
+  return text
+    .replace(/\r\n?/g, '\n')
+    .replace(/[ \t\u3000]+/g, ' ')
+    .replace(/\n+/g, ' ')
+    .replace(/[“”]{2,}/g, '“')
+    .replace(/\.{4,}|…{2,}/g, '…')
+    .replace(/^\s*[-—=*#•·]+\s*/g, '')
+    .trim();
+}
+
+export function truncateAtSentenceBoundary(text: string, maxLen: number): string {
+  const clean = text.trim();
+  if (maxLen <= 0) return '';
+  if (clean.length <= maxLen) return clean;
+  const slice = clean.slice(0, maxLen);
+  const minCut = Math.max(24, Math.floor(maxLen * 0.5));
+  let best = -1;
+  for (let i = slice.length - 1; i >= minCut; i -= 1) {
+    const ch = slice[i];
+    if (ch === '。' || ch === '！' || ch === '？' || ch === '；' || ch === '!' || ch === '?') {
+      best = i + 1;
+      break;
+    }
+  }
+  if (best === -1) {
+    for (let i = slice.length - 1; i >= minCut; i -= 1) {
+      const ch = slice[i];
+      if (ch === '，' || ch === ',' || ch === '、' || ch === '…') {
+        best = i;
+        break;
+      }
+    }
+  }
+  const cut = best !== -1 ? slice.slice(0, best).trim() : slice.trim();
+  return cut || slice.trim();
+}
+
+export function isProbablyFemaleCharacter(card: CharacterCard): boolean {
+  const meta = `${card.name} ${card.note || ''} ${card.appearanceTags || ''}`;
+  const hasFemale = FEMALE_CARD_HINT_RE.test(meta);
+  const hasMaleOnly = MALE_ONLY_CARD_HINT_RE.test(meta);
+  if (hasFemale) return true;
+  if (hasMaleOnly) return false;
+  return false;
+}
+
+export function isProbablyMaleOnlyCharacter(card: CharacterCard): boolean {
+  const meta = `${card.name} ${card.note || ''} ${card.appearanceTags || ''}`;
+  return MALE_ONLY_CARD_HINT_RE.test(meta) && !FEMALE_CARD_HINT_RE.test(meta);
+}
+
+export interface GroupHitResult {
+  id: string;
+  label: string;
+  hits: string[];
+  delta: number;
+  hardBlocked: boolean;
+}
+
+export interface FemaleSceneScore {
+  eligible: boolean;
+  profile: ScoringProfileId;
+  score: number;
+  positiveScore: number;
+  negativeScore: number;
+  comboBonus: number;
+  reason: string;
+  groupHits: GroupHitResult[];
+}
+
+export function scoreFemaleSceneParagraph(
+  text: string,
+  directChars: CharacterCard[],
+  contextChars: CharacterCard[] = [],
+  lexicon?: VisualSceneLexicon,
+  profileOverride?: ScoringProfileId
+): FemaleSceneScore {
+  const activeLexicon = lexicon || loadVisualSceneLexicon();
+  const profile: ScoringProfileId = profileOverride || activeLexicon.activeProfile || 'sfw';
+  const minScore = getProfileMinScore(activeLexicon, profile);
+  const groupHits: GroupHitResult[] = [];
+  const clean = cleanExcerptForImage(text);
+  const fail = (
+    reason: string,
+    score = 0,
+    positiveScore = 0,
+    negativeScore = 0
+  ): FemaleSceneScore => ({
+    eligible: false,
+    profile,
+    score,
+    positiveScore,
+    negativeScore,
+    comboBonus: 0,
+    reason,
+    groupHits,
+  });
+
+  if (clean.length < 16) return fail('段落过短');
+  if (NON_SCENE_META_RE.test(clean)) return fail('标题/系统/作者注');
+
+  let positiveFromGroups = 0;
+  let negativeFromGroups = 0; // <= 0
+  let femaleGateHitCount = 0;
+  let hasEnabledFemaleGate = false;
+  let positiveNonGateCategoriesHit = 0;
+  let positiveNonGateTotalHits = 0;
+  let hardBlockHit: GroupHitResult | null = null;
+
+  const maskedForNegative = maskWhitelistTerms(clean, activeLexicon.whitelistTerms);
+
+  for (const group of activeLexicon.groups) {
+    const rule = getGroupRule(group, profile);
+    if (!rule.enabled || group.terms.length === 0) continue;
+    if (group.isFemaleGate) hasEnabledFemaleGate = true;
+    const isNegGroup = rule.weight < 0 || Boolean(rule.hardBlock);
+    const targetText = isNegGroup ? maskedForNegative : clean;
+    const hits = matchLexiconTerms(targetText, group.terms);
+    if (hits.length === 0) continue;
+
+    const delta = Math.min(hits.length, rule.cap) * rule.weight;
+    const entry: GroupHitResult = {
+      id: group.id,
+      label: group.label,
+      hits,
+      delta,
+      hardBlocked: Boolean(rule.hardBlock),
+    };
+    groupHits.push(entry);
+
+    if (rule.hardBlock && !hardBlockHit) {
+      hardBlockHit = entry;
+    }
+
+    if (delta >= 0) {
+      positiveFromGroups += delta;
+    } else {
+      negativeFromGroups += delta;
+    }
+
+    if (group.isFemaleGate) {
+      femaleGateHitCount += hits.length;
+    } else if (rule.weight > 0) {
+      positiveNonGateCategoriesHit += 1;
+      positiveNonGateTotalHits += hits.length;
+    }
+  }
+
+  if (hardBlockHit) {
+    return fail(
+      `命中跳过项「${hardBlockHit.label}」：${hardBlockHit.hits.slice(0, 3).join('、')}`,
+      negativeFromGroups,
+      positiveFromGroups,
+      negativeFromGroups
+    );
+  }
+
+  // Strip pure bracketed status lines
+  const withoutStats = clean.replace(/【[^】]{0,60}】/g, '').trim();
+  if (withoutStats.length < 14) {
+    return fail('纯状态说明', negativeFromGroups, 0, negativeFromGroups);
+  }
+
+  const directFemaleCards = directChars.filter(isProbablyFemaleCharacter);
+  const contextFemaleCards = contextChars.filter(isProbablyFemaleCharacter);
+  const directMaleOnlyCards = directChars.filter(isProbablyMaleOnlyCharacter);
+  const maleMatches = clean.match(new RegExp(MALE_ONLY_PRONOUN_RE.source, 'g')) || [];
+
+  const hasFemaleSignal =
+    !hasEnabledFemaleGate ||
+    femaleGateHitCount > 0 ||
+    directFemaleCards.length > 0 ||
+    (contextFemaleCards.length > 0 && positiveNonGateTotalHits >= 2 && maleMatches.length === 0);
+
+  if (!hasFemaleSignal) {
+    return fail('未检测到女性角色主体词', negativeFromGroups, 0, negativeFromGroups);
+  }
+
+  if (
+    hasEnabledFemaleGate &&
+    directFemaleCards.length === 0 &&
+    femaleGateHitCount === 0 &&
+    (directMaleOnlyCards.length > 0 || maleMatches.length > 0)
+  ) {
+    return fail('偏向男性角色', negativeFromGroups, 0, negativeFromGroups);
+  }
+
+  // Skip pure bare dialogue lines with zero visual cue unless paired with a female character card
+  const dialogueMatches = clean.match(/[“"「『][^”"」』]*[”"」』]/g) || [];
+  const dialogueChars = dialogueMatches.reduce((sum, s) => sum + s.length, 0);
+  const dialogueRatio = clean.length > 0 ? dialogueChars / clean.length : 0;
+  const strippedDialogue = clean.replace(/[“"「『][^”"」』]*[”"」』]/g, '').trim();
+  const isBareDialogue = strippedDialogue.length < 8;
+  if (isBareDialogue && positiveNonGateTotalHits === 0 && directFemaleCards.length === 0) {
+    return fail('纯对白无画面描写', negativeFromGroups, 0, negativeFromGroups);
+  }
+
+  let positiveRaw = Math.min(clean.length, 200) * 0.45 + positiveFromGroups;
+
+  // Reward rich multi-aspect descriptions (e.g. body + clothing + pose + atmosphere + custom positive groups)
+  const comboBonus =
+    positiveNonGateCategoriesHit >= 3 ? 160 : positiveNonGateCategoriesHit === 2 ? 90 : 0;
+  positiveRaw += comboBonus;
+
+  positiveRaw += directFemaleCards.length * 160;
+  positiveRaw += contextFemaleCards.length * 45;
+  if (clean.includes('“') || clean.includes('"') || clean.includes('「')) {
+    positiveRaw += 15;
+  }
+  if (maleMatches.length > femaleGateHitCount + 1 && directFemaleCards.length === 0) {
+    positiveRaw -= 90;
+  }
+  if (isBareDialogue) {
+    positiveRaw -= 60;
+  } else if (dialogueRatio > 0.85 && positiveNonGateTotalHits === 0) {
+    positiveRaw -= 120;
+  } else if (dialogueRatio > 0.72 && positiveNonGateTotalHits <= 1 && directFemaleCards.length === 0) {
+    positiveRaw -= 75;
+  }
+
+  const positiveScore = Math.round(positiveRaw);
+  const finalScore = positiveScore + negativeFromGroups;
+  if (finalScore < minScore) {
+    const reason =
+      negativeFromGroups < 0
+        ? `扣分后不足（${positiveScore} ${negativeFromGroups} = ${finalScore} < 阈值 ${minScore}）`
+        : `画面分不足（${finalScore} < 阈值 ${minScore}）`;
+    return {
+      eligible: false,
+      profile,
+      score: finalScore,
+      positiveScore,
+      negativeScore: negativeFromGroups,
+      comboBonus,
+      reason,
+      groupHits,
+    };
+  }
+
+  return {
+    eligible: true,
+    profile,
+    score: finalScore,
+    positiveScore,
+    negativeScore: negativeFromGroups,
+    comboBonus,
+    reason:
+      negativeFromGroups < 0
+        ? `命中女性画面（含扣分 ${negativeFromGroups}）`
+        : profile === 'nsfw'
+          ? '命中 NSFW 画面'
+          : '命中女性人物画面',
+    groupHits,
+  };
+}
+
+/**
+ * 计算两段中文文本的二元字集合相似度（Jaccard），用于防止同章连续选到高度重复的画面。
+ */
+export function computeTextSimilarity(a: string, b: string): number {
+  const norm = (s: string) => s.replace(/[^\u4e00-\u9fffa-z0-9]/gi, '').toLowerCase();
+  const na = norm(a);
+  const nb = norm(b);
+  if (na.length < 4 || nb.length < 4) return 0;
+  const bigrams = (s: string) => {
+    const set = new Set<string>();
+    for (let i = 0; i < s.length - 1; i += 1) {
+      set.add(s.slice(i, i + 2));
+    }
+    return set;
+  };
+  const sa = bigrams(na);
+  const sb = bigrams(nb);
+  let inter = 0;
+  for (const bg of sa) {
+    if (sb.has(bg)) inter += 1;
+  }
+  const union = sa.size + sb.size - inter;
+  return union > 0 ? inter / union : 0;
+}
+
+function splitSentences(text: string): string[] {
+  const parts = text.match(/[^。！？；!?;\n]+[。！？；!?;]?/g) || [text];
+  return parts.map((s) => s.trim()).filter(Boolean);
+}
+
+function hasAnyNegativeHit(
+  text: string,
+  lexicon: VisualSceneLexicon,
+  profile: ScoringProfileId
+): boolean {
+  if (!text || NON_SCENE_META_RE.test(text)) return true;
+  const masked = maskWhitelistTerms(text, lexicon.whitelistTerms);
+  for (const g of lexicon.groups) {
+    const rule = getGroupRule(g, profile);
+    if (!rule.enabled || (!rule.hardBlock && rule.weight >= 0)) continue;
+    if (matchLexiconTerms(masked, g.terms).length > 0) return true;
+  }
+  return false;
+}
+
+/**
+ * 精简提示词片段中的纯引号对白噪音（仅当保留的非对白叙述足够长时才剔除），减少出图文字气泡。
+ */
+export function stripDialogueQuotes(text: string): string {
+  const withoutQuotes = text
+    .replace(/[“"「『][^”"」』]*[”"」』]/g, ' ')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\s*([，。！？；、])\s*/g, '$1')
+    .replace(/[，、]{2,}/g, '，')
+    .replace(/^[，、。\s]+/, '')
+    .trim();
+  if (withoutQuotes.length >= 16) return withoutQuotes;
+  return text.trim();
+}
+
+/**
+ * 截断长段原文时优先围绕「正向视觉词最密集」的句子窗口向两侧扩展，而非机械从头截断。
+ */
+export function selectBestExcerptByVisualDensity(
+  text: string,
+  maxLen: number,
+  lexicon?: VisualSceneLexicon,
+  profileOverride?: ScoringProfileId
+): string {
+  const clean = text.trim();
+  if (maxLen <= 0) return '';
+  if (clean.length <= maxLen) return clean;
+
+  const sentences = splitSentences(clean);
+  if (sentences.length <= 1) return truncateAtSentenceBoundary(clean, maxLen);
+
+  const activeLexicon = lexicon || loadVisualSceneLexicon();
+  const profile: ScoringProfileId = profileOverride || activeLexicon.activeProfile || 'sfw';
+  const posGroups = activeLexicon.groups
+    .map((g) => ({ group: g, rule: getGroupRule(g, profile) }))
+    .filter(({ group, rule }) => rule.enabled && rule.weight > 0 && group.terms.length > 0);
+
+  let bestIdx = 0;
+  let bestScore = -1;
+  for (let i = 0; i < sentences.length; i += 1) {
+    let sc = 0;
+    for (const { group, rule } of posGroups) {
+      const hits = matchLexiconTerms(sentences[i], group.terms);
+      if (hits.length > 0) sc += Math.min(hits.length, rule.cap) * rule.weight;
+    }
+    if (sc > bestScore) {
+      bestScore = sc;
+      bestIdx = i;
+    }
+  }
+
+  if (bestScore <= 0) return truncateAtSentenceBoundary(clean, maxLen);
+
+  let left = bestIdx;
+  let right = bestIdx;
+  let currLen = sentences[bestIdx].length;
+  if (currLen > maxLen) {
+    return truncateAtSentenceBoundary(sentences[bestIdx], maxLen);
+  }
+
+  while (true) {
+    const canLeft = left > 0 && currLen + sentences[left - 1].length <= maxLen;
+    const canRight = right < sentences.length - 1 && currLen + sentences[right + 1].length <= maxLen;
+    if (!canLeft && !canRight) break;
+    if (canLeft && (!canRight || sentences[left - 1].length <= sentences[right + 1].length)) {
+      left -= 1;
+      currLen += sentences[left].length;
+    } else if (canRight) {
+      right += 1;
+      currLen += sentences[right].length;
+    }
+  }
+
+  return sentences.slice(left, right + 1).join('').trim();
+}
+
+export interface PickedFemaleScene {
+  index: number;
+  text: string;
+  matchedChars: CharacterCard[];
+  score: number;
+}
+
+export function pickBestFemaleScene(params: {
+  candidates: Array<{ index: number; text: string }>;
+  allParagraphs: string[];
+  characters: CharacterCard[];
+  bookId: string;
+  conversionMode: Parameters<typeof transformNovelText>[2];
+  replaceRules: ReplaceRule[];
+  stripTags?: string;
+  lexicon?: VisualSceneLexicon;
+  recentTexts?: string[];
+}): PickedFemaleScene | null {
+  const {
+    candidates,
+    allParagraphs,
+    characters,
+    bookId,
+    conversionMode,
+    replaceRules,
+    stripTags = DEFAULT_STRIP_TAGS,
+    lexicon,
+    recentTexts = [],
+  } = params;
+
+  const cleanAt = (idx: number): string => {
+    if (idx < 0 || idx >= allParagraphs.length) return '';
+    return stripCustomXmlTags(
+      transformNovelText(allParagraphs[idx] || '', replaceRules, conversionMode, bookId, true),
+      stripTags
+    ).trim();
+  };
+
+  const activeLexicon = lexicon || loadVisualSceneLexicon();
+  const activeProfile: ScoringProfileId = activeLexicon.activeProfile || 'sfw';
+  let best: PickedFemaleScene | null = null;
+
+  for (const item of candidates) {
+    const text = cleanExcerptForImage(item.text);
+    if (!text) continue;
+    if (recentTexts.some((prev) => computeTextSimilarity(prev, text) >= 0.45)) continue;
+
+    const directChars = matchCharactersInText(text, characters, bookId);
+    const prevClean = cleanExcerptForImage(cleanAt(item.index - 1));
+    const nextClean = cleanExcerptForImage(cleanAt(item.index + 1));
+    const neighborText = [prevClean, nextClean].filter(Boolean).join('\n');
+    const neighborChars = neighborText
+      ? matchCharactersInText(neighborText, characters, bookId).filter(
+          (nc) => !directChars.some((dc) => dc.id === nc.id)
+        )
+      : [];
+
+    const scored = scoreFemaleSceneParagraph(
+      text,
+      directChars,
+      neighborChars,
+      activeLexicon,
+      activeProfile
+    );
+    if (!scored.eligible) continue;
+
+    // Attach direct characters plus female neighbor characters when pronoun ("她") refers back
+    const hasPronoun = /她/.test(text);
+    const attached = [
+      ...directChars,
+      ...(hasPronoun ? neighborChars.filter((c) => !isProbablyMaleOnlyCharacter(c)) : []),
+    ];
+    const dedupedChars: CharacterCard[] = [];
+    const seen = new Set<string>();
+    for (const c of attached) {
+      if (seen.has(c.id)) continue;
+      seen.add(c.id);
+      dedupedChars.push(c);
+    }
+
+    // Lightly enrich short picked scenes with up to 1 safe prev sentence and/or 1 safe next sentence carrying visual/lighting cues
+    const posGroups = activeLexicon.groups.filter((g) => {
+      const rule = getGroupRule(g, activeProfile);
+      return rule.enabled && rule.weight > 0 && g.terms.length > 0;
+    });
+    const hasPositiveCue = (sent: string) => posGroups.some((g) => matchLexiconTerms(sent, g.terms).length > 0);
+    let enrichedText = text;
+    if (enrichedText.length < 180 && prevClean) {
+      const prevSentence = splitSentences(prevClean).slice(-1)[0] || '';
+      if (
+        prevSentence.length >= 10 &&
+        prevSentence.length <= 90 &&
+        !hasAnyNegativeHit(prevSentence, activeLexicon, activeProfile) &&
+        hasPositiveCue(prevSentence)
+      ) {
+        enrichedText = `${prevSentence}${enrichedText}`;
+      }
+    }
+    if (enrichedText.length < 180 && nextClean) {
+      const nextSentence = splitSentences(nextClean)[0] || '';
+      if (
+        nextSentence.length >= 10 &&
+        nextSentence.length <= 90 &&
+        !hasAnyNegativeHit(nextSentence, activeLexicon, activeProfile) &&
+        hasPositiveCue(nextSentence)
+      ) {
+        enrichedText = `${enrichedText}${nextSentence}`;
+      }
+    }
+
+    if (!best || scored.score > best.score) {
+      best = {
+        index: item.index,
+        text: enrichedText,
+        matchedChars: dedupedChars,
+        score: scored.score,
+      };
+    }
+  }
+
+  return best;
+}
+
+export interface DirectRawPromptResult {
+  bodyPrompt: string;
+  positivePrompt: string;
+  negativePrompt: string;
+  matchedChars: CharacterCard[];
+  truncated: boolean;
+}
+
+const DEFAULT_FALLBACK_NEGATIVE =
+  'text, speech bubble, watermark, logo, lowres, bad anatomy, extra limbs, distorted face, blurry';
+
+export function buildDirectRawPrompt(params: {
+  rawText: string;
+  matchedChars: CharacterCard[];
+  scheme: ImageScheme;
+  promptMode: PromptMode;
+  femaleFocus?: boolean;
+  userWish?: string;
+  maxChars?: number;
+  lexicon?: VisualSceneLexicon;
+  profile?: ScoringProfileId;
+  stripDialogue?: boolean;
+  enableTagHints?: boolean;
+}): DirectRawPromptResult {
+  const {
+    rawText,
+    matchedChars,
+    scheme,
+    promptMode,
+    femaleFocus = true,
+    userWish = '',
+    maxChars = MAX_DIRECT_PROMPT_CHARS,
+    lexicon,
+    profile,
+    stripDialogue,
+    enableTagHints,
+  } = params;
+
+  const activeLexicon = lexicon || loadVisualSceneLexicon();
+  const activeProfile: ScoringProfileId = profile || activeLexicon.activeProfile || 'sfw';
+  const shouldStripDialogue = stripDialogue ?? activeLexicon.stripDialogueInPrompt;
+  const shouldAddTagHints = enableTagHints ?? activeLexicon.enableTagHints;
+
+  const rawCleaned = cleanExcerptForImage(rawText);
+  const cleanedExcerpt = shouldStripDialogue ? stripDialogueQuotes(rawCleaned) : rawCleaned;
+  const wish = userWish.trim();
+
+  // Prioritize female character cards when femaleFocus is enabled, cap at 3 cards
+  const orderedChars = [...matchedChars].sort((a, b) => {
+    if (!femaleFocus) return 0;
+    const af = isProbablyFemaleCharacter(a) ? 1 : 0;
+    const bf = isProbablyFemaleCharacter(b) ? 1 : 0;
+    return bf - af;
+  });
+  const selectedChars = (
+    femaleFocus
+      ? orderedChars.filter((c) => !isProbablyMaleOnlyCharacter(c) || orderedChars.length === 1)
+      : orderedChars
+  ).slice(0, 3);
+
+  const charPart = selectedChars
+    .map((c) => c.appearanceTags.trim())
+    .filter(Boolean)
+    .join(', ');
+
+  const leadPart =
+    promptMode === 'tags'
+      ? femaleFocus
+        ? '1girl, female focus, detailed character illustration, expressive eyes, cinematic lighting, depth of field, clear composition'
+        : 'detailed character illustration, expressive eyes, cinematic lighting, depth of field, clear composition'
+      : femaleFocus
+        ? '轻小说插画风格，以女性角色为视觉主体，自然光影与景深层次，突出人物外貌、服饰、神态与动作构图'
+        : '轻小说插画风格，以人物为视觉主体，自然光影与景深层次，突出角色外貌、服饰、神态与动作构图';
+
+  let tagHintPart = '';
+  if (promptMode === 'tags' && shouldAddTagHints) {
+    const existingLower = `${leadPart} ${charPart}`.toLowerCase();
+    const hints = extractTagHintsFromText(rawCleaned, 12).filter(
+      (tag) => !existingLower.includes(tag.toLowerCase())
+    );
+    tagHintPart = hints.join(', ');
+  }
+
+  const prefixLen = scheme.prefixPrompt.trim().length;
+  const suffixLen = scheme.suffixPrompt.trim().length;
+  const sepOverhead = 28;
+  const fixedParts = [
+    leadPart,
+    ...(wish ? [wish] : []),
+    ...(charPart ? [charPart] : []),
+    ...(tagHintPart ? [tagHintPart] : []),
+  ];
+  const fixedText = fixedParts.join(', ');
+  const availableForExcerpt = Math.max(
+    80,
+    maxChars - prefixLen - suffixLen - fixedText.length - sepOverhead
+  );
+  const excerpt = selectBestExcerptByVisualDensity(
+    cleanedExcerpt,
+    availableForExcerpt,
+    activeLexicon,
+    activeProfile
+  );
+  const truncated = excerpt.length < cleanedExcerpt.length;
+
+  const bodyParts = [
+    leadPart,
+    ...(wish ? [wish] : []),
+    ...(charPart ? [charPart] : []),
+    ...(tagHintPart ? [tagHintPart] : []),
+    ...(excerpt ? [excerpt] : []),
+  ];
+  const bodyPrompt = bodyParts.join(', ');
+  let positivePrompt = combineFullPrompt(bodyPrompt, scheme);
+  if (positivePrompt.length > maxChars) {
+    positivePrompt = positivePrompt.slice(0, maxChars).trim();
+  }
+
+  return {
+    bodyPrompt,
+    positivePrompt,
+    negativePrompt: scheme.negativePrompt.trim() || DEFAULT_FALLBACK_NEGATIVE,
+    matchedChars: selectedChars,
+    truncated,
+  };
+}

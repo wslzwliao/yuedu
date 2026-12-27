@@ -28,10 +28,8 @@ import { ApiLogsPanel } from './ApiLogsPanel';
 import {
   generateAutoChapterPayloads,
   generateAutoParagraphPayload,
-  SCENE_FOCUS_OPTIONS,
   type AutoEnqueuePayload,
 } from '../lib/autoIllustrator';
-import type { ExtractedCharacterDraft } from '../lib/characterExtractor';
 import { compressBackgroundImageFile } from '../lib/imageCompress';
 import { CONVERSION_LABELS, transformNovelText } from '../lib/textEngine';
 import type {
@@ -81,7 +79,6 @@ interface ReaderViewProps {
     userWish?: string
   ) => void;
   onEnqueueImage: (payload: AutoEnqueuePayload) => void;
-  onCharacterUpdates: (bookId: string, drafts: ExtractedCharacterDraft[]) => string[];
   onOpenLightbox: (ill: Illustration) => void;
   onDeleteIllustration: (id: string) => void;
   onQuickAddReplaceRule: (pattern: string, bookId: string) => void;
@@ -334,7 +331,6 @@ export function ReaderView({
   onUpdateReaderSettings,
   onEnqueueFromSelection,
   onEnqueueImage,
-  onCharacterUpdates,
   onOpenLightbox,
   onDeleteIllustration,
   onQuickAddReplaceRule,
@@ -407,7 +403,7 @@ export function ReaderView({
   const highlightTimerRef = useRef<number | null>(null);
   const autoToastTimerRef = useRef<number | null>(null);
   const autoTriggeredKeysRef = useRef<Set<string>>(new Set());
-  const autoInFlightRef = useRef(false);
+  const recentAutoTextsRef = useRef<Map<string, string[]>>(new Map());
   const forwardPageCountRef = useRef(0);
   const pendingPageAutoGenRef = useRef(false);
 
@@ -654,22 +650,17 @@ export function ReaderView({
 
   const resolveAutoConfig = useCallback(() => {
     if (!book || !chapter) return null;
-    if (!openaiConfig.baseUrl.trim() || !openaiConfig.model.trim()) {
-      return { error: '自动生图需先配置 OpenAI 接口 Base URL 和模型' } as const;
-    }
-    const preset =
-      presets.find((p) => p.id === (book.defaultPresetId || activePresetId)) || presets[0];
     const scheme =
       schemes.find((s) => s.id === (book.defaultSchemeId || activeSchemeId)) || schemes[0];
     const endpoint =
       endpoints.find((e) => e.id === (scheme?.endpointId || activeEndpointId) && e.enabled) ||
       endpoints.find((e) => e.enabled) ||
       endpoints[0];
-    if (!preset || !scheme || !endpoint) {
-      return { error: '自动生图需先配置生图接入点、画风方案和预设' } as const;
+    if (!scheme || !endpoint) {
+      return { error: '自动生图需先配置生图接入点和画风方案' } as const;
     }
-    return { preset, scheme, endpoint } as const;
-  }, [book, chapter, openaiConfig.baseUrl, openaiConfig.model, presets, schemes, endpoints, activePresetId, activeSchemeId, activeEndpointId]);
+    return { scheme, endpoint } as const;
+  }, [book, chapter, schemes, endpoints, activeSchemeId, activeEndpointId]);
 
   // Reset forward page counter when disabling or changing interval
   useEffect(() => {
@@ -681,7 +672,7 @@ export function ReaderView({
     if (!book || !chapter) return;
     if (!readerSettings.autoGenEnabled || !readerSettings.autoGenChapter) return;
     const chKey = `ch:${chapter.id}`;
-    if (autoTriggeredKeysRef.current.has(chKey) || autoInFlightRef.current) return;
+    if (autoTriggeredKeysRef.current.has(chKey)) return;
 
     const existingIndices = new Set<number>();
     chapterImagesByPara.forEach((_, idx) => existingIndices.add(idx));
@@ -703,57 +694,45 @@ export function ReaderView({
     }
 
     autoTriggeredKeysRef.current.add(chKey);
-    autoInFlightRef.current = true;
-    showAutoToast(`正在自动挑选本章 ${remaining} 处画面...`);
-
-    void generateAutoChapterPayloads({
+    const payloads = generateAutoChapterPayloads({
       book,
       chapter,
       count: remaining,
       excludedIndices: existingIndices,
-      openaiConfig,
-      preset: resolved.preset,
       scheme: resolved.scheme,
       endpoint: resolved.endpoint,
       characters,
       replaceRules,
-      focus: readerSettings.autoGenFocus,
+      defaultPromptMode: openaiConfig.promptMode,
+      stripTags: openaiConfig.customStripTags,
       customFocus: readerSettings.autoGenCustomFocus,
-      onCharacterUpdates,
-    })
-      .then((payloads) => {
-        if (payloads.length === 0) {
-          showAutoToast('本章暂无适合自动配图的新段落');
-          return;
-        }
-        for (const payload of payloads) {
-          autoTriggeredKeysRef.current.add(`p:${chapter.id}:${payload.paragraphIndex}`);
-          onEnqueueImage(payload);
-        }
-        showAutoToast(`已自动排队 ${payloads.length} 张本章配图`);
-      })
-      .catch((err: unknown) => {
-        showAutoToast(err instanceof Error ? `自动生图失败：${err.message}` : '自动生图失败', true);
-      })
-      .finally(() => {
-        autoInFlightRef.current = false;
-      });
+    });
+    if (payloads.length === 0) {
+      showAutoToast('本章未检测到符合条件的女性人物画面，已跳过');
+      return;
+    }
+    for (const payload of payloads) {
+      autoTriggeredKeysRef.current.add(`p:${chapter.id}:${payload.paragraphIndex}`);
+      const prevList = recentAutoTextsRef.current.get(chapter.id) || [];
+      recentAutoTextsRef.current.set(chapter.id, [...prevList.slice(-9), payload.rawSelection]);
+      onEnqueueImage(payload);
+    }
+    showAutoToast(`已本地直发排队 ${payloads.length} 张女性人物配图`);
   }, [
     book,
     chapter,
     readerSettings.autoGenEnabled,
     readerSettings.autoGenChapter,
     readerSettings.autoGenChapterCount,
-    readerSettings.autoGenFocus,
     readerSettings.autoGenCustomFocus,
     chapterImagesByPara,
     chapterTasksByPara,
     resolveAutoConfig,
-    openaiConfig,
+    openaiConfig.promptMode,
+    openaiConfig.customStripTags,
     characters,
     replaceRules,
     onEnqueueImage,
-    onCharacterUpdates,
     showAutoToast,
   ]);
 
@@ -1025,7 +1004,6 @@ export function ReaderView({
     pendingPageAutoGenRef.current = false;
     if (!book || !chapter) return;
     if (!readerSettings.autoGenEnabled || !readerSettings.autoGenPageIntervalEnabled) return;
-    if (autoInFlightRef.current) return;
 
     const leadPages = clampNumber(Math.round(readerSettings.autoGenPageLead ?? 2), 1, 12);
     const rawTargetPage = pageIndex + leadPages;
@@ -1144,44 +1122,38 @@ export function ReaderView({
 
     const finalChapter = targetChapter;
     const finalAnchor = targetAnchor;
-    autoInFlightRef.current = true;
-    showAutoToast(
-      isNextChapterTarget
-        ? '正在从下一章前段挑选女性画面预生成...'
-        : `正在从第 ${Math.max(1, rawTargetPage)}–${Math.min(totalPages, rawTargetPage + 2)} 页挑选画面预生成...`
-    );
-
-    void generateAutoParagraphPayload({
+    const recentTexts = recentAutoTextsRef.current.get(finalChapter.id) || [];
+    const payload = generateAutoParagraphPayload({
       book,
       chapter: finalChapter,
       paragraphIndex: finalAnchor,
       windowIndices: targetWindow,
       excludedIndices: targetExcluded,
-      openaiConfig,
-      preset: resolved.preset,
       scheme: resolved.scheme,
       endpoint: resolved.endpoint,
       characters,
       replaceRules,
-      focus: readerSettings.autoGenFocus,
+      defaultPromptMode: openaiConfig.promptMode,
+      stripTags: openaiConfig.customStripTags,
       customFocus: readerSettings.autoGenCustomFocus,
-      onCharacterUpdates,
-    })
-      .then((payload) => {
-        autoTriggeredKeysRef.current.add(`p:${finalChapter.id}:${payload.paragraphIndex}`);
-        onEnqueueImage(payload);
-        showAutoToast(
-          isNextChapterTarget
-            ? `已预排队下一章第 ${payload.paragraphIndex + 1} 段配图`
-            : `已预排队第 ${payload.paragraphIndex + 1} 段配图`
-        );
-      })
-      .catch((err: unknown) => {
-        showAutoToast(err instanceof Error ? `翻页预生成失败：${err.message}` : '翻页预生成失败', true);
-      })
-      .finally(() => {
-        autoInFlightRef.current = false;
-      });
+      recentTexts,
+    });
+    if (!payload) {
+      showAutoToast(
+        isNextChapterTarget
+          ? '下一章前段暂无女性人物画面，已跳过'
+          : '本页暂无女性人物画面，已跳过'
+      );
+      return;
+    }
+    autoTriggeredKeysRef.current.add(`p:${finalChapter.id}:${payload.paragraphIndex}`);
+    recentAutoTextsRef.current.set(finalChapter.id, [...recentTexts.slice(-9), payload.rawSelection]);
+    onEnqueueImage(payload);
+    showAutoToast(
+      isNextChapterTarget
+        ? `已直发排队下一章第 ${payload.paragraphIndex + 1} 段女性画面`
+        : `已直发排队第 ${payload.paragraphIndex + 1} 段女性画面`
+    );
   }, [
     isPaginated,
     pageIndex,
@@ -1197,16 +1169,15 @@ export function ReaderView({
     readerSettings.autoGenEnabled,
     readerSettings.autoGenPageIntervalEnabled,
     readerSettings.autoGenPageLead,
-    readerSettings.autoGenFocus,
     readerSettings.autoGenCustomFocus,
     bookImagesByChapter,
     queueTasks,
     replaceRules,
     resolveAutoConfig,
-    openaiConfig,
+    openaiConfig.promptMode,
+    openaiConfig.customStripTags,
     characters,
     onEnqueueImage,
-    onCharacterUpdates,
     showAutoToast,
   ]);
 
@@ -3221,6 +3192,10 @@ export function ReaderView({
 
                   {readerSettings.autoGenEnabled && (
                     <div className="space-y-3.5 pl-3 border-l-2 border-[var(--accent)]/35">
+                      <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed p-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)]/70">
+                        全部使用本地规则筛选女性人物画面（不调用 AI、零等待），命中后按角色卡外貌与画风前后缀直发原文，找不到则跳过。词条与阈值可在「配置 → 视觉词库」自行增删。
+                      </p>
+
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between gap-2">
                           <label className="flex items-center gap-2 text-xs cursor-pointer min-h-[40px]">
@@ -3314,35 +3289,9 @@ export function ReaderView({
                         </p>
                       </div>
 
-                      <div>
-                        <span className="text-xs text-[var(--text-muted)] block mb-1.5">
-                          剧情 / 画面偏好
-                        </span>
-                        <div className="grid grid-cols-2 gap-1.5">
-                          {SCENE_FOCUS_OPTIONS.map((opt) => {
-                            const active = readerSettings.autoGenFocus === opt.id;
-                            return (
-                              <button
-                                key={opt.id}
-                                type="button"
-                                onClick={() => onUpdateReaderSettings({ autoGenFocus: opt.id })}
-                                title={opt.desc}
-                                className={`min-h-[38px] px-2.5 py-1.5 rounded-lg border text-xs text-left transition-colors ${
-                                  active
-                                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
-                                    : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]'
-                                }`}
-                              >
-                                {opt.label}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-
                       <label className="block">
                         <span className="text-xs text-[var(--text-muted)] block mb-1">
-                          自定义画面偏好（可选）
+                          附加画面引导词（可选，拼入直发提示词）
                         </span>
                         <input
                           type="text"
@@ -3350,7 +3299,7 @@ export function ReaderView({
                           onChange={(e) =>
                             onUpdateReaderSettings({ autoGenCustomFocus: e.target.value })
                           }
-                          placeholder="例如：优先双人互动、傍晚逆光、半身特写"
+                          placeholder="例如：傍晚逆光，半身特写，轻小说封面感"
                           className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs focus:outline-none focus:border-[var(--accent)]"
                         />
                       </label>

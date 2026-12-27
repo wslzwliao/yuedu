@@ -1,4 +1,4 @@
-import { closeTruncatedJson } from './responseRecovery';
+import { closeTruncatedJson } from './responseRecovery.ts';
 /**
  * Provider-neutral request/response helpers for reader tasks.
  */

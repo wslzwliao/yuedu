@@ -8,9 +8,9 @@ import JSZip from 'jszip';
 import dns from 'dns/promises';
 import net from 'net';
 import path from 'path';
-import { extractProviderResponse } from './src/lib/requestPipeline';
-import { buildProviderRequest, type ProviderProtocol } from './src/lib/providerProtocols';
-import { recoverReaderOutput } from './src/lib/responseRecovery';
+import { extractProviderResponse } from './src/lib/requestPipeline.ts';
+import { buildProviderRequest, type ProviderProtocol } from './src/lib/providerProtocols.ts';
+import { recoverReaderOutput } from './src/lib/responseRecovery.ts';
 import { fileURLToPath } from 'url';
 
 dotenv.config();
@@ -1330,7 +1330,7 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
         baseUrl,
         apiKey: String(apiKey || ''),
         model: logModel,
-        messages: safeMessages as unknown as import('./src/lib/requestPipeline').PipelineMessage[],
+        messages: safeMessages as unknown as import('./src/lib/requestPipeline.ts').PipelineMessage[],
         temperature: reqTemperature,
         maxTokens: attemptMaxTokens,
         reasoningEffort: normalizedEffort,

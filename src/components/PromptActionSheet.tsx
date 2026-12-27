@@ -25,6 +25,7 @@ import { applyOutputReplaceRules, stripCustomXmlTags, transformNovelText } from 
 import { DEFAULT_STRIP_TAGS, isNaturalLanguageModel } from '../defaults';
 import { type AuditFilterConfig, type AuditRuleAction, type ContentFilterMode } from '../lib/auditFilter';
 import { loadAuditFilterConfig, saveAuditFilterConfig, prepareReaderPromptMessages, parseAuditFilterConfig, serializeAuditFilterConfig } from '../lib/auditFilterReaderAdapter';
+import { buildDirectRawPrompt } from '../lib/directRawPrompt';
 import { createRunRecord, finishRunRecord, loadRunHistory, saveRunHistory } from '../lib/runHistory';
 
 export interface ParagraphTarget {
@@ -39,6 +40,7 @@ export interface ParagraphTarget {
   initialUserWish?: string;
   initialCharacterIds?: string[];
   initialSeed?: number;
+  initialUseDirectRaw?: boolean;
 }
 
 interface PromptActionSheetProps {
@@ -197,7 +199,7 @@ export function PromptActionSheet({
   const rawSelection = selectionText.trim() || fullParagraphText;
 
   const targetKey = target
-    ? `${target.book.id}:${target.chapter.id}:${target.paragraphIndex}:${target.initialSelectedText || ''}:${target.initialPositivePrompt || ''}:${target.initialUserWish || ''}:${target.initialCharCaptions?.length || 0}:${target.autoExtract ? '1' : '0'}`
+    ? `${target.book.id}:${target.chapter.id}:${target.paragraphIndex}:${target.initialSelectedText || ''}:${target.initialPositivePrompt || ''}:${target.initialUserWish || ''}:${target.initialCharCaptions?.length || 0}:${target.autoExtract ? '1' : '0'}:${target.initialUseDirectRaw ? '1' : '0'}`
     : null;
 
   const contextSnippet = useMemo(() => {
@@ -262,15 +264,38 @@ export function PromptActionSheet({
     setError('');
     setShowMessagesPreview(false);
 
+    let resolvedCharIds: string[];
     if (target.initialCharacterIds) {
-      setSelectedCharIds(target.initialCharacterIds);
+      resolvedCharIds = target.initialCharacterIds;
+      setSelectedCharIds(resolvedCharIds);
     } else {
       const matched = matchCharactersInText(
         `${nextSelection}\n${contextSnippet}`,
         characters,
         target.book.id
       );
-      setSelectedCharIds(matched.map((c) => c.id));
+      resolvedCharIds = matched.map((c) => c.id);
+      setSelectedCharIds(resolvedCharIds);
+    }
+    if (target.initialUseDirectRaw && matchedScheme) {
+      const modeForDirect: PromptMode =
+        matchedScheme.preferredPromptMode ||
+        (isNaturalLanguageModel(matchedScheme.model) ? 'natural' : openaiConfig.promptMode);
+      const matchedCards = characters.filter(
+        (c) => (!c.bookId || c.bookId === target.book.id) && resolvedCharIds.includes(c.id)
+      );
+      const direct = buildDirectRawPrompt({
+        rawText: nextSelection,
+        matchedChars: matchedCards,
+        scheme: matchedScheme,
+        promptMode: modeForDirect,
+        femaleFocus: false,
+        userWish: nextWish,
+      });
+      setPositivePrompt(direct.bodyPrompt);
+      setNegativePrompt(direct.negativePrompt || matchedScheme.negativePrompt || '');
+      setCharCaptions([]);
+      setError('已按选中段原文填入，可直接修改内容后加入队列生图。');
     }
     setReadyTargetKey(targetKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -407,12 +432,36 @@ export function PromptActionSheet({
 
   const handleExtractPrompt = useCallback(async (autoEnqueueAfter = false) => {
     setError('');
-    if (!openaiConfig.baseUrl.trim() || !openaiConfig.model.trim()) {
-      setError('请先在“配置”中填写 AI 接口 Base URL 和模型名称');
-      return;
-    }
-    if (compiledMessages.length === 0) {
-      setError('请先在配置中添加提示词预设和画风方案');
+    if (!openaiConfig.baseUrl.trim() || !openaiConfig.model.trim() || compiledMessages.length === 0) {
+      if (activeScheme && rawSelection.trim()) {
+        const direct = buildDirectRawPrompt({
+          rawText: rawSelection,
+          matchedChars: chosenCharacters,
+          scheme: activeScheme,
+          promptMode,
+          femaleFocus: false,
+          userWish: userWish.trim(),
+        });
+        setPositivePrompt(direct.bodyPrompt);
+        const fallbackNeg = negativePrompt.trim() || direct.negativePrompt;
+        setNegativePrompt(fallbackNeg);
+        setCharCaptions([]);
+        setLastExtractedSignature(currentSourceSignature);
+        setError(
+          !openaiConfig.baseUrl.trim() || !openaiConfig.model.trim()
+            ? '未配置 AI 提炼接口，已自动填入选中段原文，可修改后直接生图'
+            : '当前无可用提示词预设，已自动填入选中段原文，可修改后直接生图'
+        );
+        if (autoEnqueueAfter) {
+          enqueueNow(direct.bodyPrompt, fallbackNeg, undefined, []);
+        }
+        return;
+      }
+      setError(
+        !openaiConfig.baseUrl.trim() || !openaiConfig.model.trim()
+          ? '请先在“配置”中填写 AI 接口 Base URL 和模型名称'
+          : '请先在配置中添加提示词预设和画风方案'
+      );
       return;
     }
     setLlmLoading(true);
@@ -491,7 +540,28 @@ export function PromptActionSheet({
     } catch (err) {
       const message = err instanceof Error ? err.message : '提炼提示词失败';
       saveRunHistory(finishRunRecord(loadRunHistory(), runStart.record.id, { status: 'error', error: message, attempts: 2 }));
-      setError(message);
+      // Auto-fallback to selected paragraph direct-raw prompt so errors/empty responses still yield editable image prompts
+      if (activeScheme && rawSelection.trim()) {
+        const direct = buildDirectRawPrompt({
+          rawText: rawSelection,
+          matchedChars: chosenCharacters,
+          scheme: activeScheme,
+          promptMode,
+          femaleFocus: false,
+          userWish: userWish.trim(),
+        });
+        setPositivePrompt(direct.bodyPrompt);
+        const fallbackNeg = negativePrompt.trim() || direct.negativePrompt;
+        setNegativePrompt(fallbackNeg);
+        setCharCaptions([]);
+        setLastExtractedSignature(currentSourceSignature);
+        setError(`AI 提炼失败（${message}），已自动填入选中段原文，可修改后直接生图`);
+        if (autoEnqueueAfter) {
+          enqueueNow(direct.bodyPrompt, fallbackNeg, undefined, []);
+        }
+      } else {
+        setError(message);
+      }
     } finally {
       filteredRequest.dispose();
       setLlmLoading(false);
@@ -511,14 +581,65 @@ export function PromptActionSheet({
     replaceRules,
     stripTags,
     target?.book.id,
+    target?.chapter.id,
+    rawSelection,
+    chosenCharacters,
+    promptMode,
+    userWish,
+    negativePrompt,
     currentSourceSignature,
     enqueueNow,
   ]);
 
+  const handleFillDirectRaw = useCallback(
+    (autoEnqueueAfter = false) => {
+      if (!activeScheme) {
+        setError('请先在配置中添加画风方案');
+        return;
+      }
+      if (!rawSelection.trim()) {
+        setError('当前选中的正文为空');
+        return;
+      }
+      const direct = buildDirectRawPrompt({
+        rawText: rawSelection,
+        matchedChars: chosenCharacters,
+        scheme: activeScheme,
+        promptMode,
+        femaleFocus: false,
+        userWish: userWish.trim(),
+      });
+      setPositivePrompt(direct.bodyPrompt);
+      const nextNeg = negativePrompt.trim() || direct.negativePrompt;
+      setNegativePrompt(nextNeg);
+      setCharCaptions([]);
+      setLastExtractedSignature(currentSourceSignature);
+      setThinking('');
+      setError(
+        direct.truncated
+          ? '已填入原文（已按接口上限智能截断至完整句），可自由修改后生成。'
+          : '已填入选中段原文与角色卡外貌，可自由修改后生成。'
+      );
+      if (autoEnqueueAfter) {
+        enqueueNow(direct.bodyPrompt, nextNeg, undefined, []);
+      }
+    },
+    [
+      activeScheme,
+      rawSelection,
+      chosenCharacters,
+      promptMode,
+      userWish,
+      negativePrompt,
+      currentSourceSignature,
+      enqueueNow,
+    ]
+  );
+
   // Automatically extract prompt immediately when opened from Reader's "生成配图" button
   useEffect(() => {
     if (!target || !targetKey || readyTargetKey !== targetKey) return;
-    if (!target.autoExtract || target.initialPositivePrompt) return;
+    if (!target.autoExtract || target.initialPositivePrompt || target.initialUseDirectRaw) return;
     if (autoExtractKeyRef.current === targetKey) return;
     autoExtractKeyRef.current = targetKey;
     void handleExtractPrompt();
@@ -1080,27 +1201,38 @@ export function PromptActionSheet({
             )}
           </div>
 
-          {/* LLM Extract button + Preview toggle */}
-          <div className="flex items-center justify-between gap-3">
-            <button
-              type="button"
-              onClick={() => void handleExtractPrompt()}
-              disabled={llmLoading}
-              className="h-11 px-4 rounded-lg border border-[var(--accent)] text-[var(--accent)] hover:bg-[var(--accent-soft)] text-sm font-medium flex items-center gap-2 transition-colors whitespace-nowrap disabled:opacity-60"
-            >
-              {llmLoading ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Sparkles className="w-4 h-4" />
-              )}
-              <span>
-                {llmLoading
-                  ? '正在自动提炼提示词...'
-                  : positivePrompt
-                    ? '重新提炼提示词'
-                    : 'AI 提炼提示词'}
-              </span>
-            </button>
+          {/* LLM Extract / Direct-Raw buttons + Preview toggle */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleExtractPrompt()}
+                disabled={llmLoading}
+                className="h-11 px-4 rounded-lg border border-[var(--accent)] text-[var(--accent)] hover:bg-[var(--accent-soft)] text-sm font-medium flex items-center gap-2 transition-colors whitespace-nowrap disabled:opacity-60"
+              >
+                {llmLoading ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Sparkles className="w-4 h-4" />
+                )}
+                <span>
+                  {llmLoading
+                    ? '正在自动提炼提示词...'
+                    : positivePrompt
+                      ? '重新提炼提示词'
+                      : 'AI 提炼提示词'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleFillDirectRaw(false)}
+                disabled={llmLoading}
+                className="h-11 px-3.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)] text-sm font-medium transition-colors whitespace-nowrap disabled:opacity-60"
+              >
+                用原文填充
+              </button>
+            </div>
 
             <button
               type="button"
@@ -1261,7 +1393,16 @@ export function PromptActionSheet({
           </div>
 
           {error && (
-            <div className="flex items-start justify-between gap-2 text-xs text-[var(--danger)]">
+            <div
+              className={`flex items-start justify-between gap-2 text-xs ${
+                error.startsWith('已按选中段原文') ||
+                error.startsWith('已填入原文') ||
+                error.startsWith('已填入选中段原文') ||
+                error.includes('已自动填入选中段原文')
+                  ? 'text-[var(--accent)]'
+                  : 'text-[var(--danger)]'
+              }`}
+            >
               <span>{error}</span>
               <button
                 type="button"
@@ -1278,7 +1419,7 @@ export function PromptActionSheet({
         </div>
 
         <div className="p-4 pb-safe border-t border-[var(--border-hairline)] bg-[var(--bg-canvas)] flex items-center gap-3 shrink-0">
-          {sourceDirty && (
+          {sourceDirty ? (
             <button
               type="button"
               disabled={llmLoading}
@@ -1287,13 +1428,22 @@ export function PromptActionSheet({
             >
               {llmLoading ? '正在提炼...' : '重新提炼并生图'}
             </button>
-          )}
+          ) : !positivePrompt.trim() ? (
+            <button
+              type="button"
+              disabled={llmLoading}
+              onClick={() => handleFillDirectRaw(true)}
+              className="flex-1 h-12 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-medium transition-colors disabled:opacity-60"
+            >
+              直发原文并生图
+            </button>
+          ) : null}
           <button
             type="button"
             disabled={llmLoading}
             onClick={() => enqueueNow(positivePrompt, negativePrompt)}
             className={`flex-1 h-12 rounded-xl text-sm font-medium transition-colors disabled:opacity-60 ${
-              sourceDirty
+              sourceDirty || !positivePrompt.trim()
                 ? 'border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
                 : 'bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white'
             }`}
