@@ -843,7 +843,7 @@ export function ConfigView(props: ConfigViewProps) {
                 </select>
               </label>
               <p className="text-xs text-[var(--text-muted)] self-center leading-relaxed">
-                只有启用且加入轮换池、请求格式和模型兼容的 API 才会参与调度。默认接入点始终作为首选候选。
+                只有启用且加入轮换池、请求格式和模型兼容的 API 才会参与调度；优先级模式按数字排序。
               </p>
             </div>
 

@@ -31,6 +31,7 @@ import {
   type AutoEnqueuePayload,
 } from '../lib/autoIllustrator';
 import { compressBackgroundImageFile } from '../lib/imageCompress';
+import { hasChapterGeneratedImage } from '../lib/db';
 import { CONVERSION_LABELS, transformNovelText } from '../lib/textEngine';
 import type {
   Book,
@@ -487,6 +488,25 @@ export function ReaderView({
     [bookImagesByChapter, chapter]
   );
 
+  // This marker survives deleting the image itself, so automatic chapter generation
+  // will not silently recreate an image the user previously removed.
+  const [persistedChapterHasImage, setPersistedChapterHasImage] = useState<boolean | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    setPersistedChapterHasImage(null);
+    if (!book || !chapter) return;
+    void hasChapterGeneratedImage(book.id, chapter.id)
+      .then((exists) => {
+        if (!cancelled) setPersistedChapterHasImage(exists);
+      })
+      .catch(() => {
+        if (!cancelled) setPersistedChapterHasImage(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [book?.id, chapter?.id]);
+
   const charMap = useMemo(() => new Map(characters.map((c) => [c.id, c])), [characters]);
 
   const bookScopedCharacters = useMemo(
@@ -706,9 +726,11 @@ export function ReaderView({
     const chKey = `ch:${chapter.id}`;
     if (autoTriggeredKeysRef.current.has(chKey)) return;
 
-    // A chapter is auto-illustrated only once: saved images or existing queue tasks
-    // mean the chapter has already been handled.
-    if (chapterImagesByPara.size > 0 || chapterTasksByPara.size > 0) {
+    // Wait for the persistent record lookup before deciding whether this chapter
+    // has already generated an image in an earlier session.
+    if (persistedChapterHasImage === null) return;
+    // A chapter is auto-illustrated only once, even if its image was later deleted.
+    if (persistedChapterHasImage || chapterImagesByPara.size > 0 || chapterTasksByPara.size > 0) {
       autoTriggeredKeysRef.current.add(chKey);
       return;
     }
@@ -767,6 +789,7 @@ export function ReaderView({
     readerSettings.autoGenUseAiPrompt,
     chapterImagesByPara,
     chapterTasksByPara,
+    persistedChapterHasImage,
     resolveAutoConfig,
     openaiConfig.promptMode,
     openaiConfig.customStripTags,
