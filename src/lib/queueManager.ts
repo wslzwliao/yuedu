@@ -372,7 +372,7 @@ class ImageQueueManager {
           characters: matchedChars.map((character) =>
             `${character.name}: ${character.appearanceTags}`
           ).join('\n'),
-          style: [scheme.prefixPrompt, scheme.suffixPrompt].filter(Boolean).join(', '),
+          style: scheme.name,
           userWish: userWishText,
           promptMode,
         });
