@@ -49,7 +49,8 @@ import {
 } from '../lib/textEngine';
 import { AuditFilterPanel } from './AuditFilterPanel';
 import { VisualSceneLexiconPanel } from './VisualSceneLexiconPanel';
-import { SystemUpdatePanel } from './SystemUpdatePanel';\nimport { LocalAiPluginPanel } from './LocalAiPluginPanel';
+import { SystemUpdatePanel } from './SystemUpdatePanel';
+import { LocalAiPluginPanel } from './LocalAiPluginPanel';
 import { prepareReaderPromptMessages } from '../lib/auditFilterReaderAdapter';
 import type {
   AspectPreset,
@@ -123,6 +124,7 @@ const SECTION_TABS: Array<{ id: ConfigSection; label: string }> = [
   { id: 'rules', label: '替换净化' },
   { id: 'visual-lexicon', label: '视觉词库' },
   { id: 'audit', label: '审核过滤' },
+  { id: 'local-ai', label: '本地 AI 插件' },
   { id: 'system', label: '系统更新' },
 ];
 
@@ -2512,6 +2514,7 @@ export function ConfigView(props: ConfigViewProps) {
         />
       )}
       {section === 'audit' && <AuditFilterPanel />}
+      {section === 'local-ai' && <LocalAiPluginPanel />}
 
       {/* 7. Local Manual Git Update */}
       {section === 'system' && <SystemUpdatePanel />}
