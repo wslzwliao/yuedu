@@ -3313,7 +3313,7 @@ export function ReaderView({
                         <div className="min-w-0">
                           <span className="text-xs font-medium block">使用 AI 提取提示词</span>
                           <span className="text-[11px] text-[var(--text-muted)] leading-relaxed block mt-0.5">
-                            先由本地规则从人称附近挑出达标片段，再交由当前 AI 预设提炼英文提示词（同步自动更新角色外观与记忆）；关闭则直接用原文生成
+                            先由本地规则从人称附近挑出达标片段，再交由当前提示词模型（云端或本地）提炼英文提示词；关闭则直接用原文生成
                           </span>
                         </div>
                         <input
@@ -3328,7 +3328,7 @@ export function ReaderView({
 
                       <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed p-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)]/70">
                         {readerSettings.autoGenUseAiPrompt
-                          ? '筛选阶段仅用本地规则（达标即停、不再多拼邻段），命中片段后只让 AI 提取该段提示词；未配置或失败时自动兜底直发原文。'
+                          ? '筛选阶段仅用本地规则（达标即停、不再多拼邻段），命中片段后只让当前提示词模型提取该段提示词；未配置或失败时自动兜底直发原文。'
                           : '全部使用本地规则筛选女性人物画面（不调用 AI、零等待、达标即停），命中后按角色卡外貌与画风前后缀直发原文，找不到则跳过。'}
                       </p>
 
