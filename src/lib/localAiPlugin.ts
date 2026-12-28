@@ -13,6 +13,8 @@ export interface LocalAiSettings {
   autoStartLocalServer?: boolean;
   managedModelPath?: string;
   managedPort?: number;
+  gpuLayers?: number;
+  threads?: number;
 }
 
 export interface LocalAiPromptRequest {
@@ -112,31 +114,20 @@ export function parseModelMetadataFromFile(file: { name: string; size: number })
 
 export const LOCAL_AI_MODEL_CATALOG: LocalAiModelCatalogEntry[] = [
   {
-    id: 'minicpm5-1b-q4_k_m',
-    name: 'MiniCPM5-1B',
-    parameters: '1B',
+    id: 'qwen3-1.7b-abliterated-q4_k_m',
+    name: 'Qwen3-1.7B-abliterated',
+    modelId: 'Qwen3-1.7B-abliterated',
+    parameters: '1.7B',
     quantization: 'Q4_K_M',
-    fileSize: '约 656 MB',
-    description: '轻量默认模型，适合快速处理。',
-    downloadUrl: 'https://huggingface.co/openbmb/MiniCPM5-1B-GGUF/resolve/main/MiniCPM5-1B-Q4_K_M.gguf',
-    repositoryUrl: 'https://huggingface.co/openbmb/MiniCPM5-1B-GGUF',
+    fileSize: '约 1.11 GB',
+    fileName: 'Qwen3-1.7B-abliterated-Q4_K_M.gguf',
+    description: '适合手机端的轻量去限制版，中文理解与出词速度均衡。',
+    downloadUrl: 'https://huggingface.co/bartowski/mlabonne_Qwen3-1.7B-abliterated-GGUF/resolve/main/Qwen3-1.7B-abliterated-Q4_K_M.gguf',
+    repositoryUrl: 'https://huggingface.co/bartowski/mlabonne_Qwen3-1.7B-abliterated-GGUF',
     format: 'GGUF',
     fit: 'light',
     isDefault: true,
-    caveat: '下载后请加载到 llama.cpp、Ollama 或 LM Studio，再通过 OpenAI 兼容本地接口接入。',
-  },
-  {
-    id: 'qwen3-4b-q5_k_m',
-    name: 'Qwen3-4B',
-    parameters: '4B',
-    quantization: 'Q5_K_M',
-    fileSize: '约 2.69 GB',
-    description: '高质量模型，适合性能较好的电脑。',
-    downloadUrl: 'https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q5_K_M.gguf',
-    repositoryUrl: 'https://huggingface.co/Qwen/Qwen3-4B-GGUF',
-    format: 'GGUF',
-    fit: 'standard',
-    caveat: '体积较大，建议具备较充足内存或显存的电脑使用；通过 OpenAI 兼容本地接口接入。',
+    caveat: '基于 mlabonne 去拒答权重，移除了默认拒答机制，请结合自身使用场景自行评估。',
   },
 ];
 
@@ -145,9 +136,11 @@ export const DEFAULT_LOCAL_AI_SETTINGS: LocalAiSettings = {
   runtime: 'llama.cpp',
   baseUrl: 'http://127.0.0.1:8080/v1',
   apiKey: '',
-  model: 'MiniCPM5-1B',
+  model: 'Qwen3-1.7B-abliterated',
   temperature: 0.35,
   maxTokens: 900,
+  gpuLayers: 0,
+  threads: 0,
 };
 
 function endpoint(baseUrl: string, suffix: string): string {

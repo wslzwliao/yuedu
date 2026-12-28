@@ -100,6 +100,19 @@ export default function App() {
     replacement: string;
     bookId: string;
   } | null>(null);
+  const [notice, setNotice] = useState('');
+  const noticeTimerRef = useRef<number | null>(null);
+
+  const showNotice = useCallback((message: string) => {
+    setNotice(message);
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+    }
+    noticeTimerRef.current = window.setTimeout(() => {
+      setNotice('');
+      noticeTimerRef.current = null;
+    }, 2800);
+  }, []);
 
   const endpointsRef = useRef(endpoints);
   endpointsRef.current = endpoints;
@@ -116,6 +129,14 @@ export default function App() {
     if (readerSettings.uiDark) root.classList.add('dark');
     else root.classList.remove('dark');
   }, [readerSettings.uiDark]);
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current !== null) {
+        window.clearTimeout(noticeTimerRef.current);
+      }
+    };
+  }, []);
 
   // Recover only runs left active by a previous app session.
   useEffect(() => {
@@ -311,13 +332,82 @@ export default function App() {
     void saveKV('activeEndpointId', id);
   };
 
-  const handleRegenerateFromLightbox = (ill: Illustration, edits: LightboxRegeneratePayload) => {
-    const scheme = schemes.find((s) => s.name === ill.recipe.schemeName) || schemes[0];
+  const handleRegenerateFromLightbox = async (ill: Illustration, edits: LightboxRegeneratePayload) => {
+    const scheme =
+      schemes.find((s) => s.name === ill.recipe.schemeName) ||
+      schemes.find((s) => s.id === activeSchemeId) ||
+      schemes[0];
     const ep =
+      endpoints.find((e) => e.id === ill.recipe.endpointId && e.enabled) ||
       endpoints.find((e) => e.name === ill.recipe.endpointName && e.enabled) ||
       endpoints.find((e) => e.id === activeEndpointId && e.enabled) ||
+      endpoints.find((e) => e.enabled) ||
       endpoints[0];
-    if (!ep) return;
+    if (!ep) {
+      showNotice('未找到可用的生图接入点，请先在配置中添加');
+      return;
+    }
+
+    if (edits.mode === 'thinking') {
+      const book = books.find((b) => b.id === ill.bookId);
+      let chapter: Chapter | undefined;
+      if (book) {
+        if (activeBookId === book.id) {
+          chapter =
+            activeChapters.find((c) => c.id === ill.chapterId) ||
+            activeChapters.find((c) => c.index === ill.chapterIndex);
+        } else {
+          const chs = await getChaptersByBook(book.id);
+          chapter =
+            chs.find((c) => c.id === ill.chapterId) ||
+            chs.find((c) => c.index === ill.chapterIndex);
+        }
+      }
+      const fallbackText = edits.rawSelection || ill.recipe.rawSelection || edits.positivePrompt;
+      const now = Date.now();
+      const effectiveBook: Book = book || {
+        id: ill.bookId,
+        title: '未知书籍',
+        author: '',
+        format: 'txt',
+        chapterCount: 1,
+        totalChars: fallbackText.length,
+        createdAt: now,
+        lastReadAt: now,
+        progress: { chapterIndex: ill.chapterIndex, paragraphIndex: ill.paragraphIndex },
+        conversionMode: 'none',
+      };
+      const effectiveChapter: Chapter = chapter || {
+        id: ill.chapterId,
+        bookId: ill.bookId,
+        index: ill.chapterIndex,
+        title: ill.chapterTitle,
+        paragraphs: [fallbackText],
+      };
+      const preset =
+        presets.find((p) => p.name === ill.recipe.presetName) ||
+        presets.find((p) => p.id === (book?.defaultPresetId || activePresetId)) ||
+        presets[0];
+      imageQueue.enqueueFromSelection({
+        book: effectiveBook,
+        chapter: effectiveChapter,
+        paragraphIndex: Math.min(
+          Math.max(0, ill.paragraphIndex),
+          Math.max(0, effectiveChapter.paragraphs.length - 1)
+        ),
+        selectedText: fallbackText,
+        userWish: edits.userWish,
+        preset,
+        scheme,
+        endpoint: ep,
+        characters,
+        replaceRules,
+        fallbackContextSnippet: ill.recipe.contextSnippet,
+      });
+      showNotice('已提交智能重绘（重写提示词后自动出图）');
+      return;
+    }
+
     imageQueue.enqueue({
       bookId: ill.bookId,
       chapterId: ill.chapterId,
@@ -346,6 +436,7 @@ export default function App() {
       presetName: ill.recipe.presetName,
       ...(edits.userWish ? { userWish: edits.userWish } : {}),
     });
+    showNotice('已加入队列原词重绘');
   };
 
   const handleJumpFromLightbox = async (ill: Illustration) => {
@@ -626,8 +717,10 @@ export default function App() {
             characters={characters}
             schemes={schemes}
             bookTitle={lightboxBookTitle}
+            openaiConfig={openaiConfig}
+            hasCloudAi={Boolean(openaiConfig.baseUrl.trim() && openaiConfig.model.trim())}
             onClose={() => setLightboxIll(null)}
-            onRegenerate={handleRegenerateFromLightbox}
+            onRegenerate={(ill, edits) => void handleRegenerateFromLightbox(ill, edits)}
             onJumpToParagraph={(ill) => void handleJumpFromLightbox(ill)}
             onSetAsCover={(ill) => handleUpdateBook(ill.bookId, { coverDataUrl: ill.imageDataUrl })}
             onDelete={(id) => void handleDeleteIllustration(id)}
@@ -705,6 +798,12 @@ export default function App() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {notice && (
+        <div className="fixed left-1/2 -translate-x-1/2 bottom-20 lg:bottom-8 z-50 px-4 py-2 rounded-full bg-[var(--text-primary)] text-[var(--bg-canvas)] text-xs font-medium shadow-lg pointer-events-none whitespace-nowrap">
+          {notice}
         </div>
       )}
     </div>

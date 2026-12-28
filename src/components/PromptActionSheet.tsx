@@ -31,6 +31,7 @@ import {
 import { loadCharacterMemory, loadKV, saveCharacterMemory } from '../lib/db';
 import { upsertCharacterMemory } from '../lib/characterMemory';
 import { buildDirectRawPrompt } from '../lib/directRawPrompt';
+import { translateRawTextForPrompt } from '../lib/translator';
 import { localAiPlugin, type LocalAiSettings } from '../lib/localAiPlugin';
 import { createRunRecord, finishRunRecord, loadRunHistory, saveRunHistory } from '../lib/runHistory';
 
@@ -249,7 +250,15 @@ export function PromptActionSheet({
       setPositivePrompt(direct.bodyPrompt);
       setNegativePrompt(direct.negativePrompt || matchedScheme.negativePrompt || '');
       setCharCaptions([]);
-      setError('已按选中段原文填入，可直接修改内容后加入队列生图。');
+      setError('已按选中段原文填入，正在尝试自动译成英文…');
+      void translateRawTextForPrompt(direct.bodyPrompt, openaiConfig).then((translated) => {
+        if (translated.translated) {
+          setPositivePrompt((prev) => (prev === direct.bodyPrompt ? translated.text : prev));
+          setError('已按选中段原文自动译成英文并填入，可直接修改后加入队列生图。');
+        } else {
+          setError('已按选中段原文填入，可直接修改后加入队列生图。');
+        }
+      });
     }
     setReadyTargetKey(targetKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -403,18 +412,23 @@ export function PromptActionSheet({
           femaleFocus: false,
           userWish: userWish.trim(),
         });
-        setPositivePrompt(direct.bodyPrompt);
+        const translated = await translateRawTextForPrompt(direct.bodyPrompt, openaiConfig);
+        setPositivePrompt(translated.text);
         const fallbackNeg = negativePrompt.trim() || direct.negativePrompt;
         setNegativePrompt(fallbackNeg);
         setCharCaptions([]);
         setLastExtractedSignature(currentSourceSignature);
         setError(
           !openaiConfig.baseUrl.trim() || !openaiConfig.model.trim()
-            ? '未配置 AI 提炼接口，已自动填入选中段原文，可修改后直接生图'
-            : '当前无可用提示词预设，已自动填入选中段原文，可修改后直接生图'
+            ? translated.translated
+              ? '未配置 AI 提炼接口，已将选中段原文自动译成英文并填入提示词框，可修改后直接生图'
+              : '未配置 AI 提炼接口，已自动填入选中段原文，可修改后直接生图'
+            : translated.translated
+              ? '当前无可用提示词预设，已将选中段原文自动译成英文并填入提示词框，可修改后直接生图'
+              : '当前无可用提示词预设，已自动填入选中段原文，可修改后直接生图'
         );
         if (autoEnqueueAfter) {
-          enqueueNow(direct.bodyPrompt, fallbackNeg, undefined, []);
+          enqueueNow(translated.text, fallbackNeg, undefined, []);
         }
         return;
       }
@@ -597,14 +611,19 @@ export function PromptActionSheet({
           femaleFocus: false,
           userWish: userWish.trim(),
         });
-        setPositivePrompt(direct.bodyPrompt);
+        const translated = await translateRawTextForPrompt(direct.bodyPrompt, openaiConfig);
+        setPositivePrompt(translated.text);
         const fallbackNeg = negativePrompt.trim() || direct.negativePrompt;
         setNegativePrompt(fallbackNeg);
         setCharCaptions([]);
         setLastExtractedSignature(currentSourceSignature);
-        setError(`AI 提炼失败（${message}），已自动填入选中段原文，可修改后直接生图`);
+        setError(
+          translated.translated
+            ? `AI 提炼失败（${message}），已自动将原文译成英文并填入提示词框，可修改后直接生图`
+            : `AI 提炼失败（${message}），已自动填入选中段原文，可修改后直接生图`
+        );
         if (autoEnqueueAfter) {
-          enqueueNow(direct.bodyPrompt, fallbackNeg, undefined, []);
+          enqueueNow(translated.text, fallbackNeg, undefined, []);
         }
       } else {
         setError(message);
@@ -641,7 +660,7 @@ export function PromptActionSheet({
   ]);
 
   const handleFillDirectRaw = useCallback(
-    (autoEnqueueAfter = false) => {
+    async (autoEnqueueAfter = false) => {
       if (!activeScheme) {
         setError('请先在配置中添加画风方案');
         return;
@@ -650,27 +669,37 @@ export function PromptActionSheet({
         setError('当前选中的正文为空');
         return;
       }
-      const direct = buildDirectRawPrompt({
-        rawText: rawSelection,
-        matchedChars: chosenCharacters,
-        scheme: activeScheme,
-        promptMode,
-        femaleFocus: false,
-        userWish: userWish.trim(),
-      });
-      setPositivePrompt(direct.bodyPrompt);
-      const nextNeg = negativePrompt.trim() || direct.negativePrompt;
-      setNegativePrompt(nextNeg);
-      setCharCaptions([]);
-      setLastExtractedSignature(currentSourceSignature);
-      setThinking('');
-      setError(
-        direct.truncated
-          ? '已填入原文（已按接口上限智能截断至完整句），可自由修改后生成。'
-          : '已填入选中段原文与角色卡外貌，可自由修改后生成。'
-      );
-      if (autoEnqueueAfter) {
-        enqueueNow(direct.bodyPrompt, nextNeg, undefined, []);
+      setLlmLoading(true);
+      try {
+        const direct = buildDirectRawPrompt({
+          rawText: rawSelection,
+          matchedChars: chosenCharacters,
+          scheme: activeScheme,
+          promptMode,
+          femaleFocus: false,
+          userWish: userWish.trim(),
+        });
+        const translated = await translateRawTextForPrompt(direct.bodyPrompt, openaiConfig);
+        setPositivePrompt(translated.text);
+        const nextNeg = negativePrompt.trim() || direct.negativePrompt;
+        setNegativePrompt(nextNeg);
+        setCharCaptions([]);
+        setLastExtractedSignature(currentSourceSignature);
+        setThinking('');
+        setError(
+          translated.translated
+            ? direct.truncated
+              ? '已将原文自动译成英文填入（已按上限截断至完整句），可自由修改后生成。'
+              : '已将选中段原文自动译成英文并填入，可自由修改后生成。'
+            : direct.truncated
+              ? '已填入原文（已按接口上限智能截断至完整句），可自由修改后生成。'
+              : '已填入选中段原文与角色卡外貌，可自由修改后生成。'
+        );
+        if (autoEnqueueAfter) {
+          enqueueNow(translated.text, nextNeg, undefined, []);
+        }
+      } finally {
+        setLlmLoading(false);
       }
     },
     [
@@ -682,6 +711,7 @@ export function PromptActionSheet({
       negativePrompt,
       currentSourceSignature,
       enqueueNow,
+      openaiConfig,
     ]
   );
 
@@ -834,7 +864,7 @@ export function PromptActionSheet({
 
               <button
                 type="button"
-                onClick={() => handleFillDirectRaw(false)}
+                onClick={() => void handleFillDirectRaw(false)}
                 disabled={llmLoading}
                 className="h-11 px-3.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)] text-sm font-medium transition-colors whitespace-nowrap disabled:opacity-60"
               >
@@ -1040,7 +1070,7 @@ export function PromptActionSheet({
             <button
               type="button"
               disabled={llmLoading}
-              onClick={() => handleFillDirectRaw(true)}
+              onClick={() => void handleFillDirectRaw(true)}
               className="flex-1 h-12 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-medium transition-colors disabled:opacity-60"
             >
               直发原文并生图

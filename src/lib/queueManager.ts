@@ -33,6 +33,7 @@ import {
 import { applyOutputReplaceRules, stripCustomXmlTags, transformNovelText } from './textEngine';
 import { prepareReaderPromptMessages } from './auditFilterReaderAdapter';
 import { buildDirectRawPrompt } from './directRawPrompt';
+import { translateRawTextForPrompt } from './translator';
 
 type Listener = (tasks: QueueTask[], newIllustration?: Illustration) => void;
 
@@ -47,6 +48,7 @@ export interface BackgroundExtractInput {
   endpoint?: ImageEndpoint;
   characters: CharacterCard[];
   replaceRules: ReplaceRule[];
+  fallbackContextSnippet?: string;
 }
 
 function reportClientLog(payload: {
@@ -180,6 +182,9 @@ class ImageQueueManager {
       height: defaultDims.height,
       noiseSchedule: scheme?.noiseSchedule || 'karras',
       rawSelection,
+      ...(input.fallbackContextSnippet?.trim()
+        ? { contextSnippet: input.fallbackContextSnippet.trim() }
+        : {}),
       promptMode: initialMode,
       presetName: preset?.name,
       ...(input.userWish?.trim() ? { userWish: input.userWish.trim() } : {}),
@@ -241,11 +246,12 @@ class ImageQueueManager {
           femaleFocus: false,
           userWish: (input.userWish || task.userWish || '').trim(),
         });
+        const translatedPos = await translateRawTextForPrompt(direct.positivePrompt, cloudConfig);
         const dims = resolveDimensions(scheme);
         task.endpointId = endpoint.id;
         task.endpointName = endpoint.name;
         task.characterIds = direct.matchedChars.map((c) => c.id);
-        task.positivePrompt = direct.positivePrompt;
+        task.positivePrompt = translatedPos.text;
         task.negativePrompt = direct.negativePrompt;
         task.schemeName = scheme.name;
         task.model = scheme.model;
@@ -256,7 +262,9 @@ class ImageQueueManager {
         task.height = dims.height;
         task.noiseSchedule = scheme.noiseSchedule;
         task.promptMode = promptMode;
-        task.presetName = missingLlm ? '原文直发（未配LLM）' : '原文直发（无预设）';
+        task.presetName = missingLlm
+          ? translatedPos.translated ? '原文直发（已自动译英 · 未配LLM）' : '原文直发（未配LLM）'
+          : translatedPos.translated ? '原文直发（已自动译英 · 无预设）' : '原文直发（无预设）';
         task.error = undefined;
         task.status = 'queued';
         this.extractInputs.delete(task.id);
@@ -341,7 +349,9 @@ class ImageQueueManager {
         afterLines.push(t);
         usedAfter += t.length;
       }
-      const contextSnippet = [...beforeLines, ...afterLines].join('\n');
+      const contextSnippet =
+        [...beforeLines, ...afterLines].join('\n') ||
+        (input.fallbackContextSnippet || task.contextSnippet || '').trim();
 
       const latestCharacters = this.charactersProvider();
       const activeCharacters = latestCharacters.length > 0 ? latestCharacters : characters;
@@ -607,11 +617,12 @@ class ImageQueueManager {
           femaleFocus: false,
           userWish: (input.userWish || task.userWish || '').trim(),
         });
+        const translatedPos = await translateRawTextForPrompt(direct.positivePrompt, cloudConfig);
         const dims = resolveDimensions(scheme);
         task.endpointId = endpoint.id;
         task.endpointName = endpoint.name;
         task.characterIds = direct.matchedChars.map((c) => c.id);
-        task.positivePrompt = direct.positivePrompt;
+        task.positivePrompt = translatedPos.text;
         task.negativePrompt = direct.negativePrompt;
         task.charCaptions = undefined;
         task.schemeName = scheme.name;
@@ -623,7 +634,7 @@ class ImageQueueManager {
         task.height = dims.height;
         task.noiseSchedule = scheme.noiseSchedule;
         task.promptMode = promptMode;
-        task.presetName = '原文直发（提炼失败兜底）';
+        task.presetName = translatedPos.translated ? '原文直发（已自动译英 · 提炼兜底）' : '原文直发（提炼失败兜底）';
         task.error = undefined;
         task.status = 'queued';
         this.extractInputs.delete(task.id);

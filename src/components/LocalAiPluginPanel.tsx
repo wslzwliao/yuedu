@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, CheckCircle2, Download, ExternalLink, Eye, EyeOff, Play, Plus, RefreshCw, Save, Server, Square, Trash2, Upload, Wifi, X } from 'lucide-react';
+import { Check, CheckCircle2, Download, ExternalLink, Eye, EyeOff, Languages, Play, Plus, RefreshCw, Save, Server, Square, Trash2, Upload, Wifi, X } from 'lucide-react';
 import {
   CUSTOM_LOCAL_MODELS_KV_KEY,
   DEFAULT_LOCAL_AI_SETTINGS,
@@ -10,6 +10,12 @@ import {
   type LocalAiModelCatalogEntry,
   type LocalAiSettings,
 } from '../lib/localAiPlugin';
+import {
+  DEFAULT_TRANSLATOR_SETTINGS,
+  TRANSLATOR_SETTINGS_KV_KEY,
+  type TranslatorBackend,
+  type TranslatorSettings,
+} from '../lib/translator';
 import { loadKV, saveKV } from '../lib/db';
 
 interface CustomModelDraft {
@@ -52,6 +58,9 @@ export function LocalAiPluginPanel() {
   const [serverBusy, setServerBusy] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [uploadLabel, setUploadLabel] = useState('');
+  const [translatorSettings, setTranslatorSettings] = useState<TranslatorSettings>(DEFAULT_TRANSLATOR_SETTINGS);
+  const [translatorMsg, setTranslatorMsg] = useState('');
+  const [translatorBusy, setTranslatorBusy] = useState(false);
   const [serverStatus, setServerStatus] = useState<{
     available: boolean;
     reason?: string;
@@ -59,10 +68,14 @@ export function LocalAiPluginPanel() {
     binaryPath?: string;
     modelDir?: string;
     models?: Array<{ name: string; path: string; sizeBytes: number }>;
+    gpuSupported?: boolean;
+    gpuDevices?: string[];
     running?: boolean;
     state?: 'stopped' | 'starting' | 'running' | 'error';
     activeModel?: string;
     activePort?: number;
+    activeGpuLayers?: number;
+    activeThreads?: number;
     lastError?: string;
   } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -84,11 +97,13 @@ export function LocalAiPluginPanel() {
     Promise.all([
       loadKV<Partial<LocalAiSettings>>('localAiSettings'),
       loadKV<LocalAiModelCatalogEntry[]>(CUSTOM_LOCAL_MODELS_KV_KEY),
-    ]).then(([saved, savedCustom]) => {
+      loadKV<Partial<TranslatorSettings>>(TRANSLATOR_SETTINGS_KV_KEY),
+    ]).then(([saved, savedCustom, savedTranslator]) => {
       if (!alive) return;
       const merged = { ...DEFAULT_LOCAL_AI_SETTINGS, ...(saved || {}) };
       setSettings(merged);
       setCustomModels(Array.isArray(savedCustom) ? savedCustom : []);
+      setTranslatorSettings({ ...DEFAULT_TRANSLATOR_SETTINGS, ...(savedTranslator || {}) });
       setLoaded(true);
     });
     void refreshServerStatus();
@@ -112,23 +127,34 @@ export function LocalAiPluginPanel() {
       setMessage('请先在模型目录中放入 .gguf 文件并选择要启动的模型');
       return;
     }
+    const gpuLayers = Math.max(0, Math.min(999, Math.trunc(Number(targetSettings.gpuLayers) || 0)));
+    const threads = Math.max(0, Math.min(32, Math.trunc(Number(targetSettings.threads) || 0)));
     setServerBusy(true);
     try {
       const res = await fetch('/api/system/local-ai/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ modelPath, port, contextSize: 4096 }),
+        body: JSON.stringify({ modelPath, port, contextSize: 4096, gpuLayers, threads }),
       });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || '启动本地服务失败');
       const nextUrl = data.baseUrl || `http://127.0.0.1:${port}/v1`;
-      const updated = { ...targetSettings, baseUrl: nextUrl, managedModelPath: modelPath, managedPort: port };
+      const updated = {
+        ...targetSettings,
+        baseUrl: nextUrl,
+        managedModelPath: modelPath,
+        managedPort: port,
+        gpuLayers,
+        threads,
+      };
       setSettings(updated);
       await saveKV('localAiSettings', updated);
       await refreshServerStatus();
+      const accelHint = gpuLayers > 0 ? ` · GPU -ngl ${gpuLayers}` : ' · 纯 CPU';
+      const threadHint = threads > 0 ? ` · ${threads} 线程` : '';
       setMessage(
         data.state === 'running'
-          ? `本地模型服务已启动：${data.activeModel || ''}`
+          ? `本地模型服务已启动：${data.activeModel || ''}${accelHint}${threadHint}`
           : '本地模型服务正在加载，请稍候…'
       );
     } catch (error) {
@@ -181,6 +207,18 @@ export function LocalAiPluginPanel() {
       setMessage(error instanceof Error ? error.message : '保存失败');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const saveTranslator = async () => {
+    setTranslatorBusy(true);
+    try {
+      await saveKV(TRANSLATOR_SETTINGS_KV_KEY, translatorSettings);
+      setTranslatorMsg('翻译接口设置已保存');
+    } catch (error) {
+      setTranslatorMsg(error instanceof Error ? error.message : '保存失败');
+    } finally {
+      setTranslatorBusy(false);
     }
   };
 
@@ -409,7 +447,7 @@ export function LocalAiPluginPanel() {
           </label>
           <label className="block space-y-1">
             <span className="text-xs text-[var(--text-secondary)]">模型名称（服务端模型 ID）</span>
-            <input value={settings.model} onChange={(e) => update({ model: e.target.value })} placeholder="例如：MiniCPM5-1B" className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm" />
+            <input value={settings.model} onChange={(e) => update({ model: e.target.value })} placeholder="例如：Qwen3-1.7B-abliterated" className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm" />
           </label>
         </div>
         <label className="block space-y-1">
@@ -529,6 +567,79 @@ export function LocalAiPluginPanel() {
                   />
                 </label>
               </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 border-t border-[var(--border-hairline)]">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-[var(--text-muted)]">GPU 加速层数（-ngl）</span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => update({ gpuLayers: 0 })}
+                        className={`px-1.5 py-0.5 rounded text-[10px] border ${
+                          (settings.gpuLayers || 0) === 0
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                            : 'border-[var(--border-hairline)] text-[var(--text-muted)]'
+                        }`}
+                      >
+                        纯 CPU
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => update({ gpuLayers: 99 })}
+                        className={`px-1.5 py-0.5 rounded text-[10px] border ${
+                          (settings.gpuLayers || 0) === 99
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                            : 'border-[var(--border-hairline)] text-[var(--text-muted)]'
+                        }`}
+                      >
+                        全 GPU (99)
+                      </button>
+                    </div>
+                  </div>
+                  <input
+                    type="number"
+                    min={0}
+                    max={999}
+                    value={settings.gpuLayers ?? 0}
+                    onChange={(e) => {
+                      const n = Math.trunc(Number(e.target.value));
+                      update({ gpuLayers: Number.isFinite(n) ? Math.max(0, Math.min(999, n)) : 0 });
+                    }}
+                    className="w-full h-9 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs font-mono-tabular"
+                  />
+                  <p className="text-[10px] text-[var(--text-muted)] leading-relaxed">
+                    {serverStatus.gpuSupported && serverStatus.gpuDevices?.length
+                      ? `检测到 GPU 设备：${serverStatus.gpuDevices.join(' / ')}`
+                      : '未检测到 GPU 后端（当前 llama-server 为纯 CPU 版，填 >0 仍需重新编译 Vulkan/CUDA/OpenCL）。'}
+                  </p>
+                </div>
+
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-[var(--text-muted)]">CPU 线程数（-t，0 为自动）</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={32}
+                    value={settings.threads ?? 0}
+                    onChange={(e) => {
+                      const n = Math.trunc(Number(e.target.value));
+                      update({ threads: Number.isFinite(n) ? Math.max(0, Math.min(32, n)) : 0 });
+                    }}
+                    className="w-full h-9 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs font-mono-tabular"
+                  />
+                  <span className="text-[10px] text-[var(--text-muted)] block leading-relaxed">
+                    手机端（如骁龙 8 Gen 3）通常填 4–6 线程更稳，避免小核拖慢。
+                  </span>
+                </label>
+              </div>
+
+              {serverStatus.running && (
+                <p className="text-[11px] text-[var(--text-secondary)]">
+                  当前运行参数：{(serverStatus.activeGpuLayers || 0) > 0 ? `GPU -ngl ${serverStatus.activeGpuLayers}` : '纯 CPU'}
+                  {(serverStatus.activeThreads || 0) > 0 ? ` · ${serverStatus.activeThreads} 线程` : ' · 自动线程'}
+                </p>
+              )}
 
               {serverStatus.lastError && (
                 <p className="text-[11px] text-[var(--danger)] break-all">{serverStatus.lastError}</p>
@@ -826,9 +937,105 @@ export function LocalAiPluginPanel() {
         </div>
       </section>
 
+      <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 sm:p-5 space-y-3.5">
+        <div className="flex items-start gap-3">
+          <div className="w-9 h-9 shrink-0 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center">
+            <Languages className="w-4 h-4" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <h2 className="text-base font-semibold">自动翻译与提示词翻译</h2>
+            <p className="text-xs text-[var(--text-secondary)] mt-0.5 leading-relaxed">
+              默认不走任何大模型（无需 API Key、不占本地模型）：仅在 AI 提炼失败/未配置转用原文，或点击“填入正面词 / 用原文填充”时先把原文自动译成英文再填入提示词框；已在提示词框里修改过的内容不会被自动翻译。
+            </p>
+          </div>
+        </div>
+
+        <label className="flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer">
+          <input
+            type="checkbox"
+            checked={translatorSettings.autoTranslate !== false}
+            onChange={(e) =>
+              setTranslatorSettings((prev) => ({
+                ...prev,
+                autoTranslate: e.target.checked,
+              }))
+            }
+            className="w-4 h-4 accent-[var(--accent)] shrink-0"
+          />
+          <span>转用原文填入提示词框时自动译成英文（不改已编辑的提示词）</span>
+        </label>
+
+        <label className="block space-y-1">
+          <span className="text-xs text-[var(--text-secondary)]">翻译方式</span>
+          <select
+            value={translatorSettings.backend}
+            onChange={(e) =>
+              setTranslatorSettings((prev) => ({
+                ...prev,
+                backend: e.target.value as TranslatorBackend,
+              }))
+            }
+            className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
+          >
+            <option value="free-web">免模型在线翻译（默认，不走大模型，失败自动回退离线词典）</option>
+            <option value="offline-dict">纯离线词典翻译（零联网、零模型，常用画面词即时转换）</option>
+            <option value="libretranslate">独立本地翻译服务（LibreTranslate / Argos 兼容）</option>
+            <option value="cloud">云端 AI 翻译（可选，复用主配置云端接口）</option>
+            <option value="local-ai">本地大模型翻译（可选，复用本页 llama-server）</option>
+          </select>
+        </label>
+
+        {translatorSettings.backend === 'libretranslate' && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="block space-y-1">
+              <span className="text-xs text-[var(--text-secondary)]">翻译服务地址（POST /translate）</span>
+              <input
+                value={translatorSettings.libreTranslateUrl}
+                onChange={(e) =>
+                  setTranslatorSettings((prev) => ({ ...prev, libreTranslateUrl: e.target.value }))
+                }
+                placeholder="http://127.0.0.1:5000/translate"
+                className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-xs text-[var(--text-secondary)]">API Key（可选）</span>
+              <input
+                type="password"
+                value={translatorSettings.libreTranslateApiKey}
+                onChange={(e) =>
+                  setTranslatorSettings((prev) => ({ ...prev, libreTranslateApiKey: e.target.value }))
+                }
+                placeholder="无密码可留空"
+                autoComplete="off"
+                className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular"
+              />
+            </label>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void saveTranslator()}
+            disabled={translatorBusy}
+            className="min-h-[38px] sm:h-9 px-3.5 rounded-lg bg-[var(--accent)] text-white text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <Save className="w-3.5 h-3.5" />
+            <span>保存翻译设置</span>
+          </button>
+          {translatorMsg && (
+            <span className="text-xs text-[var(--text-secondary)] inline-flex items-center gap-1">
+              <CheckCircle2 className="w-3.5 h-3.5 text-[var(--accent)]" />
+              {translatorMsg}
+            </span>
+          )}
+        </div>
+      </section>
+
       <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 space-y-2">
         <h2 className="text-sm font-semibold">当前接口范围与 Android 说明</h2>
-        <p className="text-xs text-[var(--text-secondary)] leading-relaxed">在本地电脑或 Termux（开启 ALLOW_LOCAL_PROXY=true 并编译好 llama-server）访问时，「导入本地文件」会直接流式导入 GGUF 文件到本机模型目录并绑定；开启“使用本地模型替代云端提示词模型”开关即可自动启动 llama-server，关闭即自动停止并切回云端。若在云端预览网址打开，导入只会登记模型信息，无法在浏览器内直接运行 GGUF 权重。</p>
+        <p className="text-xs text-[var(--text-secondary)] leading-relaxed">在本地电脑或 Termux（开启 ALLOW_LOCAL_PROXY=true 并编译好 llama-server）访问时，「导入本地文件」会直接流式导入 GGUF 文件到本机模型目录并绑定；开启“使用本地模型替代云端提示词模型”开关即可自动启动 llama-server（支持 -ngl GPU 卸载与 -t 线程数），关闭即自动停止并切回云端。若在云端预览网址打开，导入只会登记模型信息，无法在浏览器内直接运行 GGUF 权重。</p>
       </section>
     </div>
   );

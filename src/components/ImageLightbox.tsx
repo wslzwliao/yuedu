@@ -5,14 +5,23 @@ import {
   Copy,
   Download,
   FileText,
+  Languages,
+  Loader2,
   RefreshCw,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
-import type { CharacterCard, CharCaptionItem, Illustration, ImageScheme } from '../types';
+import type { CharacterCard, CharCaptionItem, Illustration, ImageScheme, OpenAiConfig } from '../types';
 import { buildDirectRawPrompt } from '../lib/directRawPrompt';
+import { loadKV } from '../lib/db';
+import type { LocalAiSettings } from '../lib/localAiPlugin';
+import { hasChineseChars, translatePromptText, translateRawTextForPrompt } from '../lib/translator';
+
+export type LightboxRegenerateMode = 'direct' | 'thinking';
 
 export interface LightboxRegeneratePayload {
+  mode: LightboxRegenerateMode;
   positivePrompt: string;
   negativePrompt: string;
   rawSelection: string;
@@ -25,6 +34,8 @@ interface ImageLightboxProps {
   characters: CharacterCard[];
   schemes: ImageScheme[];
   bookTitle?: string;
+  openaiConfig?: OpenAiConfig;
+  hasCloudAi?: boolean;
   onClose: () => void;
   onRegenerate: (ill: Illustration, edits: LightboxRegeneratePayload) => void;
   onJumpToParagraph: (ill: Illustration) => void;
@@ -37,6 +48,8 @@ export function ImageLightbox({
   characters,
   schemes,
   bookTitle,
+  openaiConfig,
+  hasCloudAi = false,
   onClose,
   onRegenerate,
   onJumpToParagraph,
@@ -52,6 +65,9 @@ export function ImageLightbox({
   const [negativePrompt, setNegativePrompt] = useState('');
   const [charCaptions, setCharCaptions] = useState<CharCaptionItem[]>([]);
   const [inlineNotice, setInlineNotice] = useState('');
+  const [localAiEnabled, setLocalAiEnabled] = useState(false);
+  const [translatingField, setTranslatingField] = useState<'positive' | 'negative' | null>(null);
+  const [fillingRaw, setFillingRaw] = useState(false);
 
   useEffect(() => {
     setCopied(false);
@@ -68,6 +84,13 @@ export function ImageLightbox({
         ? illustration.recipe.charCaptions.map((slot) => ({ ...slot }))
         : []
     );
+    let alive = true;
+    void loadKV<LocalAiSettings>('localAiSettings').then((settings) => {
+      if (alive) setLocalAiEnabled(Boolean(settings?.enabled));
+    });
+    return () => {
+      alive = false;
+    };
   }, [illustration]);
 
   useEffect(() => {
@@ -106,46 +129,57 @@ export function ImageLightbox({
     }
   };
 
-  const handleFillFromRaw = () => {
+  const handleFillFromRaw = async () => {
     const text = rawSelection.trim();
     if (!text) {
       setInlineNotice('原文为空，无法填入');
       return;
     }
-    if (!activeScheme) {
-      setPositivePrompt(text);
+    setFillingRaw(true);
+    setInlineNotice('');
+    try {
+      if (!activeScheme) {
+        const translated = await translateRawTextForPrompt(text, openaiConfig);
+        setPositivePrompt(translated.text);
+        setCharCaptions([]);
+        setInlineNotice(
+          translated.translated
+            ? '已将原文自动译成英文并填入正面提示词'
+            : '已将原文填入正面提示词'
+        );
+        return;
+      }
+      const matchedCards = characters.filter((c) => illustration.characterIds.includes(c.id));
+      const direct = buildDirectRawPrompt({
+        rawText: text,
+        matchedChars: matchedCards,
+        scheme: activeScheme,
+        promptMode: recipe.promptMode,
+        femaleFocus: false,
+        userWish: userWish.trim(),
+      });
+      const translated = await translateRawTextForPrompt(direct.positivePrompt, openaiConfig);
+      setPositivePrompt(translated.text);
+      if (!negativePrompt.trim() && direct.negativePrompt) {
+        setNegativePrompt(direct.negativePrompt);
+      }
       setCharCaptions([]);
-      setInlineNotice('已将原文填入正面提示词');
-      return;
+      setInlineNotice(
+        translated.translated
+          ? direct.truncated
+            ? '已将原文自动译成英文填入（智能截断至完整句），可直接修改后原词重绘'
+            : '已将原文自动译成英文并关联角色外貌，可直接修改后原词重绘'
+          : direct.truncated
+            ? '已填入原文（已智能截断至完整句），可直接修改后重绘'
+            : '已填入原文与关联角色外貌，可直接修改后重绘'
+      );
+    } finally {
+      setFillingRaw(false);
     }
-    const matchedCards = characters.filter((c) => illustration.characterIds.includes(c.id));
-    const direct = buildDirectRawPrompt({
-      rawText: text,
-      matchedChars: matchedCards,
-      scheme: activeScheme,
-      promptMode: recipe.promptMode,
-      femaleFocus: false,
-      userWish: userWish.trim(),
-    });
-    setPositivePrompt(direct.positivePrompt);
-    if (!negativePrompt.trim() && direct.negativePrompt) {
-      setNegativePrompt(direct.negativePrompt);
-    }
-    setCharCaptions([]);
-    setInlineNotice(
-      direct.truncated
-        ? '已填入原文（已智能截断至完整句），可直接修改后重绘'
-        : '已填入原文与关联角色外貌，可直接修改后重绘'
-    );
   };
 
-  const handleSubmitRegenerate = () => {
-    const cleanPos = positivePrompt.trim();
-    if (!cleanPos) {
-      setInlineNotice('请先填写正面提示词或点“填入原文”');
-      return;
-    }
-    const cleanSlots = charCaptions
+  const getCleanSlots = () =>
+    charCaptions
       .map((slot) => ({
         ...slot,
         caption: slot.caption.trim(),
@@ -153,9 +187,70 @@ export function ImageLightbox({
         ...(slot.name?.trim() ? { name: slot.name.trim() } : { name: undefined }),
       }))
       .filter((slot) => slot.caption.length > 0);
+
+  const handleSubmitDirectRegenerate = () => {
+    const cleanPos = positivePrompt.trim();
+    if (!cleanPos) {
+      setInlineNotice('请先填写正面提示词或点“填入正面词”');
+      return;
+    }
+    const cleanSlots = getCleanSlots();
     onClose();
     onRegenerate(illustration, {
+      mode: 'direct',
       positivePrompt: cleanPos,
+      negativePrompt: negativePrompt.trim(),
+      rawSelection: rawSelection.trim(),
+      userWish: userWish.trim() || undefined,
+      ...(cleanSlots.length > 0 ? { charCaptions: cleanSlots } : {}),
+    });
+  };
+
+  const handleTranslateField = async (field: 'positive' | 'negative') => {
+    const sourceText = (field === 'positive' ? positivePrompt : negativePrompt).trim();
+    if (!sourceText) {
+      setInlineNotice(field === 'positive' ? '正面提示词为空，无法翻译' : '负面提示词为空，无法翻译');
+      return;
+    }
+    const targetLang: 'zh' | 'en' = hasChineseChars(sourceText) ? 'en' : 'zh';
+    setTranslatingField(field);
+    setInlineNotice('');
+    try {
+      const result = await translatePromptText(sourceText, targetLang, openaiConfig);
+      if (field === 'positive') setPositivePrompt(result.text);
+      else setNegativePrompt(result.text);
+      const via =
+        result.backend === 'free-web'
+          ? '免模型翻译'
+          : result.backend === 'offline-dict'
+            ? '离线词典'
+            : result.backend === 'libretranslate'
+              ? '独立翻译服务'
+              : result.backend === 'local-ai'
+                ? '本地模型'
+                : '云端 AI';
+      setInlineNotice(`已通过${via}译成${targetLang === 'en' ? '英文' : '中文'}`);
+    } catch (err) {
+      setInlineNotice(err instanceof Error ? err.message : '翻译失败，请检查配置里的翻译接口');
+    } finally {
+      setTranslatingField(null);
+    }
+  };
+
+  const handleSubmitThinkingRegenerate = () => {
+    if (!hasCloudAi && !localAiEnabled) {
+      setInlineNotice('尚未配置 AI 接口或启用本地模型，请先前往配置，或使用“原词重绘”');
+      return;
+    }
+    if (!rawSelection.trim() && !userWish.trim() && !positivePrompt.trim()) {
+      setInlineNotice('请先填写原文或画面要求后再使用智能重绘');
+      return;
+    }
+    const cleanSlots = getCleanSlots();
+    onClose();
+    onRegenerate(illustration, {
+      mode: 'thinking',
+      positivePrompt: positivePrompt.trim(),
       negativePrompt: negativePrompt.trim(),
       rawSelection: rawSelection.trim(),
       userWish: userWish.trim() || undefined,
@@ -211,11 +306,16 @@ export function ImageLightbox({
                 <span className="text-xs font-medium text-[var(--text-secondary)]">原文</span>
                 <button
                   type="button"
-                  onClick={handleFillFromRaw}
-                  className="text-xs text-[var(--accent)] hover:underline flex items-center gap-1 min-h-[28px]"
+                  disabled={fillingRaw}
+                  onClick={() => void handleFillFromRaw()}
+                  className="text-xs text-[var(--accent)] hover:underline flex items-center gap-1 min-h-[28px] disabled:opacity-50"
                 >
-                  <FileText className="w-3.5 h-3.5" />
-                  <span>填入正面词</span>
+                  {fillingRaw ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <FileText className="w-3.5 h-3.5" />
+                  )}
+                  <span>{fillingRaw ? '翻译填入中…' : '填入正面词'}</span>
                 </button>
               </div>
               <textarea
@@ -245,14 +345,35 @@ export function ImageLightbox({
               <label className="block space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium text-[var(--text-secondary)]">正面提示词</span>
-                  <button
-                    type="button"
-                    onClick={handleCopyPrompt}
-                    className="text-xs text-[var(--accent)] hover:underline flex items-center gap-1 min-h-[28px]"
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>{copied ? '已复制' : '复制'}</span>
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={translatingField !== null}
+                      onClick={() => void handleTranslateField('positive')}
+                      className="text-xs text-[var(--text-secondary)] hover:text-[var(--accent)] flex items-center gap-1 min-h-[28px] disabled:opacity-50"
+                    >
+                      {translatingField === 'positive' ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Languages className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {translatingField === 'positive'
+                          ? '翻译中'
+                          : hasChineseChars(positivePrompt)
+                            ? '译成英文'
+                            : '译成中文'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCopyPrompt}
+                      className="text-xs text-[var(--accent)] hover:underline flex items-center gap-1 min-h-[28px]"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>{copied ? '已复制' : '复制'}</span>
+                    </button>
+                  </div>
                 </div>
                 <textarea
                   rows={5}
@@ -321,9 +442,30 @@ export function ImageLightbox({
               )}
 
               <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-[var(--text-secondary)] block">
-                  负面提示词
-                </span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[var(--text-secondary)]">
+                    负面提示词
+                  </span>
+                  <button
+                    type="button"
+                    disabled={translatingField !== null}
+                    onClick={() => void handleTranslateField('negative')}
+                    className="text-xs text-[var(--text-secondary)] hover:text-[var(--accent)] flex items-center gap-1 min-h-[28px] disabled:opacity-50"
+                  >
+                    {translatingField === 'negative' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Languages className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {translatingField === 'negative'
+                        ? '翻译中'
+                        : hasChineseChars(negativePrompt)
+                          ? '译成英文'
+                          : '译成中文'}
+                    </span>
+                  </button>
+                </div>
                 <textarea
                   rows={2}
                   value={negativePrompt}
@@ -371,14 +513,26 @@ export function ImageLightbox({
           </div>
 
           <div className="p-4 pb-safe border-t border-[var(--border-hairline)] bg-[var(--bg-canvas)] space-y-2">
-            <button
-              type="button"
-              onClick={handleSubmitRegenerate}
-              className="w-full h-11 px-4 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-medium flex items-center justify-center gap-1.5 transition-colors"
-            >
-              <RefreshCw className="w-4 h-4" />
-              <span>重绘</span>
-            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={handleSubmitDirectRegenerate}
+                title="沿用下方正负面提示词直接重绘，不调用 AI 重写"
+                className="h-11 px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[var(--accent)] hover:text-[var(--accent)] text-[var(--text-primary)] text-sm font-medium flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+              >
+                <RefreshCw className="w-4 h-4 shrink-0" />
+                <span>原词重绘</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleSubmitThinkingRegenerate}
+                title="根据原文与画面要求重新生成提示词后再重绘"
+                className="h-11 px-3 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-medium flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+              >
+                <Sparkles className="w-4 h-4 shrink-0" />
+                <span>智能重绘</span>
+              </button>
+            </div>
             <div className="flex items-center justify-between gap-2 pt-0.5">
               <button
                 type="button"
