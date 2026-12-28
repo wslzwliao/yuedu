@@ -66,6 +66,7 @@ import type {
   PromptPreset,
   PromptRole,
   QueueTask,
+  ReaderSettings,
   ReplaceRule,
 } from '../types';
 
@@ -81,10 +82,12 @@ interface ConfigViewProps {
   characters: CharacterCard[];
   replaceRules: ReplaceRule[];
   queueTasks: QueueTask[];
+  readerSettings: ReaderSettings;
   activePresetId: string;
   activeSchemeId: string;
   activeEndpointId: string;
   onSetEndpoints: (next: ImageEndpoint[]) => void;
+  onSetReaderSettings: (patch: Partial<ReaderSettings>) => void;
   onSetOpenaiConfig: (next: OpenAiConfig) => void;
   onSetPresets: (next: PromptPreset[]) => void;
   onSetSchemes: (next: ImageScheme[]) => void;
@@ -136,10 +139,12 @@ export function ConfigView(props: ConfigViewProps) {
     characters,
     replaceRules,
     queueTasks,
+    readerSettings,
     activePresetId,
     activeSchemeId,
     activeEndpointId,
     onSetEndpoints,
+    onSetReaderSettings,
     onSetOpenaiConfig,
     onSetPresets,
     onSetSchemes,
@@ -811,6 +816,8 @@ export function ConfigView(props: ConfigViewProps) {
                     payloadFormat: 'novelai',
                     concurrency: 1,
                     enabled: true,
+                    rotationEnabled: true,
+                    priority: endpoints.length + 1,
                   };
                   onSetEndpoints([...endpoints, created]);
                 }}
@@ -819,6 +826,25 @@ export function ConfigView(props: ConfigViewProps) {
                 <Plus className="w-4 h-4" />
                 <span>新增</span>
               </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)]">
+              <label className="block">
+                <span className="text-xs text-[var(--text-muted)] block mb-1">API 调度策略</span>
+                <select
+                  value={readerSettings.imageRoutingMode || 'round-robin'}
+                  onChange={(e) => onSetReaderSettings({ imageRoutingMode: e.target.value as ReaderSettings['imageRoutingMode'] })}
+                  className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
+                >
+                  <option value="single">固定使用默认 API</option>
+                  <option value="round-robin">轮流使用（Round Robin）</option>
+                  <option value="random">随机使用</option>
+                  <option value="priority">按优先级使用</option>
+                </select>
+              </label>
+              <p className="text-xs text-[var(--text-muted)] self-center leading-relaxed">
+                只有启用且加入轮换池、请求格式和模型兼容的 API 才会参与调度。默认接入点始终作为首选候选。
+              </p>
             </div>
 
             <div className="space-y-4">
@@ -896,6 +922,26 @@ export function ConfigView(props: ConfigViewProps) {
                           autoComplete="off"
                           className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular"
                         />
+                      </label>
+
+                      <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+                        <input type="checkbox" checked={Boolean(ep.rotationEnabled)}
+                          onChange={(e) => updateEp({ rotationEnabled: e.target.checked })}
+                          className="w-4 h-4 accent-[var(--accent)]" />
+                        加入 API 轮换池（默认接入点无需勾选）
+                      </label>
+                      <label className="block">
+                        <span className="text-xs text-[var(--text-muted)] block mb-1">优先级（数字越小越优先）</span>
+                        <input type="number" min={1} max={999} value={ep.priority ?? 100}
+                          onChange={(e) => updateEp({ priority: Math.max(1, Number(e.target.value) || 100) })}
+                          className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular" />
+                      </label>
+                      <label className="block sm:col-span-2">
+                        <span className="text-xs text-[var(--text-muted)] block mb-1">支持的模型（逗号分隔，留空表示支持该请求格式的全部模型）</span>
+                        <input type="text" value={(ep.supportedModels || []).join(', ')}
+                          onChange={(e) => updateEp({ supportedModels: e.target.value.split(',').map((m) => m.trim()).filter(Boolean) })}
+                          placeholder="nai-diffusion-4-5-full, nai-diffusion-5-full"
+                          className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular" />
                       </label>
 
                       <label className="block">

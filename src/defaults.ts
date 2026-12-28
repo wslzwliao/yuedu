@@ -33,6 +33,7 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   bgImageOpacity: 0.72,
   bgImageTextTone: 'auto',
   manualGenPreference: '',
+  imageRoutingMode: 'round-robin',
 };
 
 export const DEFAULT_STRIP_TAGS =

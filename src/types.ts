@@ -17,6 +17,7 @@ export type PromptMode = 'tags' | 'natural';
 export type AspectPreset = 'portrait' | 'landscape' | 'square' | 'auto';
 export type AuthHeaderMode = 'bearer' | 'x-api-key' | 'raw';
 export type PayloadFormat = 'novelai' | 'latent' | 'simple' | 'openai-images';
+export type ImageRoutingMode = 'single' | 'round-robin' | 'random' | 'priority';
 export type PromptRole = 'system' | 'user' | 'assistant';
 
 export interface Book {
@@ -90,6 +91,7 @@ export interface IllustrationRecipe {
   contextSnippet?: string;
   model: string;
   endpointName: string;
+  endpointId?: string;
   schemeName: string;
   sampler: string;
   steps: number;
@@ -124,6 +126,9 @@ export interface ImageEndpoint {
   payloadFormat: PayloadFormat;
   concurrency: number;
   enabled: boolean;
+  rotationEnabled?: boolean;
+  supportedModels?: string[];
+  priority?: number;
 }
 
 export type ReasoningEffort = '' | 'minimal' | 'low' | 'medium' | 'high';
@@ -227,6 +232,7 @@ export interface ReaderSettings {
   bgImageOpacity?: number;
   bgImageTextTone?: 'auto' | 'dark' | 'light';
   manualGenPreference?: string;
+  imageRoutingMode?: ImageRoutingMode;
 }
 
 export interface QueueTask {
@@ -260,6 +266,7 @@ export interface QueueTask {
   error?: string;
   createdAt: number;
   resultId?: string;
+  attemptedEndpointIds?: string[];
 }
 
 export interface ExportPresetBundle {

@@ -706,16 +706,13 @@ export function ReaderView({
     const chKey = `ch:${chapter.id}`;
     if (autoTriggeredKeysRef.current.has(chKey)) return;
 
-    const existingIndices = new Set<number>();
-    chapterImagesByPara.forEach((_, idx) => existingIndices.add(idx));
-    chapterTasksByPara.forEach((_, idx) => existingIndices.add(idx));
-
-    const targetCount = clampNumber(Math.round(readerSettings.autoGenChapterCount || 1), 1, 6);
-    const remaining = targetCount - existingIndices.size;
-    if (remaining <= 0) {
+    // A chapter is auto-illustrated only once: saved images or existing queue tasks
+    // mean the chapter has already been handled.
+    if (chapterImagesByPara.size > 0 || chapterTasksByPara.size > 0) {
       autoTriggeredKeysRef.current.add(chKey);
       return;
     }
+    const targetCount = clampNumber(Math.round(readerSettings.autoGenChapterCount || 1), 1, 6);
 
     const resolved = resolveAutoConfig();
     if (!resolved) return;
@@ -729,8 +726,8 @@ export function ReaderView({
     const payloads = generateAutoChapterPayloads({
       book,
       chapter,
-      count: remaining,
-      excludedIndices: existingIndices,
+      count: targetCount,
+      excludedIndices: new Set<number>(),
       scheme: resolved.scheme,
       endpoint: resolved.endpoint,
       characters,

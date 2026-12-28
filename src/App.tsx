@@ -111,6 +111,8 @@ export default function App() {
   openaiConfigRef.current = openaiConfig;
   const charactersRef = useRef(characters);
   charactersRef.current = characters;
+  const readerSettingsRef = useRef(readerSettings);
+  readerSettingsRef.current = readerSettings;
 
   // Sync Tailwind v4 dark variant class with readerSettings.uiDark
   useEffect(() => {
@@ -178,6 +180,7 @@ export default function App() {
   // Wire image queue manager
   useEffect(() => {
     imageQueue.setEndpointsProvider(() => endpointsRef.current);
+    imageQueue.setRoutingModeProvider(() => readerSettingsRef.current.imageRoutingMode || 'round-robin');
     imageQueue.setOpenAiConfigProvider(() => openaiConfigRef.current);
     imageQueue.setCharactersProvider(() => charactersRef.current);
     imageQueue.setCharacterUpdatesHandler(handleApplyCharacterUpdates);
@@ -580,10 +583,12 @@ export default function App() {
                   characters={characters}
                   replaceRules={replaceRules}
                   queueTasks={queueTasks}
+                  readerSettings={readerSettings}
                   activePresetId={activePresetId}
                   activeSchemeId={activeSchemeId}
                   activeEndpointId={activeEndpointId}
                   onSetEndpoints={persistEndpoints}
+                  onSetReaderSettings={persistReaderSettings}
                   onSetOpenaiConfig={persistOpenaiConfig}
                   onSetPresets={persistPresets}
                   onSetSchemes={persistSchemes}

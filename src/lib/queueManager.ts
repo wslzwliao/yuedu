@@ -74,6 +74,8 @@ class ImageQueueManager {
   private activePerEndpoint = new Map<string, number>();
   private endpointCooldownUntil = new Map<string, number>();
   private endpointCooldownTimers = new Map<string, number>();
+  private roundRobinCursor = new Map<string, number>();
+  private routingModeProvider: () => 'single' | 'round-robin' | 'random' | 'priority' = () => 'round-robin';
   private endpointsProvider: () => ImageEndpoint[] = () => [];
   private openAiConfigProvider: () => OpenAiConfig | null = () => null;
   private charactersProvider: () => CharacterCard[] = () => [];
@@ -85,6 +87,10 @@ class ImageQueueManager {
 
   setEndpointsProvider(provider: () => ImageEndpoint[]) {
     this.endpointsProvider = provider;
+  }
+
+  setRoutingModeProvider(provider: () => 'single' | 'round-robin' | 'random' | 'priority') {
+    this.routingModeProvider = provider;
   }
 
   setOpenAiConfigProvider(provider: () => OpenAiConfig | null) {
@@ -648,6 +654,7 @@ class ImageQueueManager {
     const found = this.tasks.find((t) => t.id === id);
     if (!found || found.status !== 'error') return;
     found.error = undefined;
+    found.attemptedEndpointIds = [];
     if (this.extractInputs.has(id) || !found.positivePrompt.trim()) {
       found.status = 'preparing';
       this.emit();
@@ -659,19 +666,55 @@ class ImageQueueManager {
     this.pump();
   }
 
+  private getCompatibleEndpoints(task: QueueTask, endpoints: ImageEndpoint[]): ImageEndpoint[] {
+    const enabled = endpoints.filter((ep) => ep.enabled && ep.url.trim());
+    const requested = enabled.find((ep) => ep.id === task.endpointId) || enabled[0];
+    if (!requested) return [];
+    const supportsModel = (ep: ImageEndpoint) => {
+      const supported = ep.supportedModels?.map((m) => m.trim()).filter(Boolean) || [];
+      return supported.length === 0 || supported.includes(task.model);
+    };
+    const preferred = supportsModel(requested)
+      ? requested
+      : enabled.find((ep) => ep.payloadFormat === requested.payloadFormat && supportsModel(ep));
+    if (!preferred) return [];
+    const compatible = enabled.filter((ep) =>
+      ep.payloadFormat === preferred.payloadFormat &&
+      supportsModel(ep) &&
+      (ep.id === preferred.id || ep.rotationEnabled === true)
+    );
+    return [preferred, ...compatible.filter((ep) => ep.id !== preferred.id)];
+  }
+
+  private selectEndpoint(task: QueueTask, endpoints: ImageEndpoint[]): ImageEndpoint | undefined {
+    const mode = this.routingModeProvider();
+    const all = this.getCompatibleEndpoints(task, endpoints);
+    const compatible = all.filter((ep) => !(task.attemptedEndpointIds || []).includes(ep.id));
+    if (compatible.length === 0) return undefined;
+    if (mode === 'single' || compatible.length === 1) return compatible[0];
+    if (mode === 'priority') return [...compatible].sort((a, b) => (a.priority ?? 100) - (b.priority ?? 100))[0];
+    if (mode === 'random') return compatible[Math.floor(Math.random() * compatible.length)];
+    const key = `${all[0]?.payloadFormat || 'unknown'}:${task.model.toLowerCase()}`;
+    const cursor = this.roundRobinCursor.get(key) || 0;
+    this.roundRobinCursor.set(key, cursor + 1);
+    return compatible[cursor % compatible.length];
+  }
+
   private pump() {
     const endpoints = this.endpointsProvider();
-    const endpointMap = new Map(endpoints.map((ep) => [ep.id, ep]));
-
     for (const task of [...this.tasks].reverse()) {
       if (task.status !== 'queued') continue;
-      const endpoint = endpointMap.get(task.endpointId) || endpoints.find((e) => e.enabled);
+      const endpoint = this.selectEndpoint(task, endpoints);
       if (!endpoint) {
         task.status = 'error';
-        task.error = '未找到可用的生图接入点';
+        task.error = task.attemptedEndpointIds?.length
+          ? '所有兼容的生图 API 均已尝试失败，请检查接口配置或手动重试'
+          : '未找到可用或兼容当前模型的生图接入点';
         this.emit();
         continue;
       }
+      task.endpointId = endpoint.id;
+      task.endpointName = endpoint.name;
       const limit = Math.max(1, Math.min(8, Number(endpoint.concurrency) || 1));
       const runningCount = this.activePerEndpoint.get(endpoint.id) || 0;
       if (runningCount >= limit) continue;
@@ -705,6 +748,7 @@ class ImageQueueManager {
     saveRunHistory(imageRun.history);
     this.emit();
 
+    let lastHttpStatus = 0;
     try {
       const maxAttempts = 2;
       let finalPayload: { imageDataUrl?: string; seed?: number; error?: string } | null = null;
@@ -739,6 +783,7 @@ class ImageQueueManager {
           }),
         });
 
+        lastHttpStatus = response.status;
         const payload = (await response.json()) as {
           imageDataUrl?: string;
           seed?: number;
@@ -799,6 +844,7 @@ class ImageQueueManager {
           contextSnippet: task.contextSnippet,
           model: task.model,
           endpointName: endpoint.name,
+          endpointId: endpoint.id,
           schemeName: task.schemeName,
           sampler: task.sampler,
           steps: task.steps,
@@ -818,9 +864,25 @@ class ImageQueueManager {
       saveRunHistory(finishRunRecord(loadRunHistory(), imageRun.record.id, { status: 'success', outputPreview: 'illustration:' + illustration.id, attempts: attemptsUsed }));
       this.emit(illustration);
     } catch (err) {
-      task.status = 'error';
-      task.error = err instanceof Error ? err.message : '未知生图错误';
-      saveRunHistory(finishRunRecord(loadRunHistory(), imageRun.record.id, { status: 'error', error: task.error, attempts: 1 }));
+      const reason = err instanceof Error ? err.message : '未知生图错误';
+      const attempted = new Set(task.attemptedEndpointIds || []);
+      attempted.add(endpoint.id);
+      task.attemptedEndpointIds = Array.from(attempted);
+      // Only fail over on explicit auth/rate-limit/unavailable responses. Ambiguous
+      // network failures are not retried elsewhere because the provider may have accepted the job.
+      const canFailOver = [401, 403, 429, 503].includes(lastHttpStatus);
+      const hasAnotherEndpoint = this.getCompatibleEndpoints(task, this.endpointsProvider())
+        .some((candidate) => !attempted.has(candidate.id));
+      saveRunHistory(finishRunRecord(loadRunHistory(), imageRun.record.id, {
+        status: 'error', error: reason, attempts: 1,
+      }));
+      if (canFailOver && hasAnotherEndpoint) {
+        task.status = 'queued';
+        task.error = `${endpoint.name} 失败（HTTP ${lastHttpStatus}），正在切换兼容 API：${reason}`;
+      } else {
+        task.status = 'error';
+        task.error = reason;
+      }
       this.emit();
     } finally {
       const updated = Math.max(0, (this.activePerEndpoint.get(endpoint.id) || 1) - 1);
