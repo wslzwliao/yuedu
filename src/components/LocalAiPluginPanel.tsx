@@ -58,11 +58,11 @@ export function LocalAiPluginPanel() {
           <div className="w-10 h-10 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center"><Server className="w-5 h-5" /></div>
           <div className="min-w-0 flex-1">
             <h2 className="text-base font-semibold">本地 AI 插件接口</h2>
-            <p className="text-xs text-[var(--text-secondary)] mt-1">通过 OpenAI 兼容接口连接 llama.cpp、Ollama 或 LM Studio；模型在本机或局域网设备运行。</p>
+            <p className="text-xs text-[var(--text-secondary)] mt-1">启用后，选区生图和章节自动生图使用本地模型；关闭则继续使用原来的云端 AI。通过 OpenAI 兼容接口连接 llama.cpp、Ollama 或 LM Studio。</p>
           </div>
           <label className="flex items-center gap-2 text-xs shrink-0">
             <input type="checkbox" checked={settings.enabled} onChange={(e) => update({ enabled: e.target.checked })} className="accent-[var(--accent)]" />
-            启用
+            使用本地模型替代云端提示词模型
           </label>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
