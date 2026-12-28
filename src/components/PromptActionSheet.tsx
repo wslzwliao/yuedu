@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, Loader2, Plus, Replace, Sparkles, Trash2, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Languages, Loader2, Plus, Replace, Sparkles, Trash2, X } from 'lucide-react';
 import {
-  combineFullPrompt,
   compilePresetMessages,
+  ensureSelectionInMessages,
+  joinPromptParts,
   matchCharactersInText,
   parseLlmPromptOutput,
   resolveDimensions,
+  splitFullPrompt,
 } from '../lib/promptBuilder';
 import type {
   AspectPreset,
@@ -31,7 +33,7 @@ import {
 import { loadCharacterMemory, loadKV, saveCharacterMemory } from '../lib/db';
 import { upsertCharacterMemory } from '../lib/characterMemory';
 import { buildDirectRawPrompt } from '../lib/directRawPrompt';
-import { translateRawTextForPrompt } from '../lib/translator';
+import { hasChineseChars, translatePromptText, translateRawTextForPrompt } from '../lib/translator';
 import { localAiPlugin, type LocalAiSettings } from '../lib/localAiPlugin';
 import { createRunRecord, finishRunRecord, loadRunHistory, saveRunHistory } from '../lib/runHistory';
 
@@ -72,6 +74,9 @@ interface PromptActionSheetProps {
     endpointName: string;
     characterIds: string[];
     positivePrompt: string;
+    prefixPrompt?: string;
+    bodyPrompt?: string;
+    suffixPrompt?: string;
     negativePrompt: string;
     charCaptions?: CharCaptionItem[];
     schemeName: string;
@@ -116,8 +121,11 @@ export function PromptActionSheet({
   const [endpointId, setEndpointId] = useState(defaultEndpointId);
   const [promptMode, setPromptMode] = useState<PromptMode>(openaiConfig.promptMode);
   const [selectedCharIds, setSelectedCharIds] = useState<string[]>([]);
+  const [prefixPrompt, setPrefixPrompt] = useState('');
   const [positivePrompt, setPositivePrompt] = useState('');
+  const [suffixPrompt, setSuffixPrompt] = useState('');
   const [negativePrompt, setNegativePrompt] = useState('');
+  const [translatingField, setTranslatingField] = useState<'positive' | 'negative' | null>(null);
   const [charCaptions, setCharCaptions] = useState<CharCaptionItem[]>([]);
   const [aspectOverride, setAspectOverride] = useState<AspectPreset | 'scheme'>('scheme');
   const [seedInput, setSeedInput] = useState('');
@@ -208,7 +216,16 @@ export function PromptActionSheet({
     setSelectionText(nextSelection);
     setUserWish(nextWish);
     setLastExtractedSignature(`${nextSelection.trim()}\n__WISH__\n${nextWish}`);
-    setPositivePrompt(target.initialPositivePrompt || '');
+    if (target.initialPositivePrompt) {
+      const split = splitFullPrompt(target.initialPositivePrompt, matchedScheme);
+      setPrefixPrompt(split.prefixPrompt);
+      setPositivePrompt(split.bodyPrompt);
+      setSuffixPrompt(split.suffixPrompt);
+    } else {
+      setPrefixPrompt(matchedScheme?.prefixPrompt?.trim() || '');
+      setPositivePrompt('');
+      setSuffixPrompt(matchedScheme?.suffixPrompt?.trim() || '');
+    }
     setNegativePrompt(target.initialNegativePrompt || matchedScheme?.negativePrompt || '');
     setCharCaptions(
       target.initialCharCaptions ? target.initialCharCaptions.map((s) => ({ ...s })) : []
@@ -281,14 +298,18 @@ export function PromptActionSheet({
 
   const compiledMessages = useMemo(() => {
     if (!activePreset || !activeScheme || !target) return [];
-    const base = compilePresetMessages({
-      preset: activePreset,
-      promptMode,
-      selection: rawSelection,
-      context: contextSnippet,
-      matchedCharacters: chosenCharacters,
-      scheme: activeScheme,
-    });
+    const base = ensureSelectionInMessages(
+      compilePresetMessages({
+        preset: activePreset,
+        promptMode,
+        selection: rawSelection,
+        context: contextSnippet,
+        matchedCharacters: chosenCharacters,
+        scheme: activeScheme,
+      }),
+      rawSelection,
+      { contextSnippet, userWish, matchedCharacters: chosenCharacters }
+    );
     const wish = userWish.trim();
     const syncGuide = buildCharacterSyncInstruction(availableCharacters, promptMode);
     return [
@@ -321,17 +342,14 @@ export function PromptActionSheet({
         setError('请先在配置中设置生图接入点和画风方案');
         return;
       }
+      const cleanPrefix = prefixPrompt.trim();
       const basePrompt = posText.trim();
-      if (!basePrompt) {
+      const cleanSuffix = suffixPrompt.trim();
+      const finalPositive = joinPromptParts(cleanPrefix, basePrompt, cleanSuffix);
+      if (!finalPositive) {
         setError('请先提炼或填写正面提示词');
         return;
       }
-
-      // If user didn't already include the scheme suffix (e.g. rewriting an existing full prompt), combine cleanly
-      const finalPositive =
-        target.initialPositivePrompt && posText === target.initialPositivePrompt
-          ? basePrompt
-          : combineFullPrompt(basePrompt, activeScheme);
 
       const finalNegative = negText.trim() || activeScheme.negativePrompt;
       const effectiveScheme =
@@ -361,6 +379,9 @@ export function PromptActionSheet({
         endpointName: activeEndpoint.name,
         characterIds: selectedCharIds,
         positivePrompt: finalPositive,
+        prefixPrompt: cleanPrefix,
+        bodyPrompt: basePrompt,
+        suffixPrompt: cleanSuffix,
         negativePrompt: finalNegative,
         ...(cleanSlots.length > 0 ? { charCaptions: cleanSlots } : {}),
         schemeName: activeScheme.name,
@@ -394,6 +415,8 @@ export function PromptActionSheet({
       promptMode,
       activePreset?.name,
       userWish,
+      prefixPrompt,
+      suffixPrompt,
       onClose,
     ]
   );
@@ -461,14 +484,18 @@ export function PromptActionSheet({
         attemptsUsed = 1;
         const localPresetMessages = activePreset && activeScheme
           ? [
-              ...compilePresetMessages({
-                preset: activePreset,
-                promptMode,
-                selection: rawSelection,
-                context: contextSnippet,
-                matchedCharacters: chosenCharacters,
-                scheme: activeScheme,
-              }),
+              ...ensureSelectionInMessages(
+                compilePresetMessages({
+                  preset: activePreset,
+                  promptMode,
+                  selection: rawSelection,
+                  context: contextSnippet,
+                  matchedCharacters: chosenCharacters,
+                  scheme: activeScheme,
+                }),
+                rawSelection,
+                { contextSnippet, userWish, matchedCharacters: chosenCharacters }
+              ),
               {
                 role: 'system' as const,
                 content: [
@@ -736,6 +763,26 @@ export function PromptActionSheet({
     ]
   );
 
+  const handleTranslateField = async (field: 'positive' | 'negative') => {
+    const sourceText = (field === 'positive' ? positivePrompt : negativePrompt).trim();
+    if (!sourceText) {
+      setError(field === 'positive' ? '中间正面提示词为空，无法翻译' : '负面提示词为空，无法翻译');
+      return;
+    }
+    const targetLang: 'zh' | 'en' = hasChineseChars(sourceText) ? 'en' : 'zh';
+    setTranslatingField(field);
+    setError('');
+    try {
+      const result = await translatePromptText(sourceText, targetLang, openaiConfig);
+      if (field === 'positive') setPositivePrompt(result.text);
+      else setNegativePrompt(result.text);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '翻译失败，请检查配置里的翻译接口');
+    } finally {
+      setTranslatingField(null);
+    }
+  };
+
   // Automatically extract prompt immediately when opened from Reader's "生成配图" button
   useEffect(() => {
     if (!target || !targetKey || readyTargetKey !== targetKey) return;
@@ -933,23 +980,91 @@ export function PromptActionSheet({
             </details>
           )}
 
-          {/* Positive & Negative prompt editors */}
+          {/* Prefix / Body / Suffix & Negative prompt editors */}
           <div className="space-y-3">
             <label className="block">
               <span className="text-xs text-[var(--text-muted)] block mb-1">
-                正面提示词（可手动修改；提交时自动拼接画风方案前后缀）
+                前置词 / 画师串（翻译不改动）
               </span>
+              <textarea
+                rows={2}
+                value={prefixPrompt}
+                onChange={(e) => setPrefixPrompt(e.target.value)}
+                placeholder="可选：画师串、风格前缀..."
+                className="w-full p-2.5 rounded-lg bg-[var(--bg-canvas)]/70 border border-[var(--border-hairline)] text-xs font-mono-tabular leading-relaxed text-[var(--text-secondary)] focus:outline-none focus:border-[var(--accent)]"
+              />
+            </label>
+
+            <label className="block">
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <span className="text-xs text-[var(--text-muted)]">
+                  正面提示词（主体 · 仅翻译此框）
+                </span>
+                <button
+                  type="button"
+                  disabled={translatingField !== null}
+                  onClick={() => void handleTranslateField('positive')}
+                  className="text-xs text-[var(--text-secondary)] hover:text-[var(--accent)] flex items-center gap-1 min-h-[26px] disabled:opacity-50"
+                >
+                  {translatingField === 'positive' ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Languages className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {translatingField === 'positive'
+                      ? '翻译中'
+                      : hasChineseChars(positivePrompt)
+                        ? '译成英文'
+                        : '译成中文'}
+                  </span>
+                </button>
+              </div>
               <textarea
                 rows={4}
                 value={positivePrompt}
                 onChange={(e) => setPositivePrompt(e.target.value)}
-                placeholder="点“AI 提炼提示词”，或直接输入英文提示词 / Danbooru 标签..."
+                placeholder="点“AI 提炼提示词”，或直接输入主体画面提示词..."
                 className="w-full p-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular leading-relaxed focus:outline-none focus:border-[var(--accent)]"
               />
             </label>
 
             <label className="block">
-              <span className="text-xs text-[var(--text-muted)] block mb-1">负面提示词</span>
+              <span className="text-xs text-[var(--text-muted)] block mb-1">
+                后置提示词 / 质量词（翻译不改动）
+              </span>
+              <textarea
+                rows={2}
+                value={suffixPrompt}
+                onChange={(e) => setSuffixPrompt(e.target.value)}
+                placeholder="可选：质量词、后置收尾词..."
+                className="w-full p-2.5 rounded-lg bg-[var(--bg-canvas)]/70 border border-[var(--border-hairline)] text-xs font-mono-tabular leading-relaxed text-[var(--text-secondary)] focus:outline-none focus:border-[var(--accent)]"
+              />
+            </label>
+
+            <label className="block">
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <span className="text-xs text-[var(--text-muted)]">负面提示词</span>
+                <button
+                  type="button"
+                  disabled={translatingField !== null}
+                  onClick={() => void handleTranslateField('negative')}
+                  className="text-xs text-[var(--text-secondary)] hover:text-[var(--accent)] flex items-center gap-1 min-h-[26px] disabled:opacity-50"
+                >
+                  {translatingField === 'negative' ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Languages className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {translatingField === 'negative'
+                      ? '翻译中'
+                      : hasChineseChars(negativePrompt)
+                        ? '译成英文'
+                        : '译成中文'}
+                  </span>
+                </button>
+              </div>
               <textarea
                 rows={2}
                 value={negativePrompt}

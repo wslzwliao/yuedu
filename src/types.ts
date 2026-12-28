@@ -85,6 +85,9 @@ export interface CharCaptionItem {
 
 export interface IllustrationRecipe {
   positivePrompt: string;
+  prefixPrompt?: string;
+  bodyPrompt?: string;
+  suffixPrompt?: string;
   negativePrompt: string;
   charCaptions?: CharCaptionItem[];
   rawSelection: string;
@@ -247,6 +250,9 @@ export interface QueueTask {
   endpointName: string;
   characterIds: string[];
   positivePrompt: string;
+  prefixPrompt?: string;
+  bodyPrompt?: string;
+  suffixPrompt?: string;
   negativePrompt: string;
   charCaptions?: CharCaptionItem[];
   schemeName: string;

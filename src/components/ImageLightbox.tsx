@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { CharacterCard, CharCaptionItem, Illustration, ImageScheme, OpenAiConfig } from '../types';
 import { buildDirectRawPrompt } from '../lib/directRawPrompt';
+import { joinPromptParts, splitFullPrompt } from '../lib/promptBuilder';
 import { loadKV } from '../lib/db';
 import type { LocalAiSettings } from '../lib/localAiPlugin';
 import { hasChineseChars, translatePromptText, translateRawTextForPrompt } from '../lib/translator';
@@ -23,6 +24,9 @@ export type LightboxRegenerateMode = 'direct' | 'thinking';
 export interface LightboxRegeneratePayload {
   mode: LightboxRegenerateMode;
   positivePrompt: string;
+  prefixPrompt?: string;
+  bodyPrompt?: string;
+  suffixPrompt?: string;
   negativePrompt: string;
   rawSelection: string;
   userWish?: string;
@@ -61,7 +65,9 @@ export function ImageLightbox({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [rawSelection, setRawSelection] = useState('');
   const [userWish, setUserWish] = useState('');
-  const [positivePrompt, setPositivePrompt] = useState('');
+  const [prefixPrompt, setPrefixPrompt] = useState('');
+  const [bodyPrompt, setBodyPrompt] = useState('');
+  const [suffixPrompt, setSuffixPrompt] = useState('');
   const [negativePrompt, setNegativePrompt] = useState('');
   const [charCaptions, setCharCaptions] = useState<CharCaptionItem[]>([]);
   const [inlineNotice, setInlineNotice] = useState('');
@@ -75,9 +81,24 @@ export function ImageLightbox({
     setConfirmDelete(false);
     setInlineNotice('');
     if (!illustration) return;
+    const matchedScheme =
+      schemes.find((s) => s.name === illustration.recipe.schemeName) || schemes[0];
+    const hasSplit =
+      illustration.recipe.prefixPrompt !== undefined ||
+      illustration.recipe.bodyPrompt !== undefined ||
+      illustration.recipe.suffixPrompt !== undefined;
+    const split = hasSplit
+      ? {
+          prefixPrompt: illustration.recipe.prefixPrompt || '',
+          bodyPrompt: illustration.recipe.bodyPrompt || '',
+          suffixPrompt: illustration.recipe.suffixPrompt || '',
+        }
+      : splitFullPrompt(illustration.recipe.positivePrompt || '', matchedScheme);
     setRawSelection(illustration.recipe.rawSelection || '');
     setUserWish(illustration.recipe.userWish || '');
-    setPositivePrompt(illustration.recipe.positivePrompt || '');
+    setPrefixPrompt(split.prefixPrompt);
+    setBodyPrompt(split.bodyPrompt);
+    setSuffixPrompt(split.suffixPrompt);
     setNegativePrompt(illustration.recipe.negativePrompt || '');
     setCharCaptions(
       illustration.recipe.charCaptions
@@ -91,7 +112,7 @@ export function ImageLightbox({
     return () => {
       alive = false;
     };
-  }, [illustration]);
+  }, [illustration, schemes]);
 
   useEffect(() => {
     if (!illustration) return;
@@ -121,7 +142,8 @@ export function ImageLightbox({
 
   const handleCopyPrompt = async () => {
     try {
-      await navigator.clipboard.writeText(positivePrompt);
+      const fullPrompt = joinPromptParts(prefixPrompt, bodyPrompt, suffixPrompt);
+      await navigator.clipboard.writeText(fullPrompt);
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } catch {
@@ -140,12 +162,12 @@ export function ImageLightbox({
     try {
       if (!activeScheme) {
         const translated = await translateRawTextForPrompt(text, openaiConfig);
-        setPositivePrompt(translated.text);
+        setBodyPrompt(translated.text);
         setCharCaptions([]);
         setInlineNotice(
           translated.translated
-            ? '已将原文自动译成英文并填入正面提示词'
-            : '已将原文填入正面提示词'
+            ? '已将原文自动译成英文并填入中间正面词框'
+            : '已将原文填入中间正面词框'
         );
         return;
       }
@@ -158,8 +180,10 @@ export function ImageLightbox({
         femaleFocus: false,
         userWish: userWish.trim(),
       });
-      const translated = await translateRawTextForPrompt(direct.positivePrompt, openaiConfig);
-      setPositivePrompt(translated.text);
+      const translated = await translateRawTextForPrompt(direct.bodyPrompt, openaiConfig);
+      setPrefixPrompt(activeScheme.prefixPrompt.trim());
+      setBodyPrompt(translated.text);
+      setSuffixPrompt(activeScheme.suffixPrompt.trim());
       if (!negativePrompt.trim() && direct.negativePrompt) {
         setNegativePrompt(direct.negativePrompt);
       }
@@ -167,8 +191,8 @@ export function ImageLightbox({
       setInlineNotice(
         translated.translated
           ? direct.truncated
-            ? '已将原文自动译成英文填入（智能截断至完整句），可直接修改后原词重绘'
-            : '已将原文自动译成英文并关联角色外貌，可直接修改后原词重绘'
+            ? '已将原文自动译成英文填入中间框（前置/后置词已保留独立），可直接修改后原词重绘'
+            : '已将原文自动译成英文填入中间框并保留画师串/后置词，可直接原词重绘'
           : direct.truncated
             ? '已填入原文（已智能截断至完整句），可直接修改后重绘'
             : '已填入原文与关联角色外貌，可直接修改后重绘'
@@ -189,7 +213,10 @@ export function ImageLightbox({
       .filter((slot) => slot.caption.length > 0);
 
   const handleSubmitDirectRegenerate = () => {
-    const cleanPos = positivePrompt.trim();
+    const cleanPrefix = prefixPrompt.trim();
+    const cleanBody = bodyPrompt.trim();
+    const cleanSuffix = suffixPrompt.trim();
+    const cleanPos = joinPromptParts(cleanPrefix, cleanBody, cleanSuffix);
     if (!cleanPos) {
       setInlineNotice('请先填写正面提示词或点“填入正面词”');
       return;
@@ -199,6 +226,9 @@ export function ImageLightbox({
     onRegenerate(illustration, {
       mode: 'direct',
       positivePrompt: cleanPos,
+      prefixPrompt: cleanPrefix,
+      bodyPrompt: cleanBody,
+      suffixPrompt: cleanSuffix,
       negativePrompt: negativePrompt.trim(),
       rawSelection: rawSelection.trim(),
       userWish: userWish.trim() || undefined,
@@ -207,9 +237,9 @@ export function ImageLightbox({
   };
 
   const handleTranslateField = async (field: 'positive' | 'negative') => {
-    const sourceText = (field === 'positive' ? positivePrompt : negativePrompt).trim();
+    const sourceText = (field === 'positive' ? bodyPrompt : negativePrompt).trim();
     if (!sourceText) {
-      setInlineNotice(field === 'positive' ? '正面提示词为空，无法翻译' : '负面提示词为空，无法翻译');
+      setInlineNotice(field === 'positive' ? '中间正面提示词为空，无法翻译' : '负面提示词为空，无法翻译');
       return;
     }
     const targetLang: 'zh' | 'en' = hasChineseChars(sourceText) ? 'en' : 'zh';
@@ -217,7 +247,7 @@ export function ImageLightbox({
     setInlineNotice('');
     try {
       const result = await translatePromptText(sourceText, targetLang, openaiConfig);
-      if (field === 'positive') setPositivePrompt(result.text);
+      if (field === 'positive') setBodyPrompt(result.text);
       else setNegativePrompt(result.text);
       const via =
         result.backend === 'free-web'
@@ -229,7 +259,11 @@ export function ImageLightbox({
               : result.backend === 'local-ai'
                 ? '本地模型'
                 : '云端 AI';
-      setInlineNotice(`已通过${via}译成${targetLang === 'en' ? '英文' : '中文'}`);
+      setInlineNotice(
+        field === 'positive'
+          ? `已通过${via}仅翻译中间提示词为${targetLang === 'en' ? '英文' : '中文'}（前后置词未改动）`
+          : `已通过${via}译成${targetLang === 'en' ? '英文' : '中文'}`
+      );
     } catch (err) {
       setInlineNotice(err instanceof Error ? err.message : '翻译失败，请检查配置里的翻译接口');
     } finally {
@@ -242,7 +276,10 @@ export function ImageLightbox({
       setInlineNotice('尚未配置 AI 接口或启用本地模型，请先前往配置，或使用“原词重绘”');
       return;
     }
-    if (!rawSelection.trim() && !userWish.trim() && !positivePrompt.trim()) {
+    const cleanPrefix = prefixPrompt.trim();
+    const cleanBody = bodyPrompt.trim();
+    const cleanSuffix = suffixPrompt.trim();
+    if (!rawSelection.trim() && !userWish.trim() && !cleanBody) {
       setInlineNotice('请先填写原文或画面要求后再使用智能重绘');
       return;
     }
@@ -250,7 +287,10 @@ export function ImageLightbox({
     onClose();
     onRegenerate(illustration, {
       mode: 'thinking',
-      positivePrompt: positivePrompt.trim(),
+      positivePrompt: joinPromptParts(cleanPrefix, cleanBody, cleanSuffix),
+      prefixPrompt: cleanPrefix,
+      bodyPrompt: cleanBody,
+      suffixPrompt: cleanSuffix,
       negativePrompt: negativePrompt.trim(),
       rawSelection: rawSelection.trim(),
       userWish: userWish.trim() || undefined,
@@ -342,9 +382,27 @@ export function ImageLightbox({
             </label>
 
             <div className="pt-3 border-t border-[var(--border-hairline)] space-y-3">
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-[var(--text-muted)]">
+                  前置词 / 画师串（翻译不改动）
+                </span>
+                <textarea
+                  rows={2}
+                  value={prefixPrompt}
+                  onChange={(e) => {
+                    setPrefixPrompt(e.target.value);
+                    if (inlineNotice) setInlineNotice('');
+                  }}
+                  placeholder="可选：画师串、风格前缀..."
+                  className="w-full text-xs font-mono-tabular leading-relaxed text-[var(--text-secondary)] bg-[var(--bg-canvas)]/70 p-2 rounded-lg border border-[var(--border-hairline)] resize-y focus:outline-none focus:border-[var(--accent)]"
+                />
+              </label>
+
               <label className="block space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-[var(--text-secondary)]">正面提示词</span>
+                  <span className="text-xs font-medium text-[var(--text-secondary)]">
+                    正面提示词（主体 · 仅翻译此框）
+                  </span>
                   <div className="flex items-center gap-3">
                     <button
                       type="button"
@@ -360,7 +418,7 @@ export function ImageLightbox({
                       <span>
                         {translatingField === 'positive'
                           ? '翻译中'
-                          : hasChineseChars(positivePrompt)
+                          : hasChineseChars(bodyPrompt)
                             ? '译成英文'
                             : '译成中文'}
                       </span>
@@ -371,19 +429,35 @@ export function ImageLightbox({
                       className="text-xs text-[var(--accent)] hover:underline flex items-center gap-1 min-h-[28px]"
                     >
                       <Copy className="w-3.5 h-3.5" />
-                      <span>{copied ? '已复制' : '复制'}</span>
+                      <span>{copied ? '已复制' : '复制全部'}</span>
                     </button>
                   </div>
                 </div>
                 <textarea
-                  rows={5}
-                  value={positivePrompt}
+                  rows={4}
+                  value={bodyPrompt}
                   onChange={(e) => {
-                    setPositivePrompt(e.target.value);
+                    setBodyPrompt(e.target.value);
                     if (inlineNotice) setInlineNotice('');
                   }}
-                  placeholder="直接在此修改正面提示词..."
+                  placeholder="直接在此修改主体画面提示词..."
                   className="w-full text-xs font-mono-tabular leading-relaxed text-[var(--text-primary)] bg-[var(--bg-canvas)] p-2.5 rounded-lg border border-[var(--border-hairline)] resize-y focus:outline-none focus:border-[var(--accent)]"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-[var(--text-muted)]">
+                  后置提示词 / 质量词（翻译不改动）
+                </span>
+                <textarea
+                  rows={2}
+                  value={suffixPrompt}
+                  onChange={(e) => {
+                    setSuffixPrompt(e.target.value);
+                    if (inlineNotice) setInlineNotice('');
+                  }}
+                  placeholder="可选：质量词、后置收尾词..."
+                  className="w-full text-xs font-mono-tabular leading-relaxed text-[var(--text-secondary)] bg-[var(--bg-canvas)]/70 p-2 rounded-lg border border-[var(--border-hairline)] resize-y focus:outline-none focus:border-[var(--accent)]"
                 />
               </label>
 

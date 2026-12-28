@@ -333,22 +333,175 @@ export function resolveDimensions(
   return { width: scheme.width || 832, height: scheme.height || 1216 };
 }
 
-export function combineFullPrompt(basePrompt: string, scheme: ImageScheme): string {
-  const parts = [scheme.prefixPrompt.trim(), basePrompt.trim(), scheme.suffixPrompt.trim()].filter(
-    Boolean
-  );
+export function ensureSelectionInMessages(
+  messages: CompiledMessage[],
+  rawSelection: string,
+  options?: {
+    contextSnippet?: string;
+    userWish?: string;
+    matchedCharacters?: CharacterCard[];
+  }
+): CompiledMessage[] {
+  const selection = rawSelection.trim();
+  if (!selection) return messages;
+  const compact = (s: string) => s.replace(/\s+/g, '');
+  const compactSel = compact(selection);
+  const probeHead = compactSel.length <= 36 ? compactSel : compactSel.slice(0, 28);
+  const probeTail = compactSel.length > 64 ? compactSel.slice(-24) : '';
+  const hasSelectionInUserTurn = messages.some((msg) => {
+    if (msg.role === 'system') return false;
+    const compactContent = compact(msg.content);
+    if (!compactContent.includes(probeHead)) return false;
+    if (probeTail && !compactContent.includes(probeTail)) return false;
+    return true;
+  });
+  if (hasSelectionInUserTurn) return messages;
+
+  const chars = options?.matchedCharacters || [];
+  const context = options?.contextSnippet?.trim() || '';
+  const wish = options?.userWish?.trim() || '';
+  const appendedContent = [
+    ...(chars.length > 0
+      ? [
+          `【本段角色外观参考】\n${chars
+            .map((c) => `- ${c.name}：${c.appearanceTags}`)
+            .join('\n')}`,
+        ]
+      : []),
+    `【本次必须围绕的目标正文（优先级最高，请严格依此段画面提炼）】\n${selection}`,
+    ...(context
+      ? [
+          `【前后文参考（仅用于确认人称指代与角色外观连续性，勿改选其他场景）】\n${context}`,
+        ]
+      : []),
+    ...(wish ? [`【用户画面要求（高权重）】\n${wish}`] : []),
+  ].join('\n\n');
+
+  return [
+    ...messages,
+    {
+      role: 'user',
+      content: appendedContent,
+    },
+  ];
+}
+
+function splitPromptTags(text: string): string[] {
+  return text
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function normalizeTagKey(tag: string): string {
+  return tag.toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+function dedupeTagsInOrder(tags: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const tag of tags) {
+    const key = normalizeTagKey(tag);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(tag);
+  }
+  return out;
+}
+
+export function joinPromptParts(prefix: string, body: string, suffix: string): string {
+  const parts = [prefix.trim(), body.trim(), suffix.trim()].filter(Boolean);
   if (parts.length === 0) return '';
   const joined = parts.join(', ');
-  // Deduplicate comma-separated tags case-insensitively (e.g., avoid repeated quality tags)
-  const segments = joined.split(',').map((s) => s.trim()).filter(Boolean);
+  const segments = splitPromptTags(joined);
   if (segments.length <= 2) return joined;
-  const seen = new Set<string>();
-  const deduped: string[] = [];
-  for (const seg of segments) {
-    const key = seg.toLowerCase().replace(/\s+/g, ' ');
-    if (seen.has(key)) continue;
-    seen.add(key);
-    deduped.push(seg);
-  }
-  return deduped.join(', ');
+  return dedupeTagsInOrder(segments).join(', ');
 }
+
+export function splitFullPrompt(
+  fullPrompt: string,
+  scheme?: Pick<ImageScheme, 'prefixPrompt' | 'suffixPrompt'>
+): { prefixPrompt: string; bodyPrompt: string; suffixPrompt: string } {
+  const raw = (fullPrompt || '').trim();
+  const schemePrefix = scheme?.prefixPrompt?.trim() || '';
+  const schemeSuffix = scheme?.suffixPrompt?.trim() || '';
+
+  if (!raw) {
+    return {
+      prefixPrompt: schemePrefix,
+      bodyPrompt: '',
+      suffixPrompt: schemeSuffix,
+    };
+  }
+
+  let remainingTags = splitPromptTags(raw);
+  let matchedPrefix = '';
+  let matchedSuffix = '';
+
+  if (schemePrefix) {
+    const prefixTags = dedupeTagsInOrder(splitPromptTags(schemePrefix));
+    if (prefixTags.length > 0 && remainingTags.length >= prefixTags.length) {
+      const startsWithPrefix = prefixTags.every(
+        (t, idx) => normalizeTagKey(remainingTags[idx]) === normalizeTagKey(t)
+      );
+      if (startsWithPrefix) {
+        matchedPrefix = remainingTags.slice(0, prefixTags.length).join(', ');
+        remainingTags = remainingTags.slice(prefixTags.length);
+      }
+    }
+  }
+
+  if (schemeSuffix) {
+    const suffixTags = dedupeTagsInOrder(splitPromptTags(schemeSuffix));
+    if (suffixTags.length > 0 && remainingTags.length >= suffixTags.length) {
+      const offset = remainingTags.length - suffixTags.length;
+      const endsWithSuffix = suffixTags.every(
+        (t, idx) => normalizeTagKey(remainingTags[offset + idx]) === normalizeTagKey(t)
+      );
+      if (endsWithSuffix) {
+        matchedSuffix = remainingTags.slice(offset).join(', ');
+        remainingTags = remainingTags.slice(0, offset);
+      }
+    }
+    if (!matchedSuffix && suffixTags.length > 0) {
+      // Handle combineFullPrompt deduplication where some suffix tags already appeared in prefix or body
+      const prefixKeySet = new Set(splitPromptTags(matchedPrefix).map(normalizeTagKey));
+      let tail = remainingTags.length - 1;
+      let matchedCount = 0;
+      let valid = true;
+      for (let j = suffixTags.length - 1; j >= 0; j -= 1) {
+        const key = normalizeTagKey(suffixTags[j]);
+        if (tail >= 0 && normalizeTagKey(remainingTags[tail]) === key) {
+          tail -= 1;
+          matchedCount += 1;
+        } else {
+          const appearsEarlier =
+            prefixKeySet.has(key) ||
+            remainingTags
+              .slice(0, Math.max(0, tail + 1))
+              .some((r) => normalizeTagKey(r) === key);
+          if (!appearsEarlier) {
+            valid = false;
+            break;
+          }
+        }
+      }
+      const minRequired = suffixTags.length >= 2 ? Math.max(2, Math.ceil(suffixTags.length / 2)) : 1;
+      if (valid && matchedCount >= minRequired) {
+        matchedSuffix = schemeSuffix;
+        remainingTags = remainingTags.slice(0, tail + 1);
+      }
+    }
+  }
+
+  return {
+    prefixPrompt: matchedPrefix,
+    bodyPrompt: remainingTags.join(', '),
+    suffixPrompt: matchedSuffix,
+  };
+}
+
+export function combineFullPrompt(basePrompt: string, scheme: ImageScheme): string {
+  return joinPromptParts(scheme.prefixPrompt, basePrompt, scheme.suffixPrompt);
+}
+

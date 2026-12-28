@@ -363,7 +363,8 @@ export default function App() {
             chs.find((c) => c.index === ill.chapterIndex);
         }
       }
-      const fallbackText = edits.rawSelection || ill.recipe.rawSelection || edits.positivePrompt;
+      const fallbackText =
+        edits.rawSelection || ill.recipe.rawSelection || edits.bodyPrompt || edits.positivePrompt;
       const now = Date.now();
       const effectiveBook: Book = book || {
         id: ill.bookId,
@@ -418,6 +419,9 @@ export default function App() {
       endpointName: ep.name,
       characterIds: ill.characterIds,
       positivePrompt: edits.positivePrompt,
+      ...(edits.prefixPrompt !== undefined ? { prefixPrompt: edits.prefixPrompt } : {}),
+      ...(edits.bodyPrompt !== undefined ? { bodyPrompt: edits.bodyPrompt } : {}),
+      ...(edits.suffixPrompt !== undefined ? { suffixPrompt: edits.suffixPrompt } : {}),
       negativePrompt: edits.negativePrompt,
       ...(edits.charCaptions && edits.charCaptions.length > 0
         ? { charCaptions: edits.charCaptions }

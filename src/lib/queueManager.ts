@@ -26,6 +26,7 @@ import {
   buildCharCaptionsInstruction,
   combineFullPrompt,
   compilePresetMessages,
+  ensureSelectionInMessages,
   matchCharactersInText,
   parseLlmPromptOutput,
   resolveDimensions,
@@ -246,12 +247,16 @@ class ImageQueueManager {
           femaleFocus: false,
           userWish: (input.userWish || task.userWish || '').trim(),
         });
-        const translatedPos = await translateRawTextForPrompt(direct.positivePrompt, cloudConfig);
+        const translatedBody = await translateRawTextForPrompt(direct.bodyPrompt, cloudConfig);
+        const finalPositive = combineFullPrompt(translatedBody.text, scheme);
         const dims = resolveDimensions(scheme);
         task.endpointId = endpoint.id;
         task.endpointName = endpoint.name;
         task.characterIds = direct.matchedChars.map((c) => c.id);
-        task.positivePrompt = translatedPos.text;
+        task.prefixPrompt = scheme.prefixPrompt.trim();
+        task.bodyPrompt = translatedBody.text.trim();
+        task.suffixPrompt = scheme.suffixPrompt.trim();
+        task.positivePrompt = finalPositive;
         task.negativePrompt = direct.negativePrompt;
         task.schemeName = scheme.name;
         task.model = scheme.model;
@@ -263,8 +268,8 @@ class ImageQueueManager {
         task.noiseSchedule = scheme.noiseSchedule;
         task.promptMode = promptMode;
         task.presetName = missingLlm
-          ? translatedPos.translated ? '原文直发（已自动译英 · 未配LLM）' : '原文直发（未配LLM）'
-          : translatedPos.translated ? '原文直发（已自动译英 · 无预设）' : '原文直发（无预设）';
+          ? translatedBody.translated ? '原文直发（已自动译英 · 未配LLM）' : '原文直发（未配LLM）'
+          : translatedBody.translated ? '原文直发（已自动译英 · 无预设）' : '原文直发（无预设）';
         task.error = undefined;
         task.status = 'queued';
         this.extractInputs.delete(task.id);
@@ -322,10 +327,10 @@ class ImageQueueManager {
     saveRunHistory(runStart.history);
 
     try {
-      // Expand context window to ~3 pages around the selected paragraph (unless already covered by selection)
-      const beforeLimit = Math.max(openaiConfig?.contextBefore ?? 2, 8);
-      const afterLimit = Math.max(openaiConfig?.contextAfter ?? 1, 8);
-      const MAX_SIDE_CHARS = 1600;
+      // Respect configured context window (capped so surrounding paragraphs do not drown out rawSelection)
+      const beforeLimit = Math.min(Math.max(0, openaiConfig?.contextBefore ?? 2), 4);
+      const afterLimit = Math.min(Math.max(0, openaiConfig?.contextAfter ?? 1), 3);
+      const MAX_SIDE_CHARS = 700;
       const stripTags = openaiConfig?.customStripTags ?? DEFAULT_STRIP_TAGS;
       const beforeLines: string[] = [];
       let usedBefore = 0;
@@ -349,9 +354,10 @@ class ImageQueueManager {
         afterLines.push(t);
         usedAfter += t.length;
       }
+      const hasNeighborScope = beforeLimit > 0 || afterLimit > 0;
       const contextSnippet =
         [...beforeLines, ...afterLines].join('\n') ||
-        (input.fallbackContextSnippet || task.contextSnippet || '').trim();
+        (hasNeighborScope ? (input.fallbackContextSnippet || task.contextSnippet || '').trim() : '');
 
       const latestCharacters = this.charactersProvider();
       const activeCharacters = latestCharacters.length > 0 ? latestCharacters : characters;
@@ -378,14 +384,18 @@ class ImageQueueManager {
       if (localAiEnabled && localAiSettings) {
         const localPresetMessages = preset
           ? [
-              ...compilePresetMessages({
-                preset,
-                promptMode,
-                selection: rawSelection,
-                context: contextSnippet,
-                matchedCharacters: matchedChars,
-                scheme,
-              }),
+              ...ensureSelectionInMessages(
+                compilePresetMessages({
+                  preset,
+                  promptMode,
+                  selection: rawSelection,
+                  context: contextSnippet,
+                  matchedCharacters: matchedChars,
+                  scheme,
+                }),
+                rawSelection,
+                { contextSnippet, userWish: userWishText, matchedCharacters: matchedChars }
+              ),
               ...(memoryContext.trim()
                 ? [{
                     role: 'system' as const,
@@ -419,7 +429,7 @@ class ImageQueueManager {
         if (!parsed.positive) throw new Error('本地模型没有生成有效的英文绘图提示词');
       } else {
         if (!preset) throw new Error('请先在配置中设置提示词预设');
-        const compiledMessages = compilePresetMessages({
+        const compiledBase = compilePresetMessages({
           preset,
           promptMode,
           selection: rawSelection,
@@ -428,9 +438,15 @@ class ImageQueueManager {
           scheme,
         });
 
-        if (compiledMessages.length === 0) {
+        if (compiledBase.length === 0) {
           throw new Error('当前提示词预设没有启用的内容块');
         }
+
+        const compiledMessages = ensureSelectionInMessages(compiledBase, rawSelection, {
+          contextSnippet,
+          userWish: userWishText,
+          matchedCharacters: matchedChars,
+        });
 
         if (memoryContext.trim()) {
           compiledMessages.push({
@@ -518,7 +534,17 @@ class ImageQueueManager {
             },
             {
               role: 'user',
-              content: `${matchedChars.length > 0 ? `【角色外观】\n${matchedChars.map((c) => `${c.name}: ${c.appearanceTags}`).join('\n')}\n\n` : ''}【正文】\n${rawSelection}\n${contextSnippet}`.slice(0, 3800),
+              content: [
+                ...(matchedChars.length > 0
+                  ? [`【角色外观】\n${matchedChars.map((c) => `${c.name}: ${c.appearanceTags}`).join('\n')}`]
+                  : []),
+                `【本次目标正文（优先级最高）】\n${rawSelection}`,
+                ...(contextSnippet
+                  ? [`【前后文参考（仅用于确认人称与外貌连续性）】\n${contextSnippet}`]
+                  : []),
+              ]
+                .join('\n\n')
+                .slice(0, 3800),
             },
           ];
           rawOutput = await callProxy(fallbackMessages, 2200, false, '手动重试');
@@ -598,6 +624,9 @@ class ImageQueueManager {
       task.endpointId = endpoint.id;
       task.endpointName = endpoint.name;
       task.characterIds = finalCharIds;
+      task.prefixPrompt = scheme.prefixPrompt.trim();
+      task.bodyPrompt = cleanedPositive.trim();
+      task.suffixPrompt = scheme.suffixPrompt.trim();
       task.positivePrompt = finalPositive;
       task.negativePrompt = finalNegative;
       task.charCaptions =
@@ -644,12 +673,16 @@ class ImageQueueManager {
           femaleFocus: false,
           userWish: (input.userWish || task.userWish || '').trim(),
         });
-        const translatedPos = await translateRawTextForPrompt(direct.positivePrompt, cloudConfig);
+        const translatedBody = await translateRawTextForPrompt(direct.bodyPrompt, cloudConfig);
+        const finalPositive = combineFullPrompt(translatedBody.text, scheme);
         const dims = resolveDimensions(scheme);
         task.endpointId = endpoint.id;
         task.endpointName = endpoint.name;
         task.characterIds = direct.matchedChars.map((c) => c.id);
-        task.positivePrompt = translatedPos.text;
+        task.prefixPrompt = scheme.prefixPrompt.trim();
+        task.bodyPrompt = translatedBody.text.trim();
+        task.suffixPrompt = scheme.suffixPrompt.trim();
+        task.positivePrompt = finalPositive;
         task.negativePrompt = direct.negativePrompt;
         task.charCaptions = undefined;
         task.schemeName = scheme.name;
@@ -661,7 +694,7 @@ class ImageQueueManager {
         task.height = dims.height;
         task.noiseSchedule = scheme.noiseSchedule;
         task.promptMode = promptMode;
-        task.presetName = translatedPos.translated ? '原文直发（已自动译英 · 提炼兜底）' : '原文直发（提炼失败兜底）';
+        task.presetName = translatedBody.translated ? '原文直发（已自动译英 · 提炼兜底）' : '原文直发（提炼失败兜底）';
         task.error = undefined;
         task.status = 'queued';
         this.extractInputs.delete(task.id);
@@ -927,6 +960,9 @@ class ImageQueueManager {
         createdAt: Date.now(),
         recipe: {
           positivePrompt: task.positivePrompt,
+          ...(task.prefixPrompt !== undefined ? { prefixPrompt: task.prefixPrompt } : {}),
+          ...(task.bodyPrompt !== undefined ? { bodyPrompt: task.bodyPrompt } : {}),
+          ...(task.suffixPrompt !== undefined ? { suffixPrompt: task.suffixPrompt } : {}),
           negativePrompt: task.negativePrompt,
           ...(task.charCaptions && task.charCaptions.length > 0
             ? { charCaptions: task.charCaptions }
