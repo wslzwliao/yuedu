@@ -1,4 +1,4 @@
-import { DEFAULT_STRIP_TAGS, isNaturalLanguageModel } from '../defaults';
+import { DEFAULT_OPENAI_CONFIG, DEFAULT_STRIP_TAGS, isNaturalLanguageModel } from '../defaults';
 import type {
   Book,
   Chapter,
@@ -216,6 +216,7 @@ class ImageQueueManager {
       endpoints[0];
 
     const openaiConfig = this.openAiConfigProvider();
+    const cloudConfig = openaiConfig ?? DEFAULT_OPENAI_CONFIG;
     const localAiSettings = await loadKV<LocalAiSettings>('localAiSettings');
     const localAiEnabled = Boolean(localAiSettings?.enabled);
     const missingLlm = !openaiConfig || !openaiConfig.baseUrl.trim() || !openaiConfig.model.trim();
@@ -357,7 +358,7 @@ class ImageQueueManager {
       );
       const promptMode: PromptMode =
         scheme.preferredPromptMode ||
-        (isNaturalLanguageModel(scheme.model) ? 'natural' : openaiConfig.promptMode);
+        (isNaturalLanguageModel(scheme.model) ? 'natural' : cloudConfig.promptMode);
 
       const userWishText = (input.userWish || task.userWish || '').trim();
       let rawOutput = '';
@@ -367,7 +368,7 @@ class ImageQueueManager {
       if (localAiEnabled && localAiSettings) {
         const localResult = await localAiPlugin.generatePrompt(localAiSettings, {
           selection: rawSelection,
-          context: contextSnippet,
+          context: [contextSnippet, memoryContext ? `【角色连续性记忆】\n${memoryContext}` : ''].filter(Boolean).join('\n'),
           characters: matchedChars.map((character) =>
             `${character.name}: ${character.appearanceTags}`
           ).join('\n'),
@@ -430,15 +431,15 @@ class ImageQueueManager {
                 'x-log-source': encodeURIComponent(sourceLabel),
               },
               body: JSON.stringify({
-                baseUrl: openaiConfig.baseUrl,
-            protocol: openaiConfig.protocol || 'openai',
-                apiKey: openaiConfig.apiKey,
-                model: openaiConfig.model,
+                baseUrl: cloudConfig.baseUrl,
+            protocol: cloudConfig.protocol || 'openai',
+                apiKey: cloudConfig.apiKey,
+                model: cloudConfig.model,
                 messages: filtered.messages,
-                temperature: openaiConfig.temperature,
-                maxTokens: Math.max(openaiConfig.maxTokens || 1600, tokens),
-                reasoningEffort: openaiConfig.reasoningEffort || '',
-                jsonMode: allowJsonMode && Boolean(openaiConfig.jsonMode),
+                temperature: cloudConfig.temperature,
+                maxTokens: Math.max(cloudConfig.maxTokens || 1600, tokens),
+                reasoningEffort: cloudConfig.reasoningEffort || '',
+                jsonMode: allowJsonMode && Boolean(cloudConfig.jsonMode),
               }),
             });
             const data = (await res.json()) as { content?: string; error?: string };
@@ -573,7 +574,7 @@ class ImageQueueManager {
       task.noiseSchedule = scheme.noiseSchedule;
       task.contextSnippet = contextSnippet;
       task.promptMode = promptMode;
-      task.presetName = preset.name;
+      task.presetName = localAiEnabled\n        ? `本地模型 · ${localAiSettings?.model || '提示词生成'}`\n        : preset?.name || '云端提示词生成';
       task.error = undefined;
       task.status = 'queued';
 
