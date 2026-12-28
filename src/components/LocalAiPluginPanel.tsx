@@ -78,6 +78,7 @@ export function LocalAiPluginPanel() {
     activePort?: number;
     activeGpuLayers?: number;
     activeThreads?: number;
+    activeVulkanCompat?: boolean;
     lastError?: string;
   } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -131,12 +132,13 @@ export function LocalAiPluginPanel() {
     }
     const gpuLayers = Math.max(0, Math.min(999, Math.trunc(Number(targetSettings.gpuLayers) || 0)));
     const threads = Math.max(0, Math.min(32, Math.trunc(Number(targetSettings.threads) || 0)));
+    const vulkanCompatMode = Boolean(targetSettings.vulkanCompatMode);
     setServerBusy(true);
     try {
       const res = await fetch('/api/system/local-ai/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ modelPath, port, contextSize: 4096, gpuLayers, threads }),
+        body: JSON.stringify({ modelPath, port, contextSize: 4096, gpuLayers, threads, vulkanCompatMode }),
       });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || '启动本地服务失败');
@@ -148,11 +150,14 @@ export function LocalAiPluginPanel() {
         managedPort: port,
         gpuLayers,
         threads,
+        vulkanCompatMode,
       };
       setSettings(updated);
       await saveKV('localAiSettings', updated);
       await refreshServerStatus();
-      const accelHint = gpuLayers > 0 ? ` · GPU -ngl ${gpuLayers}` : ' · 纯 CPU';
+      const accelHint = gpuLayers > 0
+        ? ` · GPU -ngl ${gpuLayers}${vulkanCompatMode ? ' (Vulkan兼容)' : ''}`
+        : ' · 纯 CPU';
       const threadHint = threads > 0 ? ` · ${threads} 线程` : '';
       setMessage(
         data.state === 'running'
@@ -679,15 +684,66 @@ export function LocalAiPluginPanel() {
                 </label>
               </div>
 
+              {(serverStatus.gpuSupported || (settings.gpuLayers || 0) > 0 || settings.vulkanCompatMode) && (
+                <label className="flex items-start gap-2 pt-1 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settings.vulkanCompatMode)}
+                    onChange={(e) => update({ vulkanCompatMode: e.target.checked })}
+                    className="mt-0.5 rounded border-[var(--border-hairline)] accent-[var(--accent)]"
+                  />
+                  <span className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                    Vulkan 兼容模式（禁用 CoopMat / FP16 / 整数点积扩展；Adreno 等手机 GPU 报 <span className="font-mono-tabular">createComputePipeline: ErrorUnknown</span> 时勾选）
+                  </span>
+                </label>
+              )}
+
               {serverStatus.running && (
                 <p className="text-[11px] text-[var(--text-secondary)]">
-                  当前运行参数：{(serverStatus.activeGpuLayers || 0) > 0 ? `GPU -ngl ${serverStatus.activeGpuLayers}` : '纯 CPU'}
+                  当前运行参数：{(serverStatus.activeGpuLayers || 0) > 0 ? `GPU -ngl ${serverStatus.activeGpuLayers}${serverStatus.activeVulkanCompat ? '（Vulkan兼容）' : ''}` : '纯 CPU'}
                   {(serverStatus.activeThreads || 0) > 0 ? ` · ${serverStatus.activeThreads} 线程` : ' · 自动线程'}
                 </p>
               )}
 
               {serverStatus.lastError && (
-                <p className="text-[11px] text-[var(--danger)] break-all">{serverStatus.lastError}</p>
+                <div className="space-y-1.5">
+                  <p className="text-[11px] text-[var(--danger)] break-all">{serverStatus.lastError}</p>
+                  {/createComputePipeline|ErrorUnknown|vk::Device/i.test(serverStatus.lastError) && (
+                    <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-2 space-y-1.5">
+                      <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                        检测到手机 GPU（如 Adreno 750）Vulkan 驱动编译计算着色器失败，建议先用兼容模式重试，或直接切回纯 CPU（骁龙 8 Gen 3 跑 1.7B 纯 CPU 也很快）。
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {!settings.vulkanCompatMode && (settings.gpuLayers || 0) > 0 && (
+                          <button
+                            type="button"
+                            disabled={serverBusy}
+                            onClick={() => {
+                              const next = { ...settings, vulkanCompatMode: true };
+                              setSettings(next);
+                              void startManagedServer(next);
+                            }}
+                            className="h-7 px-2.5 rounded-md border border-[var(--accent)] text-[var(--accent)] text-[11px] font-medium disabled:opacity-50"
+                          >
+                            兼容模式重试
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={serverBusy}
+                          onClick={() => {
+                            const next = { ...settings, gpuLayers: 0 };
+                            setSettings(next);
+                            void startManagedServer(next);
+                          }}
+                          className="h-7 px-2.5 rounded-md border border-[var(--border-hairline)] text-[var(--text-secondary)] text-[11px] font-medium disabled:opacity-50"
+                        >
+                          切回纯 CPU 启动
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
               )}
 
               <div className="flex flex-wrap gap-2">

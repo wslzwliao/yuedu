@@ -15,6 +15,7 @@ export interface LocalAiSettings {
   managedPort?: number;
   gpuLayers?: number;
   threads?: number;
+  vulkanCompatMode?: boolean;
 }
 
 export interface LocalAiPromptRequest {
@@ -186,6 +187,7 @@ export const DEFAULT_LOCAL_AI_SETTINGS: LocalAiSettings = {
   maxTokens: 900,
   gpuLayers: 0,
   threads: 0,
+  vulkanCompatMode: false,
 };
 
 function endpoint(baseUrl: string, suffix: string): string {

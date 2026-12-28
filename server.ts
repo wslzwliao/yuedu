@@ -2509,6 +2509,7 @@ let managedLocalAiModelPath = '';
 let managedLocalAiPort = 8080;
 let managedLocalAiGpuLayers = 0;
 let managedLocalAiThreads = 0;
+let managedLocalAiVulkanCompat = false;
 let managedLocalAiLastError = '';
 let cachedGpuDetect: { key: string; devices: string[] } | null = null;
 
@@ -2721,6 +2722,7 @@ app.get('/api/system/local-ai/status', async (req: Request, res: Response) => {
     activePort: managedLocalAiProc ? managedLocalAiPort : undefined,
     activeGpuLayers: managedLocalAiProc ? managedLocalAiGpuLayers : undefined,
     activeThreads: managedLocalAiProc ? managedLocalAiThreads : undefined,
+    activeVulkanCompat: managedLocalAiProc ? managedLocalAiVulkanCompat : undefined,
     lastError: managedLocalAiLastError || undefined,
   });
 });
@@ -2768,6 +2770,7 @@ app.post('/api/system/local-ai/start', async (req: Request, res: Response) => {
   const threads = Number.isFinite(rawThreads)
     ? Math.max(0, Math.min(32, Math.trunc(rawThreads)))
     : 0;
+  const vulkanCompatMode = Boolean(req.body?.vulkanCompatMode);
   const gpuDevices = await detectLlamaGpuDevices(binaryPath);
 
   if (managedLocalAiProc) {
@@ -2775,7 +2778,8 @@ app.post('/api/system/local-ai/start', async (req: Request, res: Response) => {
       managedLocalAiModelPath === resolvedModelPath &&
       managedLocalAiPort === port &&
       managedLocalAiGpuLayers === gpuLayers &&
-      managedLocalAiThreads === threads
+      managedLocalAiThreads === threads &&
+      managedLocalAiVulkanCompat === vulkanCompatMode
     ) {
       const healthy = await probeLocalAiHealth(port);
       if (healthy) managedLocalAiState = 'running';
@@ -2786,6 +2790,7 @@ app.post('/api/system/local-ai/start', async (req: Request, res: Response) => {
         activePort: port,
         activeGpuLayers: managedLocalAiGpuLayers,
         activeThreads: managedLocalAiThreads,
+        activeVulkanCompat: managedLocalAiVulkanCompat,
         gpuSupported: gpuDevices.length > 0,
         gpuDevices,
         baseUrl: `http://127.0.0.1:${port}/v1`,
@@ -2800,6 +2805,7 @@ app.post('/api/system/local-ai/start', async (req: Request, res: Response) => {
   managedLocalAiPort = port;
   managedLocalAiGpuLayers = gpuLayers;
   managedLocalAiThreads = threads;
+  managedLocalAiVulkanCompat = vulkanCompatMode;
   managedLocalAiLastError = '';
 
   const llamaArgs = [
@@ -2811,10 +2817,21 @@ app.post('/api/system/local-ai/start', async (req: Request, res: Response) => {
   if (gpuLayers > 0) llamaArgs.push('-ngl', String(gpuLayers));
   if (threads > 0) llamaArgs.push('-t', String(threads));
 
+  const spawnEnv: NodeJS.ProcessEnv = vulkanCompatMode && gpuLayers > 0
+    ? {
+        ...process.env,
+        GGML_VK_DISABLE_COOPMAT: '1',
+        GGML_VK_DISABLE_COOPMAT2: '1',
+        GGML_VK_DISABLE_F16: '1',
+        GGML_VK_DISABLE_INTEGER_DOT_PRODUCT: '1',
+      }
+    : process.env;
+
   const proc = spawn(binaryPath, llamaArgs, {
     shell: false,
     stdio: ['ignore', 'ignore', 'pipe'],
     windowsHide: true,
+    env: spawnEnv,
   });
   managedLocalAiProc = proc;
 
@@ -2864,6 +2881,7 @@ app.post('/api/system/local-ai/start', async (req: Request, res: Response) => {
     activePort: port,
     activeGpuLayers: managedLocalAiGpuLayers,
     activeThreads: managedLocalAiThreads,
+    activeVulkanCompat: managedLocalAiVulkanCompat,
     gpuSupported: gpuDevices.length > 0,
     gpuDevices,
     baseUrl: `http://127.0.0.1:${port}/v1`,
