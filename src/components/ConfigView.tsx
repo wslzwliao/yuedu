@@ -10,6 +10,8 @@ import {
   ChevronRight,
   Copy,
   Download,
+  Eye,
+  EyeOff,
   Globe,
   Plus,
   RefreshCw,
@@ -50,6 +52,7 @@ import {
 import { AuditFilterPanel } from './AuditFilterPanel';
 import { VisualSceneLexiconPanel } from './VisualSceneLexiconPanel';
 import { SystemUpdatePanel } from './SystemUpdatePanel';
+import { LocalAiPluginPanel } from './LocalAiPluginPanel';
 import { prepareReaderPromptMessages } from '../lib/auditFilterReaderAdapter';
 import type {
   AspectPreset,
@@ -66,6 +69,7 @@ import type {
   PromptPreset,
   PromptRole,
   QueueTask,
+  ReaderSettings,
   ReplaceRule,
 } from '../types';
 
@@ -81,10 +85,12 @@ interface ConfigViewProps {
   characters: CharacterCard[];
   replaceRules: ReplaceRule[];
   queueTasks: QueueTask[];
+  readerSettings: ReaderSettings;
   activePresetId: string;
   activeSchemeId: string;
   activeEndpointId: string;
   onSetEndpoints: (next: ImageEndpoint[]) => void;
+  onSetReaderSettings: (patch: Partial<ReaderSettings>) => void;
   onSetOpenaiConfig: (next: OpenAiConfig) => void;
   onSetPresets: (next: PromptPreset[]) => void;
   onSetSchemes: (next: ImageScheme[]) => void;
@@ -120,6 +126,7 @@ const SECTION_TABS: Array<{ id: ConfigSection; label: string }> = [
   { id: 'rules', label: '替换净化' },
   { id: 'visual-lexicon', label: '视觉词库' },
   { id: 'audit', label: '审核过滤' },
+  { id: 'local-ai', label: '本地 AI 插件' },
   { id: 'system', label: '系统更新' },
 ];
 
@@ -136,10 +143,12 @@ export function ConfigView(props: ConfigViewProps) {
     characters,
     replaceRules,
     queueTasks,
+    readerSettings,
     activePresetId,
     activeSchemeId,
     activeEndpointId,
     onSetEndpoints,
+    onSetReaderSettings,
     onSetOpenaiConfig,
     onSetPresets,
     onSetSchemes,
@@ -175,6 +184,8 @@ export function ConfigView(props: ConfigViewProps) {
   const [endpointTests, setEndpointTests] = useState<
     Record<string, { loading: boolean; ok?: boolean; text?: string }>
   >({});
+  const [showOpenaiApiKey, setShowOpenaiApiKey] = useState(false);
+  const [visibleEndpointKeys, setVisibleEndpointKeys] = useState<Record<string, boolean>>({});
 
   // AI character extraction & novel-grouped view state
   const [charSelectedBookId, setCharSelectedBookId] = useState<string | null>(null);
@@ -633,17 +644,29 @@ export function ConfigView(props: ConfigViewProps) {
                 />
               </label>
 
-              <label className="block sm:col-span-2">
-                <span className="text-xs text-[var(--text-muted)] block mb-1">API Key</span>
-                <input
-                  type="password"
-                  value={openaiConfig.apiKey}
-                  onChange={(e) => onSetOpenaiConfig({ ...openaiConfig, apiKey: e.target.value })}
-                  placeholder="sk-..."
-                  autoComplete="off"
-                  className="w-full h-11 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular focus:outline-none focus:border-[var(--accent)]"
-                />
-              </label>
+              <div className="block sm:col-span-2">
+                <label htmlFor="openai-api-key" className="text-xs text-[var(--text-muted)] block mb-1">API Key</label>
+                <div className="relative">
+                  <input
+                    id="openai-api-key"
+                    type={showOpenaiApiKey ? 'text' : 'password'}
+                    value={openaiConfig.apiKey}
+                    onChange={(e) => onSetOpenaiConfig({ ...openaiConfig, apiKey: e.target.value })}
+                    placeholder="sk-..."
+                    autoComplete="off"
+                    className="w-full h-11 pl-3 pr-10 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular focus:outline-none focus:border-[var(--accent)]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowOpenaiApiKey((v) => !v)}
+                    aria-label={showOpenaiApiKey ? '隐藏 API Key' : '显示 API Key'}
+                    title={showOpenaiApiKey ? '隐藏 API Key' : '显示 API Key'}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors"
+                  >
+                    {showOpenaiApiKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
 
               <div className="space-y-2">
                 <label className="block">
@@ -811,6 +834,8 @@ export function ConfigView(props: ConfigViewProps) {
                     payloadFormat: 'novelai',
                     concurrency: 1,
                     enabled: true,
+                    rotationEnabled: true,
+                    priority: 100,
                   };
                   onSetEndpoints([...endpoints, created]);
                 }}
@@ -819,6 +844,25 @@ export function ConfigView(props: ConfigViewProps) {
                 <Plus className="w-4 h-4" />
                 <span>新增</span>
               </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)]">
+              <label className="block">
+                <span className="text-xs text-[var(--text-muted)] block mb-1">API 调度策略</span>
+                <select
+                  value={readerSettings.imageRoutingMode || 'round-robin'}
+                  onChange={(e) => onSetReaderSettings({ imageRoutingMode: e.target.value as ReaderSettings['imageRoutingMode'] })}
+                  className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
+                >
+                  <option value="single">固定使用默认 API</option>
+                  <option value="round-robin">轮流使用（Round Robin）</option>
+                  <option value="random">随机使用</option>
+                  <option value="priority">按优先级使用</option>
+                </select>
+              </label>
+              <p className="text-xs text-[var(--text-muted)] self-center leading-relaxed">
+                只有启用且加入轮换池、请求格式和模型兼容的 API 才会参与调度；优先级模式按数字排序。
+              </p>
             </div>
 
             <div className="space-y-4">
@@ -886,16 +930,53 @@ export function ConfigView(props: ConfigViewProps) {
                         />
                       </label>
 
+                      <div className="block sm:col-span-2">
+                        <label htmlFor={`ep-api-key-${ep.id}`} className="text-xs text-[var(--text-muted)] block mb-1">API Key / Persistent Token</label>
+                        <div className="relative">
+                          <input
+                            id={`ep-api-key-${ep.id}`}
+                            type={visibleEndpointKeys[ep.id] ? 'text' : 'password'}
+                            value={ep.apiKey}
+                            onChange={(e) => updateEp({ apiKey: e.target.value })}
+                            placeholder="lat_sk_...（Latent）或 pst-...（NovelAI 官方）"
+                            autoComplete="off"
+                            className="w-full h-10 pl-3 pr-10 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular focus:outline-none focus:border-[var(--accent)]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setVisibleEndpointKeys((prev) => ({
+                                ...prev,
+                                [ep.id]: !prev[ep.id],
+                              }))
+                            }
+                            aria-label={visibleEndpointKeys[ep.id] ? '隐藏 API Key' : '显示 API Key'}
+                            title={visibleEndpointKeys[ep.id] ? '隐藏 API Key' : '显示 API Key'}
+                            className="absolute right-1 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors"
+                          >
+                            {visibleEndpointKeys[ep.id] ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          </button>
+                        </div>
+                      </div>
+
+                      <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+                        <input type="checkbox" checked={Boolean(ep.rotationEnabled)}
+                          onChange={(e) => updateEp({ rotationEnabled: e.target.checked })}
+                          className="w-4 h-4 accent-[var(--accent)]" />
+                        加入 API 轮换池（默认接入点无需勾选）
+                      </label>
+                      <label className="block">
+                        <span className="text-xs text-[var(--text-muted)] block mb-1">优先级（数字越小越优先）</span>
+                        <input type="number" min={1} max={999} value={ep.priority ?? 100}
+                          onChange={(e) => updateEp({ priority: Math.max(1, Number(e.target.value) || 100) })}
+                          className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular" />
+                      </label>
                       <label className="block sm:col-span-2">
-                        <span className="text-xs text-[var(--text-muted)] block mb-1">API Key / Persistent Token</span>
-                        <input
-                          type="password"
-                          value={ep.apiKey}
-                          onChange={(e) => updateEp({ apiKey: e.target.value })}
-                          placeholder="lat_sk_...（Latent）或 pst-...（NovelAI 官方）"
-                          autoComplete="off"
-                          className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular"
-                        />
+                        <span className="text-xs text-[var(--text-muted)] block mb-1">支持的模型（逗号分隔，留空表示支持该请求格式的全部模型）</span>
+                        <input type="text" value={(ep.supportedModels || []).join(', ')}
+                          onChange={(e) => updateEp({ supportedModels: e.target.value.split(',').map((m) => m.trim()).filter(Boolean) })}
+                          placeholder="nai-diffusion-4-5-full, nai-diffusion-5-full"
+                          className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular" />
                       </label>
 
                       <label className="block">
@@ -2466,6 +2547,7 @@ export function ConfigView(props: ConfigViewProps) {
         />
       )}
       {section === 'audit' && <AuditFilterPanel />}
+      {section === 'local-ai' && <LocalAiPluginPanel />}
 
       {/* 7. Local Manual Git Update */}
       {section === 'system' && <SystemUpdatePanel />}

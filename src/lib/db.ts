@@ -362,6 +362,11 @@ export async function hydrateDatabase(): Promise<HydratedState> {
   };
 }
 
+export async function loadKV<T>(key: string): Promise<T | undefined> {
+  const db = await getDb();
+  return (await db.get('kv', key)) as T | undefined;
+}
+
 export async function saveKV<T>(key: string, value: T): Promise<void> {
   // Synchronously mirror API configs to localStorage before async IndexedDB put
   writeLocalBackup(key, value);
@@ -404,10 +409,13 @@ export async function getBookAssets(bookId: string): Promise<BookAsset[]> {
 
 export async function deleteBookAndData(bookId: string): Promise<void> {
   const db = await getDb();
-  const tx = db.transaction(['books', 'chapters', 'bookAssets', 'illustrations'], 'readwrite');
+  const tx = db.transaction(['books', 'chapters', 'bookAssets', 'illustrations', 'kv'], 'readwrite');
   await tx.objectStore('books').delete(bookId);
   const chKeys = await tx.objectStore('chapters').index('by-book').getAllKeys(bookId);
-  for (const k of chKeys) await tx.objectStore('chapters').delete(k);
+  for (const k of chKeys) {
+    await tx.objectStore('chapters').delete(k);
+    await tx.objectStore('kv').delete(`image-chapter-generated:${bookId}:${String(k)}`);
+  }
   const assetKeys = await tx.objectStore('bookAssets').index('by-book').getAllKeys(bookId);
   for (const k of assetKeys) await tx.objectStore('bookAssets').delete(k);
   const illKeys = await tx.objectStore('illustrations').index('by-book').getAllKeys(bookId);
@@ -416,9 +424,31 @@ export async function deleteBookAndData(bookId: string): Promise<void> {
   await deleteCharacterMemoriesForBook(bookId);
 }
 
+const chapterIllustrationKey = (bookId: string, chapterId: string) =>
+  `image-chapter-generated:${bookId}:${chapterId}`;
+
+export async function hasChapterGeneratedImage(bookId: string, chapterId: string): Promise<boolean> {
+  const db = await getDb();
+  const key = chapterIllustrationKey(bookId, chapterId);
+  const savedRecord = await db.get('kv', key);
+  if (savedRecord) return true;
+
+  // Backfill durable markers for illustrations created by older app versions.
+  const existing = await db.getAllFromIndex('illustrations', 'by-chapter', chapterId);
+  if (!existing.some((item) => item.bookId === bookId)) return false;
+  await db.put('kv', { bookId, chapterId, generatedAt: Date.now() }, key);
+  return true;
+}
+
 export async function saveIllustration(illustration: Illustration): Promise<void> {
   const db = await getDb();
-  await db.put('illustrations', illustration);
+  const tx = db.transaction(['illustrations', 'kv'], 'readwrite');
+  await tx.objectStore('illustrations').put(illustration);
+  await tx.objectStore('kv').put(
+    { bookId: illustration.bookId, chapterId: illustration.chapterId, generatedAt: illustration.createdAt },
+    chapterIllustrationKey(illustration.bookId, illustration.chapterId)
+  );
+  await tx.done;
 }
 
 export async function deleteIllustration(id: string): Promise<void> {

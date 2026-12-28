@@ -1,0 +1,489 @@
+import { useEffect, useRef, useState } from 'react';
+import { Check, CheckCircle2, Download, ExternalLink, Eye, EyeOff, Plus, Save, Server, Trash2, Upload, Wifi, X } from 'lucide-react';
+import {
+  CUSTOM_LOCAL_MODELS_KV_KEY,
+  DEFAULT_LOCAL_AI_SETTINGS,
+  LOCAL_AI_MODEL_CATALOG,
+  isSafeHttpUrl,
+  localAiPlugin,
+  parseModelMetadataFromFile,
+  type LocalAiModelCatalogEntry,
+  type LocalAiSettings,
+} from '../lib/localAiPlugin';
+import { loadKV, saveKV } from '../lib/db';
+
+interface CustomModelDraft {
+  name: string;
+  modelId: string;
+  parameters: string;
+  quantization: string;
+  format: LocalAiModelCatalogEntry['format'];
+  fileSize: string;
+  fileName: string;
+  downloadUrl: string;
+  repositoryUrl: string;
+  description: string;
+}
+
+const EMPTY_DRAFT: CustomModelDraft = {
+  name: '',
+  modelId: '',
+  parameters: '',
+  quantization: '',
+  format: 'GGUF',
+  fileSize: '',
+  fileName: '',
+  downloadUrl: '',
+  repositoryUrl: '',
+  description: '',
+};
+
+export function LocalAiPluginPanel() {
+  const [settings, setSettings] = useState<LocalAiSettings>(DEFAULT_LOCAL_AI_SETTINGS);
+  const [customModels, setCustomModels] = useState<LocalAiModelCatalogEntry[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [models, setModels] = useState<string[]>([]);
+  const [showApiKey, setShowApiKey] = useState(false);
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [draft, setDraft] = useState<CustomModelDraft>(EMPTY_DRAFT);
+  const [formError, setFormError] = useState('');
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let alive = true;
+    Promise.all([
+      loadKV<Partial<LocalAiSettings>>('localAiSettings'),
+      loadKV<LocalAiModelCatalogEntry[]>(CUSTOM_LOCAL_MODELS_KV_KEY),
+    ]).then(([saved, savedCustom]) => {
+      if (!alive) return;
+      setSettings({ ...DEFAULT_LOCAL_AI_SETTINGS, ...(saved || {}) });
+      setCustomModels(Array.isArray(savedCustom) ? savedCustom : []);
+      setLoaded(true);
+    });
+    return () => { alive = false; };
+  }, []);
+
+  const update = (patch: Partial<LocalAiSettings>) => setSettings((prev) => ({ ...prev, ...patch }));
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      await saveKV('localAiSettings', settings);
+      setMessage('本地模型接口设置已保存');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : '保存失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const test = async () => {
+    setBusy(true);
+    setMessage('');
+    try {
+      const found = await localAiPlugin.testConnection(settings);
+      setModels(found);
+      if (found.length && !found.includes(settings.model)) update({ model: found[0] });
+      setMessage(found.length ? `连接成功，发现 ${found.length} 个模型` : '连接成功，但服务未返回模型列表');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : '连接失败；请检查服务是否启动及 CORS 设置');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePickModelFile = (file: File) => {
+    const meta = parseModelMetadataFromFile(file);
+    setDraft((prev) => ({
+      ...prev,
+      name: meta.name,
+      modelId: meta.modelId,
+      parameters: meta.parameters,
+      quantization: meta.quantization,
+      format: meta.format,
+      fileSize: meta.fileSize,
+      fileName: meta.fileName,
+      description: prev.description || `本地导入的模型文件：${meta.fileName}`,
+    }));
+    setFormError('');
+    setShowAddForm(true);
+  };
+
+  const handleAddCustomModel = async () => {
+    const name = draft.name.trim();
+    if (!name) {
+      setFormError('请先填写模型名称（或选择一个本地模型文件）');
+      return;
+    }
+    const downloadUrl = draft.downloadUrl.trim();
+    const repositoryUrl = draft.repositoryUrl.trim();
+    if (downloadUrl && !isSafeHttpUrl(downloadUrl)) {
+      setFormError('下载链接必须以 http:// 或 https:// 开头');
+      return;
+    }
+    if (repositoryUrl && !isSafeHttpUrl(repositoryUrl)) {
+      setFormError('仓库链接必须以 http:// 或 https:// 开头');
+      return;
+    }
+    const entry: LocalAiModelCatalogEntry = {
+      id: `custom-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      name,
+      modelId: draft.modelId.trim() || name,
+      parameters: draft.parameters.trim() || '自定义',
+      quantization: draft.quantization.trim() || undefined,
+      fileSize: draft.fileSize.trim() || undefined,
+      fileName: draft.fileName.trim() || undefined,
+      format: draft.format,
+      fit: 'standard',
+      isCustom: true,
+      description: draft.description.trim() || '用户自定义添加的本地模型。',
+      downloadUrl: downloadUrl || undefined,
+      repositoryUrl: repositoryUrl || undefined,
+      caveat: draft.fileName.trim()
+        ? '仅记录本地文件信息，不会上传权重；请将该文件加载到 llama.cpp、Ollama 或 LM Studio 后使用。'
+        : '请将该模型加载到 llama.cpp、Ollama 或 LM Studio，再通过 OpenAI 兼容本地接口接入。',
+    };
+    const next = [...customModels, entry];
+    setCustomModels(next);
+    await saveKV(CUSTOM_LOCAL_MODELS_KV_KEY, next);
+    setDraft(EMPTY_DRAFT);
+    setFormError('');
+    setShowAddForm(false);
+    setMessage(`已添加自定义模型：${entry.name}`);
+  };
+
+  const handleDeleteCustomModel = async (id: string) => {
+    const next = customModels.filter((item) => item.id !== id);
+    setCustomModels(next);
+    await saveKV(CUSTOM_LOCAL_MODELS_KV_KEY, next);
+    setMessage('已移除自定义模型');
+  };
+
+  const handleSelectModel = (model: LocalAiModelCatalogEntry) => {
+    const targetId = model.modelId || model.name;
+    update({ model: targetId });
+    setMessage(`已填入模型名称：${targetId}（请点击“保存设置”生效）`);
+  };
+
+  const allModels = [...LOCAL_AI_MODEL_CATALOG, ...customModels];
+
+  if (!loaded) return <div className="py-8 text-sm text-[var(--text-muted)]">正在读取本地模型设置…</div>;
+
+  return (
+    <div className="space-y-6 pt-6">
+      <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+          <div className="flex items-start gap-3 min-w-0 flex-1">
+            <div className="w-10 h-10 shrink-0 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center"><Server className="w-5 h-5" /></div>
+            <div className="min-w-0 flex-1">
+              <h2 className="text-base font-semibold">本地 AI 插件接口</h2>
+              <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">启用后，选区生图和章节自动生图使用本地模型；关闭则继续使用原来的云端 AI。通过 OpenAI 兼容接口连接 llama.cpp、Ollama 或 LM Studio。</p>
+            </div>
+          </div>
+          <label className="flex items-center gap-2 text-xs shrink-0 px-3 py-2 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] sm:border-0 sm:bg-transparent sm:p-0 cursor-pointer">
+            <input type="checkbox" checked={settings.enabled} onChange={(e) => update({ enabled: e.target.checked })} className="w-4 h-4 accent-[var(--accent)] shrink-0" />
+            <span>使用本地模型替代云端提示词模型</span>
+          </label>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <label className="block space-y-1">
+            <span className="text-xs text-[var(--text-secondary)]">推理后端</span>
+            <select value={settings.runtime} onChange={(e) => update({ runtime: e.target.value as LocalAiSettings['runtime'] })} className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm">
+              <option value="llama.cpp">llama.cpp（推荐 GGUF）</option>
+              <option value="ollama">Ollama</option>
+              <option value="lm-studio">LM Studio</option>
+              <option value="openai-compatible">其他 OpenAI 兼容服务</option>
+            </select>
+          </label>
+          <label className="block space-y-1">
+            <span className="text-xs text-[var(--text-secondary)]">模型名称（服务端模型 ID）</span>
+            <input value={settings.model} onChange={(e) => update({ model: e.target.value })} placeholder="例如：MiniCPM5-1B" className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm" />
+          </label>
+        </div>
+        <label className="block space-y-1">
+          <span className="text-xs text-[var(--text-secondary)]">本地服务 Base URL</span>
+          <input value={settings.baseUrl} onChange={(e) => update({ baseUrl: e.target.value })} placeholder="http://127.0.0.1:8080/v1" className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono" />
+        </label>
+        <div className="block space-y-1">
+          <label htmlFor="local-ai-api-key" className="text-xs text-[var(--text-secondary)] block">API Key（本地服务需要时填写）</label>
+          <div className="relative">
+            <input
+              id="local-ai-api-key"
+              type={showApiKey ? 'text' : 'password'}
+              value={settings.apiKey}
+              onChange={(e) => update({ apiKey: e.target.value })}
+              placeholder="通常可以留空"
+              autoComplete="off"
+              className="w-full h-10 pl-3 pr-10 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular focus:outline-none focus:border-[var(--accent)]"
+            />
+            <button
+              type="button"
+              onClick={() => setShowApiKey((v) => !v)}
+              aria-label={showApiKey ? '隐藏 API Key' : '显示 API Key'}
+              title={showApiKey ? '隐藏 API Key' : '显示 API Key'}
+              className="absolute right-1 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors"
+            >
+              {showApiKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={test} disabled={busy} className="min-h-[40px] sm:h-9 px-3.5 rounded-lg border border-[var(--border-hairline)] text-xs font-medium flex items-center gap-2 disabled:opacity-50"><Wifi className="w-4 h-4" />{busy ? '正在连接…' : '测试连接 / 获取模型'}</button>
+          <button type="button" onClick={save} disabled={busy} className="min-h-[40px] sm:h-9 px-3.5 rounded-lg bg-[var(--accent)] text-white text-xs font-medium flex items-center gap-2 disabled:opacity-50"><Save className="w-4 h-4" />保存设置</button>
+        </div>
+        {message && <p className="text-xs text-[var(--text-secondary)] flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-[var(--accent)]" />{message}</p>}
+        {models.length > 0 && <div className="flex flex-wrap gap-2">{models.map((model) => <button key={model} type="button" onClick={() => update({ model })} className={`px-2.5 py-1.5 rounded-lg border text-xs ${settings.model === model ? 'border-[var(--accent)] text-[var(--accent)] bg-[var(--accent-soft)]' : 'border-[var(--border-hairline)] text-[var(--text-secondary)]'}`}>{model}</button>)}</div>}
+        <p className="text-[11px] text-[var(--text-muted)]">浏览器直连本地服务时，推理服务需要允许来自 yuedu 页面地址的 CORS 请求。手机连接电脑时，请使用电脑的局域网 IP，并确保两台设备处于同一网络。</p>
+      </section>
+
+      <section className="space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="text-base font-semibold">推荐与自定义本地模型</h2>
+            <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">支持浏览器直接下载推荐 GGUF 文件，也支持导入/登记其他本地模型。加载到 OpenAI 兼容服务（llama.cpp、Ollama、LM Studio）后即可接入，不影响云端模型。</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".gguf,.safetensors,.bin,.pt,.pth,.onnx"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) handlePickModelFile(file);
+                e.target.value = '';
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="h-9 px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium flex items-center gap-1.5 hover:bg-[var(--bg-subtle)]"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>导入本地文件</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowAddForm((prev) => !prev);
+                setFormError('');
+              }}
+              className="h-9 px-3 rounded-lg bg-[var(--accent)] text-white text-xs font-medium flex items-center gap-1.5 hover:opacity-90"
+            >
+              {showAddForm ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+              <span>{showAddForm ? '收起表单' : '手动添加模型'}</span>
+            </button>
+          </div>
+        </div>
+
+        {showAddForm && (
+          <div className="rounded-xl border border-[var(--accent)]/40 bg-[var(--bg-surface)] p-4 space-y-3">
+            <div className="space-y-1">
+              <h3 className="text-sm font-semibold">添加其他本地模型</h3>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                选择本地文件时仅读取文件名、大小与量化信息，不会将数 GB 权重上传到浏览器缓存或服务器；请同时在本地推理服务中加载对应模型文件。
+              </p>
+            </div>
+            {draft.fileName && (
+              <p className="text-xs text-[var(--accent)] bg-[var(--accent-soft)] px-3 py-1.5 rounded-lg">
+                已识别文件：{draft.fileName}{draft.fileSize ? `（${draft.fileSize}）` : ''}
+              </p>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block space-y-1">
+                <span className="text-xs text-[var(--text-secondary)]">模型名称 *</span>
+                <input
+                  value={draft.name}
+                  onChange={(e) => setDraft((prev) => ({ ...prev, name: e.target.value }))}
+                  placeholder="例如：Qwen3-8B"
+                  className="w-full h-9 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-xs text-[var(--text-secondary)]">服务端模型 ID（默认同名称）</span>
+                <input
+                  value={draft.modelId}
+                  onChange={(e) => setDraft((prev) => ({ ...prev, modelId: e.target.value }))}
+                  placeholder="例如：qwen3-8b"
+                  className="w-full h-9 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-xs text-[var(--text-secondary)]">参数量（选填）</span>
+                <input
+                  value={draft.parameters}
+                  onChange={(e) => setDraft((prev) => ({ ...prev, parameters: e.target.value }))}
+                  placeholder="例如：8B"
+                  className="w-full h-9 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
+                />
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block space-y-1">
+                  <span className="text-xs text-[var(--text-secondary)]">量化（选填）</span>
+                  <input
+                    value={draft.quantization}
+                    onChange={(e) => setDraft((prev) => ({ ...prev, quantization: e.target.value }))}
+                    placeholder="Q4_K_M"
+                    className="w-full h-9 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-xs text-[var(--text-secondary)]">格式</span>
+                  <select
+                    value={draft.format}
+                    onChange={(e) => setDraft((prev) => ({ ...prev, format: e.target.value as LocalAiModelCatalogEntry['format'] }))}
+                    className="w-full h-9 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
+                  >
+                    <option value="GGUF">GGUF</option>
+                    <option value="Safetensors">Safetensors</option>
+                    <option value="Mixed">其他</option>
+                  </select>
+                </label>
+              </div>
+              <label className="block space-y-1 sm:col-span-2">
+                <span className="text-xs text-[var(--text-secondary)]">直链下载地址（选填）</span>
+                <input
+                  type="url"
+                  value={draft.downloadUrl}
+                  onChange={(e) => setDraft((prev) => ({ ...prev, downloadUrl: e.target.value }))}
+                  placeholder="https://huggingface.co/.../model.gguf"
+                  className="w-full h-9 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular"
+                />
+              </label>
+              <label className="block space-y-1 sm:col-span-2">
+                <span className="text-xs text-[var(--text-secondary)]">模型仓库链接（选填）</span>
+                <input
+                  type="url"
+                  value={draft.repositoryUrl}
+                  onChange={(e) => setDraft((prev) => ({ ...prev, repositoryUrl: e.target.value }))}
+                  placeholder="https://huggingface.co/..."
+                  className="w-full h-9 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular"
+                />
+              </label>
+              <label className="block space-y-1 sm:col-span-2">
+                <span className="text-xs text-[var(--text-secondary)]">简介（选填）</span>
+                <input
+                  value={draft.description}
+                  onChange={(e) => setDraft((prev) => ({ ...prev, description: e.target.value }))}
+                  placeholder="例如：长文本理解更强，适合高配电脑"
+                  className="w-full h-9 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
+                />
+              </label>
+            </div>
+            {formError && <p className="text-xs text-[var(--danger)]">{formError}</p>}
+            <div className="flex flex-wrap gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => void handleAddCustomModel()}
+                className="h-9 px-4 rounded-lg bg-[var(--accent)] text-white text-xs font-medium hover:opacity-90"
+              >
+                保存到本地模型列表
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDraft(EMPTY_DRAFT);
+                  setFormError('');
+                  setShowAddForm(false);
+                }}
+                className="h-9 px-3 rounded-lg border border-[var(--border-hairline)] text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
+              >
+                取消
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="space-y-3">
+          {allModels.map((model) => {
+            const targetId = model.modelId || model.name;
+            const isCurrent = settings.model === targetId;
+            return (
+              <article key={model.id} className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-semibold">{model.name}</h3>
+                    {model.isDefault && (
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] font-medium">轻量默认</span>
+                    )}
+                    {model.isCustom && (
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] font-medium">自定义</span>
+                    )}
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-secondary)]">{model.parameters}</span>
+                    {model.quantization && (
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-secondary)]">{model.quantization}</span>
+                    )}
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-secondary)]">{model.format}</span>
+                    {model.fileSize && (
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-secondary)]">{model.fileSize}</span>
+                    )}
+                  </div>
+                  {model.isCustom && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteCustomModel(model.id)}
+                      aria-label={`删除 ${model.name}`}
+                      className="h-8 px-2 rounded-lg text-xs text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--bg-subtle)] inline-flex items-center gap-1"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>删除</span>
+                    </button>
+                  )}
+                </div>
+                <p className="text-xs text-[var(--text-secondary)]">{model.description}</p>
+                {model.fileName && (
+                  <p className="text-[11px] text-[var(--text-muted)] font-mono-tabular">文件：{model.fileName}</p>
+                )}
+                {model.caveat && <p className="text-[11px] text-[var(--text-muted)]">注意：{model.caveat}</p>}
+                <div className="flex flex-wrap items-center gap-3 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectModel(model)}
+                    className={`inline-flex items-center gap-1.5 min-h-[38px] sm:h-8 px-3 rounded-lg text-xs font-medium border transition-colors ${
+                      isCurrent
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'border-[var(--border-hairline)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
+                    }`}
+                  >
+                    {isCurrent && <Check className="w-3.5 h-3.5" />}
+                    <span>{isCurrent ? '当前已选中' : '设为当前模型'}</span>
+                  </button>
+                  {isSafeHttpUrl(model.downloadUrl) && (
+                    <a
+                      href={model.downloadUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      download
+                      className="inline-flex items-center gap-1.5 min-h-[38px] sm:h-8 px-3 rounded-lg bg-[var(--accent)] text-white text-xs font-medium hover:opacity-90 transition-opacity"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>直接下载 GGUF</span>
+                    </a>
+                  )}
+                  {isSafeHttpUrl(model.repositoryUrl) && (
+                    <a
+                      href={model.repositoryUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 min-h-[38px] sm:h-8 text-xs text-[var(--text-secondary)] hover:text-[var(--accent)] hover:underline"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>模型仓库</span>
+                    </a>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </section>
+
+      <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 space-y-2">
+        <h2 className="text-sm font-semibold">当前接口范围与 Android 说明</h2>
+        <p className="text-xs text-[var(--text-secondary)] leading-relaxed">已支持插件契约、推荐模型直链下载、自定义本地模型登记/文件信息识别、连接配置、模型发现，以及在手动提词弹窗、后台队列和章节自动生图中按开关调用本地模型。电脑端下载的 GGUF 文件不能直接由网页或现有阅读插件在 Android 端运行；手机端如需本地推理，需另行运行 OpenAI 兼容服务（如 Termux 中的 llama-server、或同局域网电脑），或适配原生 Android 推理后端（如 NDK/JNI 集成 llama.cpp）。</p>
+      </section>
+    </div>
+  );
+}

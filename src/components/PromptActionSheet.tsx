@@ -28,9 +28,10 @@ import {
   parseCharacterUpdatesFromRaw,
   type ExtractedCharacterDraft,
 } from '../lib/characterExtractor';
-import { loadCharacterMemory, saveCharacterMemory } from '../lib/db';
+import { loadCharacterMemory, loadKV, saveCharacterMemory } from '../lib/db';
 import { upsertCharacterMemory } from '../lib/characterMemory';
 import { buildDirectRawPrompt } from '../lib/directRawPrompt';
+import { localAiPlugin, type LocalAiSettings } from '../lib/localAiPlugin';
 import { createRunRecord, finishRunRecord, loadRunHistory, saveRunHistory } from '../lib/runHistory';
 
 export interface ParagraphTarget {
@@ -390,7 +391,9 @@ export function PromptActionSheet({
 
   const handleExtractPrompt = useCallback(async (autoEnqueueAfter = false) => {
     setError('');
-    if (!openaiConfig.baseUrl.trim() || !openaiConfig.model.trim() || compiledMessages.length === 0) {
+    const localAiSettings = await loadKV<LocalAiSettings>('localAiSettings');
+    const localAiEnabled = Boolean(localAiSettings?.enabled);
+    if (!localAiEnabled && (!openaiConfig.baseUrl.trim() || !openaiConfig.model.trim() || compiledMessages.length === 0)) {
       if (activeScheme && rawSelection.trim()) {
         const direct = buildDirectRawPrompt({
           rawText: rawSelection,
@@ -423,45 +426,73 @@ export function PromptActionSheet({
       return;
     }
     setLlmLoading(true);
-    const filteredRequest = prepareReaderPromptMessages(compiledMessages, loadAuditFilterConfig());
+    const filteredRequest = localAiEnabled
+      ? null
+      : prepareReaderPromptMessages(compiledMessages, loadAuditFilterConfig());
     const runStart = createRunRecord(loadRunHistory(), {
-      kind: 'illustration-prompt', bookId: target?.book.id, chapterId: target?.chapter.id,
-      model: openaiConfig.model, endpoint: openaiConfig.baseUrl, inputPreview: rawSelection,
+      kind: 'illustration-prompt',
+      bookId: target?.book.id,
+      chapterId: target?.chapter.id,
+      model: localAiEnabled ? (localAiSettings?.model || 'local-model') : openaiConfig.model,
+      endpoint: localAiEnabled ? (localAiSettings?.baseUrl || '') : openaiConfig.baseUrl,
+      inputPreview: rawSelection,
     });
     saveRunHistory(runStart.history);
+    let attemptsUsed = 0;
     try {
       let rawOutput = '';
       let parsed = parseLlmPromptOutput('', stripTags);
       let lastErr = '';
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        const res = await fetch('/api/proxy/openai', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            baseUrl: openaiConfig.baseUrl,
-            protocol: openaiConfig.protocol || 'openai',
-            apiKey: openaiConfig.apiKey,
-            model: openaiConfig.model,
-            messages: filteredRequest.messages,
-            temperature: openaiConfig.temperature,
-            maxTokens: Math.max(openaiConfig.maxTokens || 1600, 1800 + attempt * 600),
-            reasoningEffort: openaiConfig.reasoningEffort || '',
-            jsonMode: Boolean(openaiConfig.jsonMode),
-          }),
+      if (localAiEnabled && localAiSettings) {
+        attemptsUsed = 1;
+        const localResult = await localAiPlugin.generatePrompt(localAiSettings, {
+          selection: rawSelection,
+          context: contextSnippet,
+          characters: chosenCharacters.map((c) => `${c.name}: ${c.appearanceTags}`).join('\n'),
+          style: activeScheme?.name || '',
+          userWish: userWish.trim(),
+          promptMode,
         });
-        const data = (await res.json()) as { content?: string; error?: string };
-        if (!res.ok) {
-          lastErr = data.error || `提炼失败 (${res.status})`;
-          if (attempt === 0 && (res.status >= 500 || lastErr.includes('空'))) continue;
-          throw new Error(lastErr);
-        }
-        rawOutput = filteredRequest.restoreText(data.content || '');
+        rawOutput = localResult.text;
         parsed = parseLlmPromptOutput(rawOutput, stripTags);
         if (parsed.rejectedReason) {
           throw new Error(parsed.rejectedReason);
         }
-        if (parsed.positive) break;
-        lastErr = '模型返回了空内容（空回），正在重试或请切换模型';
+        if (!parsed.positive) {
+          throw new Error('本地模型没有生成有效的英文绘图提示词');
+        }
+      } else if (filteredRequest) {
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          attemptsUsed = attempt + 1;
+          const res = await fetch('/api/proxy/openai', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              baseUrl: openaiConfig.baseUrl,
+              protocol: openaiConfig.protocol || 'openai',
+              apiKey: openaiConfig.apiKey,
+              model: openaiConfig.model,
+              messages: filteredRequest.messages,
+              temperature: openaiConfig.temperature,
+              maxTokens: Math.max(openaiConfig.maxTokens || 1600, 1800 + attempt * 600),
+              reasoningEffort: openaiConfig.reasoningEffort || '',
+              jsonMode: Boolean(openaiConfig.jsonMode),
+            }),
+          });
+          const data = (await res.json()) as { content?: string; error?: string };
+          if (!res.ok) {
+            lastErr = data.error || `提炼失败 (${res.status})`;
+            if (attempt === 0 && (res.status >= 500 || lastErr.includes('空'))) continue;
+            throw new Error(lastErr);
+          }
+          rawOutput = filteredRequest.restoreText(data.content || '');
+          parsed = parseLlmPromptOutput(rawOutput, stripTags);
+          if (parsed.rejectedReason) {
+            throw new Error(parsed.rejectedReason);
+          }
+          if (parsed.positive) break;
+          lastErr = '模型返回了空内容（空回），正在重试或请切换模型';
+        }
       }
       if (!parsed.positive) {
         throw new Error(lastErr || '模型返回为空（空回），请重试或切换模型');
@@ -549,11 +580,13 @@ export function PromptActionSheet({
         enqueueNow(cleanedPositive, mergedNeg, parsed.aspect, cleanedSlots);
       }
       saveRunHistory(finishRunRecord(loadRunHistory(), runStart.record.id, {
-        status: 'success', outputPreview: cleanedPositive, attempts: 1,
+        status: 'success', outputPreview: cleanedPositive, attempts: Math.max(1, attemptsUsed),
       }));
     } catch (err) {
       const message = err instanceof Error ? err.message : '提炼提示词失败';
-      saveRunHistory(finishRunRecord(loadRunHistory(), runStart.record.id, { status: 'error', error: message, attempts: 2 }));
+      saveRunHistory(finishRunRecord(loadRunHistory(), runStart.record.id, {
+        status: 'error', error: message, attempts: Math.max(1, attemptsUsed),
+      }));
       // Auto-fallback to selected paragraph direct-raw prompt so errors/empty responses still yield editable image prompts
       if (activeScheme && rawSelection.trim()) {
         const direct = buildDirectRawPrompt({
@@ -577,7 +610,7 @@ export function PromptActionSheet({
         setError(message);
       }
     } finally {
-      filteredRequest.dispose();
+      filteredRequest?.dispose();
       setLlmLoading(false);
     }
   }, [
@@ -598,6 +631,7 @@ export function PromptActionSheet({
     availableCharacters,
     onApplyCharacterUpdates,
     rawSelection,
+    contextSnippet,
     chosenCharacters,
     promptMode,
     userWish,

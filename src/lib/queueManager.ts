@@ -1,4 +1,4 @@
-import { DEFAULT_STRIP_TAGS, isNaturalLanguageModel } from '../defaults';
+import { DEFAULT_OPENAI_CONFIG, DEFAULT_STRIP_TAGS, isNaturalLanguageModel } from '../defaults';
 import type {
   Book,
   Chapter,
@@ -17,7 +17,8 @@ import {
   parseCharacterUpdatesFromRaw,
   type ExtractedCharacterDraft,
 } from './characterExtractor';
-import { saveIllustration, loadCharacterMemory, saveCharacterMemory } from './db';
+import { saveIllustration, loadCharacterMemory, saveCharacterMemory, loadKV } from './db';
+import { localAiPlugin, type LocalAiSettings } from './localAiPlugin';
 import { recallCharacterMemories, renderCharacterMemoryContext, upsertCharacterMemory } from './characterMemory';
 import { createRunRecord, finishRunRecord, loadRunHistory, saveRunHistory } from './runHistory';
 import { compressImageDataUrl } from './imageCompress';
@@ -74,6 +75,8 @@ class ImageQueueManager {
   private activePerEndpoint = new Map<string, number>();
   private endpointCooldownUntil = new Map<string, number>();
   private endpointCooldownTimers = new Map<string, number>();
+  private roundRobinCursor = new Map<string, number>();
+  private routingModeProvider: () => 'single' | 'round-robin' | 'random' | 'priority' = () => 'round-robin';
   private endpointsProvider: () => ImageEndpoint[] = () => [];
   private openAiConfigProvider: () => OpenAiConfig | null = () => null;
   private charactersProvider: () => CharacterCard[] = () => [];
@@ -85,6 +88,10 @@ class ImageQueueManager {
 
   setEndpointsProvider(provider: () => ImageEndpoint[]) {
     this.endpointsProvider = provider;
+  }
+
+  setRoutingModeProvider(provider: () => 'single' | 'round-robin' | 'random' | 'priority') {
+    this.routingModeProvider = provider;
   }
 
   setOpenAiConfigProvider(provider: () => OpenAiConfig | null) {
@@ -209,8 +216,11 @@ class ImageQueueManager {
       endpoints[0];
 
     const openaiConfig = this.openAiConfigProvider();
+    const cloudConfig = openaiConfig ?? DEFAULT_OPENAI_CONFIG;
+    const localAiSettings = await loadKV<LocalAiSettings>('localAiSettings');
+    const localAiEnabled = Boolean(localAiSettings?.enabled);
     const missingLlm = !openaiConfig || !openaiConfig.baseUrl.trim() || !openaiConfig.model.trim();
-    if (missingLlm || !preset) {
+    if (!localAiEnabled && (missingLlm || !preset)) {
       const fallbackText = (input.selectedText || task.rawSelection || '').trim();
       if (fallbackText && scheme && endpoint) {
         const latestCharacters = this.charactersProvider();
@@ -296,17 +306,19 @@ class ImageQueueManager {
     let extractionRunId: string | undefined;
     const runStart = createRunRecord(loadRunHistory(), {
       kind: 'illustration-prompt', bookId: book.id, chapterId: chapter.id,
-      model: openaiConfig.model, endpoint: openaiConfig.baseUrl, inputPreview: rawSelection,
+      model: localAiEnabled ? (localAiSettings?.model || 'local-model') : (openaiConfig?.model || ''),
+      endpoint: localAiEnabled ? (localAiSettings?.baseUrl || '') : (openaiConfig?.baseUrl || ''),
+      inputPreview: rawSelection,
     });
     extractionRunId = runStart.record.id;
     saveRunHistory(runStart.history);
 
     try {
       // Expand context window to ~3 pages around the selected paragraph (unless already covered by selection)
-      const beforeLimit = Math.max(openaiConfig.contextBefore, 8);
-      const afterLimit = Math.max(openaiConfig.contextAfter, 8);
+      const beforeLimit = Math.max(openaiConfig?.contextBefore ?? 2, 8);
+      const afterLimit = Math.max(openaiConfig?.contextAfter ?? 1, 8);
       const MAX_SIDE_CHARS = 1600;
-      const stripTags = openaiConfig.customStripTags ?? DEFAULT_STRIP_TAGS;
+      const stripTags = openaiConfig?.customStripTags ?? DEFAULT_STRIP_TAGS;
       const beforeLines: string[] = [];
       let usedBefore = 0;
       for (let i = paragraphIndex - 1; i >= Math.max(0, paragraphIndex - beforeLimit) && usedBefore < MAX_SIDE_CHARS; i -= 1) {
@@ -346,128 +358,149 @@ class ImageQueueManager {
       );
       const promptMode: PromptMode =
         scheme.preferredPromptMode ||
-        (isNaturalLanguageModel(scheme.model) ? 'natural' : openaiConfig.promptMode);
+        (isNaturalLanguageModel(scheme.model) ? 'natural' : cloudConfig.promptMode);
 
-      const compiledMessages = compilePresetMessages({
-        preset,
-        promptMode,
-        selection: rawSelection,
-        context: contextSnippet,
-        matchedCharacters: matchedChars,
-        scheme,
-      });
-
-      if (compiledMessages.length === 0) {
-        throw new Error('当前提示词预设没有启用的内容块');
-      }
-
-      if (memoryContext.trim()) {
-        compiledMessages.push({
-          role: 'system',
-          content: '【本书角色连续性记忆】\n' + memoryContext + '\n请保持角色外观、经历和当前状态连续；如正文明确更新，以正文为准。',
-        });
-      }
-
-      const charSlotGuide = buildCharCaptionsInstruction(scheme.model);
       const userWishText = (input.userWish || task.userWish || '').trim();
-      compiledMessages.push({
-        role: 'system',
-        content: [
-          '场景提取要求：请直接围绕【本次选中的正文片段】提炼画面提示词（前后文仅用于确认人称指代与角色外观连续性，不要改选上下文中的其他场景）。',
-          ...(userWishText
-            ? [`用户个人喜好与额外要求（请优先遵循）：${userWishText}`]
-            : []),
-          '务必直接输出有效英文绘图提示词，不要返回空内容、拒绝语或多余解释。',
-          ...(charSlotGuide ? [charSlotGuide] : []),
-          buildCharacterSyncInstruction(scopedCharacters, promptMode),
-        ].join('\n'),
-      });
-
-      const callProxy = async (
-        msgs: typeof compiledMessages,
-        tokens: number,
-        allowJsonMode = true,
-        sourceLabel = '手动选区'
-      ): Promise<string> => {
-        const filtered = prepareReaderPromptMessages(msgs);
-        try {
-          if (filtered.stats.changedMessages > 0) console.info('[audit-filter]', filtered.summary);
-          const res = await fetch('/api/proxy/openai', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-log-source': encodeURIComponent(sourceLabel),
-            },
-            body: JSON.stringify({
-              baseUrl: openaiConfig.baseUrl,
-          protocol: openaiConfig.protocol || 'openai',
-              apiKey: openaiConfig.apiKey,
-              model: openaiConfig.model,
-              messages: filtered.messages,
-              temperature: openaiConfig.temperature,
-              maxTokens: Math.max(openaiConfig.maxTokens || 1600, tokens),
-              reasoningEffort: openaiConfig.reasoningEffort || '',
-              jsonMode: allowJsonMode && Boolean(openaiConfig.jsonMode),
-            }),
-          });
-          const data = (await res.json()) as { content?: string; error?: string };
-          if (!res.ok) {
-            throw new Error(data.error || `提炼提示词失败 (${res.status})`);
-          }
-          return filtered.restoreText((data.content || '').trim());
-        } finally {
-          filtered.dispose();
-        }
-      };
-
       let rawOutput = '';
       let parsed = parseLlmPromptOutput('', stripTags);
       let firstErrMessage = '';
-      try {
-        rawOutput = await callProxy(compiledMessages, 2400, true, '手动选区');
+
+      if (localAiEnabled && localAiSettings) {
+        const localResult = await localAiPlugin.generatePrompt(localAiSettings, {
+          selection: rawSelection,
+          context: [contextSnippet, memoryContext ? `【角色连续性记忆】\n${memoryContext}` : ''].filter(Boolean).join('\n'),
+          characters: matchedChars.map((character) =>
+            `${character.name}: ${character.appearanceTags}`
+          ).join('\n'),
+          style: scheme.name,
+          userWish: userWishText,
+          promptMode,
+        });
+        rawOutput = localResult.text;
         parsed = parseLlmPromptOutput(rawOutput, stripTags);
-      } catch (firstErr) {
-        firstErrMessage = firstErr instanceof Error ? firstErr.message : '首次提炼失败';
-        // Retry once with simplified direct prompt below
-      }
+        if (parsed.rejectedReason) throw new Error(parsed.rejectedReason);
+        if (!parsed.positive) throw new Error('本地模型没有生成有效的英文绘图提示词');
+      } else {
+        if (!preset) throw new Error('请先在配置中设置提示词预设');
+        const compiledMessages = compilePresetMessages({
+          preset,
+          promptMode,
+          selection: rawSelection,
+          context: contextSnippet,
+          matchedCharacters: matchedChars,
+          scheme,
+        });
 
-      if (parsed.rejectedReason) {
-        throw new Error(parsed.rejectedReason);
-      }
+        if (compiledMessages.length === 0) {
+          throw new Error('当前提示词预设没有启用的内容块');
+        }
 
-      if (!parsed.positive) {
-        const modeHint =
-          promptMode === 'tags'
-            ? '只输出英文 Danbooru 标签（逗号分隔）'
-            : '只输出精炼英文画面描述';
-        const fallbackMessages: typeof compiledMessages = [
-          {
+        if (memoryContext.trim()) {
+          compiledMessages.push({
             role: 'system',
-            content: [
-              `你是轻小说插画提示词师。请直接围绕【选中正文】提炼英文画面提示词（上下文仅用于确认人称与外貌连续性），${modeHint}。`,
-              ...(userWishText ? [`用户个人喜好：${userWishText}`] : []),
-              '严禁返回空内容或解释。',
-            ].join('\n'),
-          },
-          {
-            role: 'user',
-            content: `${matchedChars.length > 0 ? `【角色外观】\n${matchedChars.map((c) => `${c.name}: ${c.appearanceTags}`).join('\n')}\n\n` : ''}【正文】\n${rawSelection}\n${contextSnippet}`.slice(0, 3800),
-          },
-        ];
-        rawOutput = await callProxy(fallbackMessages, 2200, false, '手动重试');
-        parsed = parseLlmPromptOutput(rawOutput, stripTags);
-      }
+            content: '【本书角色连续性记忆】\n' + memoryContext + '\n请保持角色外观、经历和当前状态连续；如正文明确更新，以正文为准。',
+          });
+        }
 
-      if (parsed.rejectedReason) {
-        throw new Error(parsed.rejectedReason);
-      }
+        const charSlotGuide = buildCharCaptionsInstruction(scheme.model);
+        compiledMessages.push({
+          role: 'system',
+          content: [
+            '场景提取要求：请直接围绕【本次选中的正文片段】提炼画面提示词（前后文仅用于确认人称指代与角色外观连续性，不要改选上下文中的其他场景）。',
+            ...(userWishText
+              ? [`用户个人喜好与额外要求（请优先遵循）：${userWishText}`]
+              : []),
+            '务必直接输出有效英文绘图提示词，不要返回空内容、拒绝语或多余解释。',
+            ...(charSlotGuide ? [charSlotGuide] : []),
+            buildCharacterSyncInstruction(scopedCharacters, promptMode),
+          ].join('\n'),
+        });
 
-      if (!parsed.positive) {
-        throw new Error(
-          firstErrMessage
-            ? `模型多次返回空内容（首次原因：${firstErrMessage}）`
-            : '模型多次返回空内容（空回），请稍后重试或切换模型'
-        );
+        const callProxy = async (
+          msgs: typeof compiledMessages,
+          tokens: number,
+          allowJsonMode = true,
+          sourceLabel = '手动选区'
+        ): Promise<string> => {
+          const filtered = prepareReaderPromptMessages(msgs);
+          try {
+            if (filtered.stats.changedMessages > 0) console.info('[audit-filter]', filtered.summary);
+            const res = await fetch('/api/proxy/openai', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-log-source': encodeURIComponent(sourceLabel),
+              },
+              body: JSON.stringify({
+                baseUrl: cloudConfig.baseUrl,
+            protocol: cloudConfig.protocol || 'openai',
+                apiKey: cloudConfig.apiKey,
+                model: cloudConfig.model,
+                messages: filtered.messages,
+                temperature: cloudConfig.temperature,
+                maxTokens: Math.max(cloudConfig.maxTokens || 1600, tokens),
+                reasoningEffort: cloudConfig.reasoningEffort || '',
+                jsonMode: allowJsonMode && Boolean(cloudConfig.jsonMode),
+              }),
+            });
+            const data = (await res.json()) as { content?: string; error?: string };
+            if (!res.ok) {
+              throw new Error(data.error || `提炼提示词失败 (${res.status})`);
+            }
+            return filtered.restoreText((data.content || '').trim());
+          } finally {
+            filtered.dispose();
+          }
+        };
+
+        try {
+          rawOutput = await callProxy(compiledMessages, 2400, true, '手动选区');
+          parsed = parseLlmPromptOutput(rawOutput, stripTags);
+        } catch (firstErr) {
+          firstErrMessage = firstErr instanceof Error ? firstErr.message : '首次提炼失败';
+          // Retry once with simplified direct prompt below
+        }
+
+        if (parsed.rejectedReason) {
+          throw new Error(parsed.rejectedReason);
+        }
+
+        if (!parsed.positive) {
+          const modeHint =
+            promptMode === 'tags'
+              ? '只输出英文 Danbooru 标签（逗号分隔）'
+              : '只输出精炼英文画面描述';
+          const fallbackMessages: typeof compiledMessages = [
+            {
+              role: 'system',
+              content: [
+                `你是轻小说插画提示词师。请直接围绕【选中正文】提炼英文画面提示词（上下文仅用于确认人称与外貌连续性），${modeHint}。`,
+                ...(userWishText ? [`用户个人喜好：${userWishText}`] : []),
+                '严禁返回空内容或解释。',
+              ].join('\n'),
+            },
+            {
+              role: 'user',
+              content: `${matchedChars.length > 0 ? `【角色外观】\n${matchedChars.map((c) => `${c.name}: ${c.appearanceTags}`).join('\n')}\n\n` : ''}【正文】\n${rawSelection}\n${contextSnippet}`.slice(0, 3800),
+            },
+          ];
+          rawOutput = await callProxy(fallbackMessages, 2200, false, '手动重试');
+          parsed = parseLlmPromptOutput(rawOutput, stripTags);
+        }
+
+        if (parsed.rejectedReason) {
+          throw new Error(parsed.rejectedReason);
+        }
+
+        if (!parsed.positive) {
+          throw new Error(
+            firstErrMessage
+              ? `模型多次返回空内容（首次原因：${firstErrMessage}）`
+              : '模型多次返回空内容（空回），请稍后重试或切换模型'
+          );
+        }
+
+
       }
 
       const charDrafts = parseCharacterUpdatesFromRaw(rawOutput, scopedCharacters);
@@ -542,7 +575,9 @@ class ImageQueueManager {
       task.noiseSchedule = scheme.noiseSchedule;
       task.contextSnippet = contextSnippet;
       task.promptMode = promptMode;
-      task.presetName = preset.name;
+      task.presetName = localAiEnabled
+        ? `本地模型 · ${localAiSettings?.model || '提示词生成'}`
+        : preset?.name || '云端提示词生成';
       task.error = undefined;
       task.status = 'queued';
 
@@ -607,7 +642,7 @@ class ImageQueueManager {
           action: 'chat',
           outcome: 'empty',
           source: '后台兜底',
-          model: openaiConfig?.model,
+          model: localAiEnabled ? localAiSettings?.model : openaiConfig?.model,
           summary: `提炼失败/空回，已自动改用选中段原文生图`,
           detail: reason,
         });
@@ -648,6 +683,7 @@ class ImageQueueManager {
     const found = this.tasks.find((t) => t.id === id);
     if (!found || found.status !== 'error') return;
     found.error = undefined;
+    found.attemptedEndpointIds = [];
     if (this.extractInputs.has(id) || !found.positivePrompt.trim()) {
       found.status = 'preparing';
       this.emit();
@@ -659,37 +695,97 @@ class ImageQueueManager {
     this.pump();
   }
 
+  private getCompatibleEndpoints(task: QueueTask, endpoints: ImageEndpoint[]): ImageEndpoint[] {
+    const enabled = endpoints.filter((ep) => ep.enabled && ep.url.trim());
+    const requested = enabled.find((ep) => ep.id === task.endpointId) || enabled[0];
+    if (!requested) return [];
+    const supportsModel = (ep: ImageEndpoint) => {
+      const supported = ep.supportedModels?.map((m) => m.trim()).filter(Boolean) || [];
+      return supported.length === 0 || supported.includes(task.model);
+    };
+    const preferred = supportsModel(requested)
+      ? requested
+      : enabled.find((ep) => ep.payloadFormat === requested.payloadFormat && supportsModel(ep));
+    if (!preferred) return [];
+    const compatible = enabled.filter((ep) =>
+      ep.payloadFormat === preferred.payloadFormat &&
+      supportsModel(ep) &&
+      (ep.id === preferred.id || ep.rotationEnabled === true)
+    );
+    return [preferred, ...compatible.filter((ep) => ep.id !== preferred.id)];
+  }
+
+  private selectEndpoint(
+    task: QueueTask,
+    endpoints: ImageEndpoint[],
+    candidatePool?: ImageEndpoint[]
+  ): ImageEndpoint | undefined {
+    const mode = this.routingModeProvider();
+    const all = this.getCompatibleEndpoints(task, endpoints);
+    if (mode === 'single') {
+      const primary = all[0];
+      if (!primary || (task.attemptedEndpointIds || []).includes(primary.id)) return undefined;
+      if (candidatePool && !candidatePool.some((ep) => ep.id === primary.id)) return undefined;
+      return primary;
+    }
+    const compatible = (candidatePool || all)
+      .filter((ep) => !(task.attemptedEndpointIds || []).includes(ep.id));
+    if (compatible.length === 0) return undefined;
+    if (compatible.length === 1) return compatible[0];
+    if (mode === 'priority') return [...compatible].sort((a, b) => (a.priority ?? 100) - (b.priority ?? 100))[0];
+    if (mode === 'random') return compatible[Math.floor(Math.random() * compatible.length)];
+    const key = `${all[0]?.payloadFormat || 'unknown'}:${task.model.toLowerCase()}`;
+    const cursor = this.roundRobinCursor.get(key) || 0;
+    this.roundRobinCursor.set(key, cursor + 1);
+    return compatible[cursor % compatible.length];
+  }
+
   private pump() {
     const endpoints = this.endpointsProvider();
-    const endpointMap = new Map(endpoints.map((ep) => [ep.id, ep]));
-
+    const now = Date.now();
     for (const task of [...this.tasks].reverse()) {
       if (task.status !== 'queued') continue;
-      const endpoint = endpointMap.get(task.endpointId) || endpoints.find((e) => e.enabled);
-      if (!endpoint) {
+      const allCompatible = this.getCompatibleEndpoints(task, endpoints);
+      const routingPool = this.routingModeProvider() === 'single'
+        ? allCompatible.slice(0, 1)
+        : allCompatible;
+      const compatible = routingPool.filter((ep) => !(task.attemptedEndpointIds || []).includes(ep.id));
+      if (compatible.length === 0) {
         task.status = 'error';
-        task.error = '未找到可用的生图接入点';
+        task.error = task.attemptedEndpointIds?.length
+          ? '所有兼容的生图 API 均已尝试失败，请检查接口配置或手动重试'
+          : '未找到可用或兼容当前模型的生图接入点';
         this.emit();
         continue;
       }
-      const limit = Math.max(1, Math.min(8, Number(endpoint.concurrency) || 1));
-      const runningCount = this.activePerEndpoint.get(endpoint.id) || 0;
-      if (runningCount >= limit) continue;
 
-      const cooldownUntil = this.endpointCooldownUntil.get(endpoint.id) || 0;
-      const now = Date.now();
-      if (cooldownUntil > now) {
-        if (!this.endpointCooldownTimers.has(endpoint.id)) {
-          const waitMs = Math.max(250, cooldownUntil - now);
+      // Prefer endpoints that are both out of cooldown and below their concurrency limit.
+      const available = compatible.filter((ep) => {
+        const limit = Math.max(1, Math.min(8, Number(ep.concurrency) || 1));
+        const running = this.activePerEndpoint.get(ep.id) || 0;
+        return running < limit && (this.endpointCooldownUntil.get(ep.id) || 0) <= now;
+      });
+      if (available.length === 0) {
+        const earliestCooldown = compatible
+          .map((ep) => ({ id: ep.id, until: this.endpointCooldownUntil.get(ep.id) || 0 }))
+          .filter((item) => item.until > now)
+          .sort((a, b) => a.until - b.until)[0];
+        if (earliestCooldown && !this.endpointCooldownTimers.has(earliestCooldown.id)) {
+          const waitMs = Math.max(250, earliestCooldown.until - now);
           const timer = window.setTimeout(() => {
-            this.endpointCooldownTimers.delete(endpoint.id);
+            this.endpointCooldownTimers.delete(earliestCooldown.id);
             this.pump();
           }, waitMs);
-          this.endpointCooldownTimers.set(endpoint.id, timer);
+          this.endpointCooldownTimers.set(earliestCooldown.id, timer);
         }
         continue;
       }
 
+      const endpoint = this.selectEndpoint(task, endpoints, available);
+      if (!endpoint) continue;
+
+      task.endpointId = endpoint.id;
+      task.endpointName = endpoint.name;
       this.runTask(task, endpoint);
     }
   }
@@ -705,10 +801,11 @@ class ImageQueueManager {
     saveRunHistory(imageRun.history);
     this.emit();
 
+    let lastHttpStatus = 0;
+    let attemptsUsed = 0;
     try {
       const maxAttempts = 2;
       let finalPayload: { imageDataUrl?: string; seed?: number; error?: string } | null = null;
-      let attemptsUsed = 0;
 
       for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
         attemptsUsed = attempt + 1;
@@ -739,6 +836,7 @@ class ImageQueueManager {
           }),
         });
 
+        lastHttpStatus = response.status;
         const payload = (await response.json()) as {
           imageDataUrl?: string;
           seed?: number;
@@ -799,6 +897,7 @@ class ImageQueueManager {
           contextSnippet: task.contextSnippet,
           model: task.model,
           endpointName: endpoint.name,
+          endpointId: endpoint.id,
           schemeName: task.schemeName,
           sampler: task.sampler,
           steps: task.steps,
@@ -818,9 +917,28 @@ class ImageQueueManager {
       saveRunHistory(finishRunRecord(loadRunHistory(), imageRun.record.id, { status: 'success', outputPreview: 'illustration:' + illustration.id, attempts: attemptsUsed }));
       this.emit(illustration);
     } catch (err) {
-      task.status = 'error';
-      task.error = err instanceof Error ? err.message : '未知生图错误';
-      saveRunHistory(finishRunRecord(loadRunHistory(), imageRun.record.id, { status: 'error', error: task.error, attempts: 1 }));
+      const reason = err instanceof Error ? err.message : '未知生图错误';
+      const attempted = new Set(task.attemptedEndpointIds || []);
+      attempted.add(endpoint.id);
+      task.attemptedEndpointIds = Array.from(attempted);
+      // Only fail over on explicit auth/rate-limit/unavailable responses. Ambiguous
+      // network failures are not retried elsewhere because the provider may have accepted the job.
+      const canFailOver = [401, 403, 429, 503].includes(lastHttpStatus) || /请求受限|队列已满|too many requests/i.test(reason);
+      const failoverPool = this.getCompatibleEndpoints(task, this.endpointsProvider());
+      const routableFailoverPool = this.routingModeProvider() === 'single'
+        ? failoverPool.slice(0, 1)
+        : failoverPool;
+      const hasAnotherEndpoint = routableFailoverPool.some((candidate) => !attempted.has(candidate.id));
+      saveRunHistory(finishRunRecord(loadRunHistory(), imageRun.record.id, {
+        status: 'error', error: reason, attempts: Math.max(1, attemptsUsed),
+      }));
+      if (canFailOver && hasAnotherEndpoint) {
+        task.status = 'queued';
+        task.error = `${endpoint.name} 失败（HTTP ${lastHttpStatus}），正在切换兼容 API：${reason}`;
+      } else {
+        task.status = 'error';
+        task.error = reason;
+      }
       this.emit();
     } finally {
       const updated = Math.max(0, (this.activePerEndpoint.get(endpoint.id) || 1) - 1);
