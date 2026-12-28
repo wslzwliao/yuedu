@@ -899,7 +899,7 @@ class ImageQueueManager {
       task.attemptedEndpointIds = Array.from(attempted);
       // Only fail over on explicit auth/rate-limit/unavailable responses. Ambiguous
       // network failures are not retried elsewhere because the provider may have accepted the job.
-      const canFailOver = [401, 403, 429, 503].includes(lastHttpStatus);
+      const canFailOver = [401, 403, 429, 503].includes(lastHttpStatus) || /请求受限|队列已满|too many requests/i.test(reason);
       const failoverPool = this.getCompatibleEndpoints(task, this.endpointsProvider());
       const routableFailoverPool = this.routingModeProvider() === 'single'
         ? failoverPool.slice(0, 1)

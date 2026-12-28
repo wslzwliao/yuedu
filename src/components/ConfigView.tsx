@@ -817,7 +817,7 @@ export function ConfigView(props: ConfigViewProps) {
                     concurrency: 1,
                     enabled: true,
                     rotationEnabled: true,
-                    priority: endpoints.length + 1,
+                    priority: 100,
                   };
                   onSetEndpoints([...endpoints, created]);
                 }}
