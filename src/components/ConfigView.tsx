@@ -49,7 +49,7 @@ import {
 } from '../lib/textEngine';
 import { AuditFilterPanel } from './AuditFilterPanel';
 import { VisualSceneLexiconPanel } from './VisualSceneLexiconPanel';
-import { SystemUpdatePanel } from './SystemUpdatePanel';
+import { SystemUpdatePanel } from './SystemUpdatePanel';\nimport { LocalAiPluginPanel } from './LocalAiPluginPanel';
 import { prepareReaderPromptMessages } from '../lib/auditFilterReaderAdapter';
 import type {
   AspectPreset,
