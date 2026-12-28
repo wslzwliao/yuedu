@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>阅读项目 · 构建状态</title>
+<style>
+:root{font-family:Inter,"Segoe UI","Microsoft YaHei",sans-serif;color:#e8edf5;background:#0b1020}
+*{box-sizing:border-box}body{margin:0;padding:32px 18px;background:radial-gradient(ellipse at 15% 0%,#1c2d50 0,transparent 42%),#0b1020}
+main{max-width:900px;margin:auto}.top{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:26px}
+h1{font-size:26px;margin:0 0 7px}.muted{color:#94a3b8;font-size:13px}
+button{background:#263b61;color:#fff;border:1px solid #3d5682;border-radius:10px;padding:10px 15px;cursor:pointer}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+.card{background:#121b2e;border:1px solid #263650;border-radius:16px;padding:20px;min-width:0}
+.card h2{font-size:18px;margin:0 0 12px}.status{display:inline-flex;align-items:center;gap:8px;padding:6px 10px;border-radius:20px;font-size:13px;background:#26344a}
+.dot{width:8px;height:8px;border-radius:50%;background:#94a3b8}.success .dot{background:#34d399}.failure .dot{background:#fb7185}.running .dot{background:#fbbf24}
+.detail{margin-top:14px;line-height:1.8;font-size:13px;color:#b8c4d8;overflow-wrap:anywhere}
+a{color:#8ab4ff;text-decoration:none}a:hover{text-decoration:underline}
+.actions{display:flex;gap:14px;flex-wrap:wrap;margin-top:15px;font-size:13px}
+.notice{margin-top:18px;padding:16px;border:1px solid #39445a;border-radius:14px;color:#bdc8d9;background:#111827;line-height:1.7;font-size:14px}
+footer{margin-top:22px;color:#64748b;font-size:12px}
+</style>
+</head>
+<body>
+<main>
+  <div class="top">
+    <div><h1>阅读项目 · 构建状态</h1><div class="muted">自动读取 GitHub Actions，约每 60 秒刷新一次</div></div>
+    <button id="refresh">立即刷新</button>
+  </div>
+  <section class="cards">
+    <article class="card" id="shengtu"><h2>shengtu · 生图伴生模块</h2><div class="status"><i class="dot"></i><span>正在读取…</span></div><div class="detail"></div><div class="actions"></div></article>
+    <article class="card" id="host"><h2>legado-with-MD3 · 阅读器宿主</h2><div class="status"><i class="dot"></i><span>正在读取…</span></div><div class="detail"></div><div class="actions"></div></article>
+  </section>
+  <div class="notice"><b>当前整合目标</b><br>shengtu 作为阅读器内的生图插件使用，不要求用户单独打开伴生应用；图片只插入小说正文页内，并支持提前生成下一章或指定页数。构建通过不等于真机联调完成，最终还需要验证插件调用、图片插入和分页效果。</div>
+  <footer id="updated">尚未刷新</footer>
+</main>
+<script>
+const configs=[
+ {id:"shengtu",repo:"wslzwliao/shengtu",branch:"feature/generated-reader-images",workflow:"Android build"},
+ {id:"host",repo:"wslzwliao/legado-with-MD3",branch:"feature/shengtu-inline-generated-images",workflow:"Android host validation"}
+];
+const esc=s=>String(s??"—").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function label(run){
+ if(!run)return ["未知","running"];
+ if(run.status!=="completed")return ["构建中","running"];
+ if(run.conclusion==="success")return ["构建成功","success"];
+ if(run.conclusion==="failure")return ["构建失败","failure"];
+ return [run.conclusion||"已结束",""];
+}
+async function load(c){
+ const el=document.getElementById(c.id), state=el.querySelector(".status"),detail=el.querySelector(".detail"),actions=el.querySelector(".actions");
+ try{
+  const res=await fetch("https://api.github.com/repos/"+c.repo+"/actions/runs?branch="+encodeURIComponent(c.branch)+"&per_page=10",{headers:{"Accept":"application/vnd.github+json"}});
+  if(!res.ok)throw new Error("GitHub API "+res.status);
+  const data=await res.json(),run=(data.workflow_runs||[]).find(x=>x.name===c.workflow)||data.workflow_runs?.[0];
+  if(!run)throw new Error("暂时没有找到该分支的构建记录");
+  const [txt,cls]=label(run);state.className="status "+cls;state.querySelector("span").textContent=txt;
+  const when=new Date(run.updated_at).toLocaleString("zh-CN");
+  detail.innerHTML="分支："+esc(run.head_branch)+"<br>提交："+esc(run.head_sha.slice(0,7))+"<br>更新时间："+esc(when)+"<br>工作流："+esc(run.name);
+  actions.innerHTML='<a target="_blank" rel="noopener" href="'+esc(run.html_url)+'">查看完整构建日志 ↗</a>';
+ }catch(e){state.className="status failure";state.querySelector("span").textContent="读取失败";detail.textContent=e.message;actions.innerHTML='<a target="_blank" rel="noopener" href="https://github.com/'+c.repo+'/actions">打开 Actions ↗</a>'}
+}
+async function refresh(){document.getElementById("refresh").disabled=true;await Promise.all(configs.map(load));document.getElementById("updated").textContent="最近刷新："+new Date().toLocaleString("zh-CN")+" · 数据来自 GitHub Actions";document.getElementById("refresh").disabled=false}
+document.getElementById("refresh").addEventListener("click",refresh);refresh();setInterval(refresh,60000);
+</script>
+</body>
+</html>
