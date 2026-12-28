@@ -17,7 +17,8 @@ import {
   parseCharacterUpdatesFromRaw,
   type ExtractedCharacterDraft,
 } from './characterExtractor';
-import { saveIllustration, loadCharacterMemory, saveCharacterMemory } from './db';
+import { saveIllustration, loadCharacterMemory, saveCharacterMemory, loadKV } from './db';
+import { localAiPlugin, type LocalAiSettings } from './localAiPlugin';
 import { recallCharacterMemories, renderCharacterMemoryContext, upsertCharacterMemory } from './characterMemory';
 import { createRunRecord, finishRunRecord, loadRunHistory, saveRunHistory } from './runHistory';
 import { compressImageDataUrl } from './imageCompress';
@@ -215,8 +216,10 @@ class ImageQueueManager {
       endpoints[0];
 
     const openaiConfig = this.openAiConfigProvider();
+    const localAiSettings = await loadKV<LocalAiSettings>('localAiSettings');
+    const localAiEnabled = Boolean(localAiSettings?.enabled);
     const missingLlm = !openaiConfig || !openaiConfig.baseUrl.trim() || !openaiConfig.model.trim();
-    if (missingLlm || !preset) {
+    if (!localAiEnabled && (missingLlm || !preset)) {
       const fallbackText = (input.selectedText || task.rawSelection || '').trim();
       if (fallbackText && scheme && endpoint) {
         const latestCharacters = this.charactersProvider();
@@ -302,17 +305,19 @@ class ImageQueueManager {
     let extractionRunId: string | undefined;
     const runStart = createRunRecord(loadRunHistory(), {
       kind: 'illustration-prompt', bookId: book.id, chapterId: chapter.id,
-      model: openaiConfig.model, endpoint: openaiConfig.baseUrl, inputPreview: rawSelection,
+      model: localAiEnabled ? (localAiSettings?.model || 'local-model') : (openaiConfig?.model || ''),
+      endpoint: localAiEnabled ? (localAiSettings?.baseUrl || '') : (openaiConfig?.baseUrl || ''),
+      inputPreview: rawSelection,
     });
     extractionRunId = runStart.record.id;
     saveRunHistory(runStart.history);
 
     try {
       // Expand context window to ~3 pages around the selected paragraph (unless already covered by selection)
-      const beforeLimit = Math.max(openaiConfig.contextBefore, 8);
-      const afterLimit = Math.max(openaiConfig.contextAfter, 8);
+      const beforeLimit = Math.max(openaiConfig?.contextBefore ?? 2, 8);
+      const afterLimit = Math.max(openaiConfig?.contextAfter ?? 1, 8);
       const MAX_SIDE_CHARS = 1600;
-      const stripTags = openaiConfig.customStripTags ?? DEFAULT_STRIP_TAGS;
+      const stripTags = openaiConfig?.customStripTags ?? DEFAULT_STRIP_TAGS;
       const beforeLines: string[] = [];
       let usedBefore = 0;
       for (let i = paragraphIndex - 1; i >= Math.max(0, paragraphIndex - beforeLimit) && usedBefore < MAX_SIDE_CHARS; i -= 1) {
@@ -354,126 +359,146 @@ class ImageQueueManager {
         scheme.preferredPromptMode ||
         (isNaturalLanguageModel(scheme.model) ? 'natural' : openaiConfig.promptMode);
 
-      const compiledMessages = compilePresetMessages({
-        preset,
-        promptMode,
-        selection: rawSelection,
-        context: contextSnippet,
-        matchedCharacters: matchedChars,
-        scheme,
-      });
-
-      if (compiledMessages.length === 0) {
-        throw new Error('当前提示词预设没有启用的内容块');
-      }
-
-      if (memoryContext.trim()) {
-        compiledMessages.push({
-          role: 'system',
-          content: '【本书角色连续性记忆】\n' + memoryContext + '\n请保持角色外观、经历和当前状态连续；如正文明确更新，以正文为准。',
-        });
-      }
-
-      const charSlotGuide = buildCharCaptionsInstruction(scheme.model);
       const userWishText = (input.userWish || task.userWish || '').trim();
-      compiledMessages.push({
-        role: 'system',
-        content: [
-          '场景提取要求：请直接围绕【本次选中的正文片段】提炼画面提示词（前后文仅用于确认人称指代与角色外观连续性，不要改选上下文中的其他场景）。',
-          ...(userWishText
-            ? [`用户个人喜好与额外要求（请优先遵循）：${userWishText}`]
-            : []),
-          '务必直接输出有效英文绘图提示词，不要返回空内容、拒绝语或多余解释。',
-          ...(charSlotGuide ? [charSlotGuide] : []),
-          buildCharacterSyncInstruction(scopedCharacters, promptMode),
-        ].join('\n'),
-      });
-
-      const callProxy = async (
-        msgs: typeof compiledMessages,
-        tokens: number,
-        allowJsonMode = true,
-        sourceLabel = '手动选区'
-      ): Promise<string> => {
-        const filtered = prepareReaderPromptMessages(msgs);
-        try {
-          if (filtered.stats.changedMessages > 0) console.info('[audit-filter]', filtered.summary);
-          const res = await fetch('/api/proxy/openai', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-log-source': encodeURIComponent(sourceLabel),
-            },
-            body: JSON.stringify({
-              baseUrl: openaiConfig.baseUrl,
-          protocol: openaiConfig.protocol || 'openai',
-              apiKey: openaiConfig.apiKey,
-              model: openaiConfig.model,
-              messages: filtered.messages,
-              temperature: openaiConfig.temperature,
-              maxTokens: Math.max(openaiConfig.maxTokens || 1600, tokens),
-              reasoningEffort: openaiConfig.reasoningEffort || '',
-              jsonMode: allowJsonMode && Boolean(openaiConfig.jsonMode),
-            }),
-          });
-          const data = (await res.json()) as { content?: string; error?: string };
-          if (!res.ok) {
-            throw new Error(data.error || `提炼提示词失败 (${res.status})`);
-          }
-          return filtered.restoreText((data.content || '').trim());
-        } finally {
-          filtered.dispose();
-        }
-      };
-
       let rawOutput = '';
       let parsed = parseLlmPromptOutput('', stripTags);
       let firstErrMessage = '';
-      try {
-        rawOutput = await callProxy(compiledMessages, 2400, true, '手动选区');
+
+      if (localAiEnabled && localAiSettings) {
+        const localResult = await localAiPlugin.generatePrompt(localAiSettings, {
+          selection: rawSelection,
+          context: contextSnippet,
+          characters: matchedChars.map((character) =>
+            `${character.name}: ${character.appearanceTags}`
+          ).join('\n'),
+          style: [scheme.prefixPrompt, scheme.suffixPrompt].filter(Boolean).join(', '),
+          userWish: userWishText,
+          promptMode,
+        });
+        rawOutput = localResult.text;
         parsed = parseLlmPromptOutput(rawOutput, stripTags);
-      } catch (firstErr) {
-        firstErrMessage = firstErr instanceof Error ? firstErr.message : '首次提炼失败';
-        // Retry once with simplified direct prompt below
-      }
+        if (parsed.rejectedReason) throw new Error(parsed.rejectedReason);
+        if (!parsed.positive) throw new Error('本地模型没有生成有效的英文绘图提示词');
+      } else {
+        const compiledMessages = compilePresetMessages({
+          preset,
+          promptMode,
+          selection: rawSelection,
+          context: contextSnippet,
+          matchedCharacters: matchedChars,
+          scheme,
+        });
 
-      if (parsed.rejectedReason) {
-        throw new Error(parsed.rejectedReason);
-      }
+        if (compiledMessages.length === 0) {
+          throw new Error('当前提示词预设没有启用的内容块');
+        }
 
-      if (!parsed.positive) {
-        const modeHint =
-          promptMode === 'tags'
-            ? '只输出英文 Danbooru 标签（逗号分隔）'
-            : '只输出精炼英文画面描述';
-        const fallbackMessages: typeof compiledMessages = [
-          {
+        if (memoryContext.trim()) {
+          compiledMessages.push({
             role: 'system',
-            content: [
-              `你是轻小说插画提示词师。请直接围绕【选中正文】提炼英文画面提示词（上下文仅用于确认人称与外貌连续性），${modeHint}。`,
-              ...(userWishText ? [`用户个人喜好：${userWishText}`] : []),
-              '严禁返回空内容或解释。',
-            ].join('\n'),
-          },
-          {
-            role: 'user',
-            content: `${matchedChars.length > 0 ? `【角色外观】\n${matchedChars.map((c) => `${c.name}: ${c.appearanceTags}`).join('\n')}\n\n` : ''}【正文】\n${rawSelection}\n${contextSnippet}`.slice(0, 3800),
-          },
-        ];
-        rawOutput = await callProxy(fallbackMessages, 2200, false, '手动重试');
-        parsed = parseLlmPromptOutput(rawOutput, stripTags);
-      }
+            content: '【本书角色连续性记忆】\n' + memoryContext + '\n请保持角色外观、经历和当前状态连续；如正文明确更新，以正文为准。',
+          });
+        }
 
-      if (parsed.rejectedReason) {
-        throw new Error(parsed.rejectedReason);
-      }
+        const charSlotGuide = buildCharCaptionsInstruction(scheme.model);
+        compiledMessages.push({
+          role: 'system',
+          content: [
+            '场景提取要求：请直接围绕【本次选中的正文片段】提炼画面提示词（前后文仅用于确认人称指代与角色外观连续性，不要改选上下文中的其他场景）。',
+            ...(userWishText
+              ? [`用户个人喜好与额外要求（请优先遵循）：${userWishText}`]
+              : []),
+            '务必直接输出有效英文绘图提示词，不要返回空内容、拒绝语或多余解释。',
+            ...(charSlotGuide ? [charSlotGuide] : []),
+            buildCharacterSyncInstruction(scopedCharacters, promptMode),
+          ].join('\n'),
+        });
 
-      if (!parsed.positive) {
-        throw new Error(
-          firstErrMessage
-            ? `模型多次返回空内容（首次原因：${firstErrMessage}）`
-            : '模型多次返回空内容（空回），请稍后重试或切换模型'
-        );
+        const callProxy = async (
+          msgs: typeof compiledMessages,
+          tokens: number,
+          allowJsonMode = true,
+          sourceLabel = '手动选区'
+        ): Promise<string> => {
+          const filtered = prepareReaderPromptMessages(msgs);
+          try {
+            if (filtered.stats.changedMessages > 0) console.info('[audit-filter]', filtered.summary);
+            const res = await fetch('/api/proxy/openai', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-log-source': encodeURIComponent(sourceLabel),
+              },
+              body: JSON.stringify({
+                baseUrl: openaiConfig.baseUrl,
+            protocol: openaiConfig.protocol || 'openai',
+                apiKey: openaiConfig.apiKey,
+                model: openaiConfig.model,
+                messages: filtered.messages,
+                temperature: openaiConfig.temperature,
+                maxTokens: Math.max(openaiConfig.maxTokens || 1600, tokens),
+                reasoningEffort: openaiConfig.reasoningEffort || '',
+                jsonMode: allowJsonMode && Boolean(openaiConfig.jsonMode),
+              }),
+            });
+            const data = (await res.json()) as { content?: string; error?: string };
+            if (!res.ok) {
+              throw new Error(data.error || `提炼提示词失败 (${res.status})`);
+            }
+            return filtered.restoreText((data.content || '').trim());
+          } finally {
+            filtered.dispose();
+          }
+        };
+
+        try {
+          rawOutput = await callProxy(compiledMessages, 2400, true, '手动选区');
+          parsed = parseLlmPromptOutput(rawOutput, stripTags);
+        } catch (firstErr) {
+          firstErrMessage = firstErr instanceof Error ? firstErr.message : '首次提炼失败';
+          // Retry once with simplified direct prompt below
+        }
+
+        if (parsed.rejectedReason) {
+          throw new Error(parsed.rejectedReason);
+        }
+
+        if (!parsed.positive) {
+          const modeHint =
+            promptMode === 'tags'
+              ? '只输出英文 Danbooru 标签（逗号分隔）'
+              : '只输出精炼英文画面描述';
+          const fallbackMessages: typeof compiledMessages = [
+            {
+              role: 'system',
+              content: [
+                `你是轻小说插画提示词师。请直接围绕【选中正文】提炼英文画面提示词（上下文仅用于确认人称与外貌连续性），${modeHint}。`,
+                ...(userWishText ? [`用户个人喜好：${userWishText}`] : []),
+                '严禁返回空内容或解释。',
+              ].join('\n'),
+            },
+            {
+              role: 'user',
+              content: `${matchedChars.length > 0 ? `【角色外观】\n${matchedChars.map((c) => `${c.name}: ${c.appearanceTags}`).join('\n')}\n\n` : ''}【正文】\n${rawSelection}\n${contextSnippet}`.slice(0, 3800),
+            },
+          ];
+          rawOutput = await callProxy(fallbackMessages, 2200, false, '手动重试');
+          parsed = parseLlmPromptOutput(rawOutput, stripTags);
+        }
+
+        if (parsed.rejectedReason) {
+          throw new Error(parsed.rejectedReason);
+        }
+
+        if (!parsed.positive) {
+          throw new Error(
+            firstErrMessage
+              ? `模型多次返回空内容（首次原因：${firstErrMessage}）`
+              : '模型多次返回空内容（空回），请稍后重试或切换模型'
+          );
+        }
+
+
       }
 
       const charDrafts = parseCharacterUpdatesFromRaw(rawOutput, scopedCharacters);
