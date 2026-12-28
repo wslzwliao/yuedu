@@ -362,7 +362,7 @@ export async function hydrateDatabase(): Promise<HydratedState> {
   };
 }
 
-export async function saveKV<T>(key: string, value: T): Promise<void> {
+export async function loadKV<T>(key: string): Promise<T | undefined> {\n  const db = await getDb();\n  return (await db.get('kv', key)) as T | undefined;\n}\n\nexport async function saveKV<T>(key: string, value: T): Promise<void> {
   // Synchronously mirror API configs to localStorage before async IndexedDB put
   writeLocalBackup(key, value);
   const db = await getDb();
