@@ -50,6 +50,8 @@ export function LocalAiPluginPanel() {
   const [draft, setDraft] = useState<CustomModelDraft>(EMPTY_DRAFT);
   const [formError, setFormError] = useState('');
   const [serverBusy, setServerBusy] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [uploadLabel, setUploadLabel] = useState('');
   const [serverStatus, setServerStatus] = useState<{
     available: boolean;
     reason?: string;
@@ -156,10 +158,14 @@ export function LocalAiPluginPanel() {
     const next = { ...settings, enabled: checked };
     setSettings(next);
     await saveKV('localAiSettings', next);
-    if (!next.autoStartLocalServer || !serverStatus?.available) return;
+    if (next.autoStartLocalServer === false || !serverStatus?.available) return;
     if (checked) {
       if (serverStatus.binaryFound && !serverStatus.running) {
         await startManagedServer(next);
+      } else if (!serverStatus.binaryFound) {
+        setMessage('已切换为本地模型模式，但尚未检测到 llama-server 可执行文件，请先完成编译或安装。');
+      } else if ((serverStatus.models || []).length === 0) {
+        setMessage('已切换为本地模型模式，请先导入一个 .gguf 模型文件。');
       }
     } else if (serverStatus.running) {
       await stopManagedServer();
@@ -193,8 +199,95 @@ export function LocalAiPluginPanel() {
     }
   };
 
-  const handlePickModelFile = (file: File) => {
+  const uploadModelFile = (file: File): Promise<{ name: string; path: string; sizeBytes: number }> => new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `/api/system/local-ai/models/upload?filename=${encodeURIComponent(file.name)}`);
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.upload.onprogress = (evt) => {
+      if (evt.lengthComputable && evt.total > 0) {
+        setUploadProgress(Math.min(100, Math.round((evt.loaded / evt.total) * 100)));
+      }
+    };
+    xhr.onload = () => {
+      try {
+        const data = JSON.parse(xhr.responseText || '{}');
+        if (xhr.status >= 200 && xhr.status < 300 && data.ok && data.model?.path) {
+          resolve(data.model);
+          return;
+        }
+        reject(new Error(data.error || `导入失败（HTTP ${xhr.status}）`));
+      } catch {
+        reject(new Error(`导入失败（HTTP ${xhr.status}）`));
+      }
+    };
+    xhr.onerror = () => reject(new Error('导入连接中断，请重试'));
+    xhr.onabort = () => reject(new Error('导入已取消'));
+    xhr.send(file);
+  });
+
+  const handlePickModelFile = async (file: File) => {
     const meta = parseModelMetadataFromFile(file);
+    if (serverStatus?.available) {
+      setUploadProgress(0);
+      setUploadLabel(file.name);
+      setMessage('');
+      setFormError('');
+      try {
+        const savedModel = await uploadModelFile(file);
+        const cleanMeta = parseModelMetadataFromFile({ name: savedModel.name, size: savedModel.sizeBytes });
+        const matchedBuiltin = LOCAL_AI_MODEL_CATALOG.find(
+          (item) => item.name.toLowerCase() === cleanMeta.name.toLowerCase()
+        );
+        const targetModelId = matchedBuiltin ? (matchedBuiltin.modelId || matchedBuiltin.name) : cleanMeta.modelId;
+
+        if (!matchedBuiltin) {
+          const entry: LocalAiModelCatalogEntry = {
+            id: `custom-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+            name: cleanMeta.name,
+            modelId: targetModelId,
+            parameters: cleanMeta.parameters || '自定义',
+            quantization: cleanMeta.quantization || undefined,
+            fileSize: cleanMeta.fileSize || undefined,
+            fileName: savedModel.name,
+            format: 'GGUF',
+            fit: 'standard',
+            isCustom: true,
+            description: `已导入本地模型目录：${savedModel.name}`,
+            caveat: '已保存到本机模型目录，可通过上方“使用本地模型替代云端提示词模型”开关直接启停使用。',
+          };
+          const filtered = customModels.filter((item) => item.fileName !== savedModel.name && item.modelId !== targetModelId);
+          const nextCustom = [...filtered, entry];
+          setCustomModels(nextCustom);
+          await saveKV(CUSTOM_LOCAL_MODELS_KV_KEY, nextCustom);
+        }
+
+        const nextSettings: LocalAiSettings = {
+          ...settings,
+          model: targetModelId,
+          managedModelPath: savedModel.path,
+          autoStartLocalServer: settings.autoStartLocalServer !== false,
+        };
+        setSettings(nextSettings);
+        await saveKV('localAiSettings', nextSettings);
+        const latestStatus = await refreshServerStatus();
+
+        if (nextSettings.enabled && latestStatus?.binaryFound) {
+          setMessage(`已导入 ${savedModel.name}，正在自动启动本地模型服务…`);
+          await startManagedServer(nextSettings);
+        } else if (!latestStatus?.binaryFound) {
+          setMessage(`已导入到 ${savedModel.path}，但尚未检测到 llama-server，完成编译后打开开关即可直接启动。`);
+        } else {
+          setMessage(`已导入并绑定 ${savedModel.name}；开启上方“使用本地模型替代云端提示词模型”开关即可自动启动。`);
+        }
+      } catch (err) {
+        setMessage(err instanceof Error ? err.message : '导入模型文件失败');
+      } finally {
+        setUploadProgress(null);
+        setUploadLabel('');
+      }
+      return;
+    }
+
     setDraft((prev) => ({
       ...prev,
       name: meta.name,
@@ -206,7 +299,7 @@ export function LocalAiPluginPanel() {
       fileName: meta.fileName,
       description: prev.description || `本地导入的模型文件：${meta.fileName}`,
     }));
-    setFormError('');
+    setFormError('当前是云端预览环境，只能登记模型信息、无法写入本机并直接运行；请在本地电脑或 Termux（http://127.0.0.1:3080）打开后再导入即可直接启动使用。');
     setShowAddForm(true);
   };
 
@@ -260,10 +353,25 @@ export function LocalAiPluginPanel() {
     setMessage('已移除自定义模型');
   };
 
-  const handleSelectModel = (model: LocalAiModelCatalogEntry) => {
+  const handleSelectModel = async (model: LocalAiModelCatalogEntry) => {
     const targetId = model.modelId || model.name;
-    update({ model: targetId });
-    setMessage(`已填入模型名称：${targetId}（请点击“保存设置”生效）`);
+    const normalizedName = model.name.toLowerCase();
+    const matchedFile = serverStatus?.models?.find((item) => {
+      if (model.fileName && item.name === model.fileName) return true;
+      return item.name.toLowerCase().includes(normalizedName);
+    });
+    const next: LocalAiSettings = {
+      ...settings,
+      model: targetId,
+      ...(matchedFile ? { managedModelPath: matchedFile.path } : {}),
+    };
+    setSettings(next);
+    await saveKV('localAiSettings', next);
+    setMessage(
+      matchedFile
+        ? `已选择并绑定本地文件：${matchedFile.name}`
+        : `已选择模型：${targetId}`
+    );
   };
 
   const allModels = [...LOCAL_AI_MODEL_CATALOG, ...customModels];
@@ -372,7 +480,7 @@ export function LocalAiPluginPanel() {
               <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={Boolean(settings.autoStartLocalServer)}
+                  checked={settings.autoStartLocalServer !== false}
                   onChange={(e) => update({ autoStartLocalServer: e.target.checked })}
                   className="w-4 h-4 accent-[var(--accent)] shrink-0"
                 />
@@ -470,17 +578,18 @@ export function LocalAiPluginPanel() {
               className="hidden"
               onChange={(e) => {
                 const file = e.target.files?.[0];
-                if (file) handlePickModelFile(file);
+                if (file) void handlePickModelFile(file);
                 e.target.value = '';
               }}
             />
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="h-9 px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium flex items-center gap-1.5 hover:bg-[var(--bg-subtle)]"
+              disabled={uploadProgress !== null}
+              className="h-9 px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium flex items-center gap-1.5 hover:bg-[var(--bg-subtle)] disabled:opacity-50"
             >
               <Upload className="w-3.5 h-3.5" />
-              <span>导入本地文件</span>
+              <span>{uploadProgress !== null ? `正在导入 ${uploadProgress}%` : '导入本地文件'}</span>
             </button>
             <button
               type="button"
@@ -495,6 +604,22 @@ export function LocalAiPluginPanel() {
             </button>
           </div>
         </div>
+
+        {uploadProgress !== null && (
+          <div className="rounded-xl border border-[var(--accent)]/40 bg-[var(--bg-surface)] p-3.5 space-y-2">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="truncate text-[var(--text-primary)]">正在导入模型到本机目录：{uploadLabel}</span>
+              <span className="font-mono-tabular text-[var(--accent)] shrink-0">{uploadProgress}%</span>
+            </div>
+            <div className="h-2 rounded-full bg-[var(--bg-canvas)] overflow-hidden">
+              <div
+                className="h-full bg-[var(--accent)] transition-all duration-150"
+                style={{ width: `${uploadProgress}%` }}
+              />
+            </div>
+            <p className="text-[11px] text-[var(--text-muted)]">会自动校验 GGUF 文件头并清理乱码文件名（如 `; filename=...` 和多余 `.bin` 后缀）。</p>
+          </div>
+        )}
 
         {showAddForm && (
           <div className="rounded-xl border border-[var(--accent)]/40 bg-[var(--bg-surface)] p-4 space-y-3">
@@ -700,7 +825,7 @@ export function LocalAiPluginPanel() {
 
       <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 space-y-2">
         <h2 className="text-sm font-semibold">当前接口范围与 Android 说明</h2>
-        <p className="text-xs text-[var(--text-secondary)] leading-relaxed">已支持插件契约、推荐模型直链下载、自定义本地模型登记/文件信息识别、连接配置、模型发现，以及在手动提词弹窗、后台队列和章节自动生图中按开关调用本地模型。电脑端下载的 GGUF 文件不能直接由网页或现有阅读插件在 Android 端运行；手机端如需本地推理，需另行运行 OpenAI 兼容服务（如 Termux 中的 llama-server、或同局域网电脑），或适配原生 Android 推理后端（如 NDK/JNI 集成 llama.cpp）。</p>
+        <p className="text-xs text-[var(--text-secondary)] leading-relaxed">在本地电脑或 Termux（开启 ALLOW_LOCAL_PROXY=true 并编译好 llama-server）访问时，「导入本地文件」会直接流式导入 GGUF 文件到本机模型目录并绑定；开启“使用本地模型替代云端提示词模型”开关即可自动启动 llama-server，关闭即自动停止并切回云端。若在云端预览网址打开，导入只会登记模型信息，无法在浏览器内直接运行 GGUF 权重。</p>
       </section>
     </div>
   );

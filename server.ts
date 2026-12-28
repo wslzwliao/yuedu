@@ -2516,9 +2516,33 @@ function getLocalAiModelDir(): string {
 }
 
 function isPathInsideDir(filePath: string, baseDir: string): boolean {
-  const rel = path.relative(baseDir, filePath);
-  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+  const resolvedBase = path.resolve(baseDir);
+  const resolvedFile = path.resolve(filePath);
+  return resolvedFile.startsWith(resolvedBase + path.sep);
 }
+
+function sanitizeGgufFilename(raw: string): string {
+  // Strip mobile browser Content-Disposition artifacts like "; filename=_..._;.bin"
+  let cleaned = raw.trim().split(';')[0].trim();
+  cleaned = path.basename(cleaned.replace(/\\/g, '/'));
+  // If browser appended ".bin" after ".gguf", drop the extra ".bin"
+  if (/\.gguf\.bin$/i.test(cleaned)) {
+    cleaned = cleaned.slice(0, -4);
+  }
+  cleaned = cleaned.replace(/[^A-Za-z0-9._-]/g, '_').replace(/_+/g, '_').replace(/^[._-]+/, '');
+  if (!cleaned) cleaned = 'imported-model.gguf';
+  if (!/\.gguf$/i.test(cleaned)) {
+    cleaned = `${cleaned.replace(/\.bin$/i, '')}.gguf`;
+  }
+  if (cleaned.length > 120) {
+    const ext = '.gguf';
+    cleaned = `${cleaned.slice(0, 120 - ext.length)}${ext}`;
+  }
+  return cleaned;
+}
+
+const MAX_LOCAL_MODEL_UPLOAD_BYTES = 16 * 1024 * 1024 * 1024; // 16 GB
+const GGUF_MAGIC = Buffer.from('GGUF', 'ascii');
 
 function checkLocalAiControlAvailability(req: Request): { allowed: boolean; reason?: string } {
   if (!ALLOW_LOCAL_PROXY) {
@@ -2778,6 +2802,148 @@ app.post('/api/system/local-ai/stop', (req: Request, res: Response) => {
   }
   const stopped = stopManagedLocalAi();
   res.json({ ok: true, stopped, state: 'stopped' });
+});
+
+app.post('/api/system/local-ai/models/upload', async (req: Request, res: Response) => {
+  if (!hasSameOrigin(req)) {
+    res.status(403).json({ ok: false, error: '请求来源校验未通过' });
+    return;
+  }
+  const availability = checkLocalAiControlAvailability(req);
+  if (!availability.allowed) {
+    res.status(403).json({ ok: false, error: availability.reason });
+    return;
+  }
+  const contentType = String(req.headers['content-type'] || '').toLowerCase();
+  if (!contentType.startsWith('application/octet-stream')) {
+    res.status(415).json({ ok: false, error: '仅支持二进制流（application/octet-stream）导入 GGUF 模型文件' });
+    return;
+  }
+  const declaredLen = Number(req.headers['content-length'] || 0);
+  if (Number.isFinite(declaredLen) && declaredLen > MAX_LOCAL_MODEL_UPLOAD_BYTES) {
+    res.status(413).json({ ok: false, error: '模型文件超过最大允许大小（16 GB）' });
+    return;
+  }
+
+  const rawName = typeof req.query.filename === 'string' ? req.query.filename : '';
+  const modelDir = path.resolve(getLocalAiModelDir());
+  try {
+    fs.mkdirSync(modelDir, { recursive: true });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: `无法创建模型目录（${modelDir}）：${err instanceof Error ? err.message : '权限不足'}` });
+    return;
+  }
+
+  const finalName = sanitizeGgufFilename(rawName);
+  const finalPath = path.resolve(modelDir, finalName);
+  const tmpName = `.upload-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`;
+  const tmpPath = path.resolve(modelDir, tmpName);
+  if (!isPathInsideDir(finalPath, modelDir) || !isPathInsideDir(tmpPath, modelDir)) {
+    res.status(400).json({ ok: false, error: '模型文件名非法' });
+    return;
+  }
+  try {
+    if (fs.existsSync(finalPath) && fs.lstatSync(finalPath).isSymbolicLink()) {
+      res.status(400).json({ ok: false, error: '目标文件是符号链接，拒绝覆盖' });
+      return;
+    }
+  } catch {
+    // ignore stat error if file does not exist
+  }
+
+  const writeStream = fs.createWriteStream(tmpPath, { flags: 'wx' });
+  let totalBytes = 0;
+  let headerBytes = Buffer.alloc(0);
+  let headerVerified = false;
+  let settled = false;
+
+  const cleanupTmp = () => {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // ignore cleanup error
+    }
+  };
+
+  const fail = (status: number, message: string) => {
+    if (settled) return;
+    settled = true;
+    writeStream.destroy();
+    cleanupTmp();
+    if (!res.headersSent) {
+      res.status(status).json({ ok: false, error: message });
+    }
+  };
+
+  writeStream.on('error', (err) => {
+    fail(500, `写入模型文件失败：${err.message}`);
+  });
+
+  req.on('aborted', () => {
+    fail(499, '上传已中断');
+  });
+  req.on('close', () => {
+    if (!settled && !req.complete) {
+      fail(499, '上传已中断');
+    }
+  });
+  req.on('error', (err) => {
+    fail(500, `读取上传流失败：${err.message}`);
+  });
+
+  req.on('data', (chunk: Buffer) => {
+    if (settled) return;
+    totalBytes += chunk.length;
+    if (totalBytes > MAX_LOCAL_MODEL_UPLOAD_BYTES) {
+      fail(413, '模型文件超过最大允许大小（16 GB）');
+      req.destroy();
+      return;
+    }
+    if (!headerVerified) {
+      const needed = 4 - headerBytes.length;
+      headerBytes = Buffer.concat([headerBytes, chunk.subarray(0, needed)]);
+      if (headerBytes.length >= 4) {
+        if (!headerBytes.subarray(0, 4).equals(GGUF_MAGIC)) {
+          fail(400, '该文件不是有效的 GGUF 模型文件（文件头校验未通过），请确认下载完整且为 GGUF 格式。');
+          req.destroy();
+          return;
+        }
+        headerVerified = true;
+      }
+    }
+    if (!writeStream.write(chunk)) {
+      req.pause();
+      writeStream.once('drain', () => {
+        if (!settled) req.resume();
+      });
+    }
+  });
+
+  req.on('end', () => {
+    if (settled) return;
+    if (!headerVerified || totalBytes < 16) {
+      fail(400, '上传的文件过小或不是有效的 GGUF 模型文件');
+      return;
+    }
+    writeStream.end(async () => {
+      if (settled) return;
+      try {
+        await fs.promises.rename(tmpPath, finalPath);
+        settled = true;
+        res.json({
+          ok: true,
+          model: {
+            name: finalName,
+            path: finalPath,
+            sizeBytes: totalBytes,
+          },
+          modelDir,
+        });
+      } catch (err) {
+        fail(500, `保存模型文件失败：${err instanceof Error ? err.message : '重命名出错'}`);
+      }
+    });
+  });
 });
 
 // Mount Vite in dev or serve dist in prod
