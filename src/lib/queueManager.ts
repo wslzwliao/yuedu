@@ -693,10 +693,16 @@ class ImageQueueManager {
   ): ImageEndpoint | undefined {
     const mode = this.routingModeProvider();
     const all = this.getCompatibleEndpoints(task, endpoints);
+    if (mode === 'single') {
+      const primary = all[0];
+      if (!primary || (task.attemptedEndpointIds || []).includes(primary.id)) return undefined;
+      if (candidatePool && !candidatePool.some((ep) => ep.id === primary.id)) return undefined;
+      return primary;
+    }
     const compatible = (candidatePool || all)
       .filter((ep) => !(task.attemptedEndpointIds || []).includes(ep.id));
     if (compatible.length === 0) return undefined;
-    if (mode === 'single' || compatible.length === 1) return compatible[0];
+    if (compatible.length === 1) return compatible[0];
     if (mode === 'priority') return [...compatible].sort((a, b) => (a.priority ?? 100) - (b.priority ?? 100))[0];
     if (mode === 'random') return compatible[Math.floor(Math.random() * compatible.length)];
     const key = `${all[0]?.payloadFormat || 'unknown'}:${task.model.toLowerCase()}`;
@@ -710,8 +716,11 @@ class ImageQueueManager {
     const now = Date.now();
     for (const task of [...this.tasks].reverse()) {
       if (task.status !== 'queued') continue;
-      const compatible = this.getCompatibleEndpoints(task, endpoints)
-        .filter((ep) => !(task.attemptedEndpointIds || []).includes(ep.id));
+      const allCompatible = this.getCompatibleEndpoints(task, endpoints);
+      const routingPool = this.routingModeProvider() === 'single'
+        ? allCompatible.slice(0, 1)
+        : allCompatible;
+      const compatible = routingPool.filter((ep) => !(task.attemptedEndpointIds || []).includes(ep.id));
       if (compatible.length === 0) {
         task.status = 'error';
         task.error = task.attemptedEndpointIds?.length
@@ -891,8 +900,11 @@ class ImageQueueManager {
       // Only fail over on explicit auth/rate-limit/unavailable responses. Ambiguous
       // network failures are not retried elsewhere because the provider may have accepted the job.
       const canFailOver = [401, 403, 429, 503].includes(lastHttpStatus);
-      const hasAnotherEndpoint = this.getCompatibleEndpoints(task, this.endpointsProvider())
-        .some((candidate) => !attempted.has(candidate.id));
+      const failoverPool = this.getCompatibleEndpoints(task, this.endpointsProvider());
+      const routableFailoverPool = this.routingModeProvider() === 'single'
+        ? failoverPool.slice(0, 1)
+        : failoverPool;
+      const hasAnotherEndpoint = routableFailoverPool.some((candidate) => !attempted.has(candidate.id));
       saveRunHistory(finishRunRecord(loadRunHistory(), imageRun.record.id, {
         status: 'error', error: reason, attempts: 1,
       }));
