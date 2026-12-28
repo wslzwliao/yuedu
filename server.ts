@@ -1,4 +1,4 @@
-import { execFile } from 'child_process';
+import { execFile, spawn, type ChildProcess } from 'child_process';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
 import express from 'express';
@@ -7,6 +7,7 @@ import fs from 'fs';
 import JSZip from 'jszip';
 import dns from 'dns/promises';
 import net from 'net';
+import os from 'os';
 import path from 'path';
 import { extractProviderResponse } from './src/lib/requestPipeline.ts';
 import { buildProviderRequest, type ProviderProtocol } from './src/lib/providerProtocols.ts';
@@ -2497,6 +2498,286 @@ app.post('/api/system/update/pull', async (req: Request, res: Response) => {
   } finally {
     updateBusy = false;
   }
+});
+
+// Local-only llama-server lifecycle endpoints (gated by ALLOW_LOCAL_PROXY=true + loopback + same-origin)
+type ManagedLocalAiState = 'stopped' | 'starting' | 'running' | 'error';
+let managedLocalAiProc: ChildProcess | null = null;
+let managedLocalAiState: ManagedLocalAiState = 'stopped';
+const getManagedLocalAiState = (): ManagedLocalAiState => managedLocalAiState;
+let managedLocalAiModelPath = '';
+let managedLocalAiPort = 8080;
+let managedLocalAiLastError = '';
+
+function getLocalAiModelDir(): string {
+  const configured = (process.env.LOCAL_AI_MODEL_DIR || '').trim();
+  if (configured) return path.resolve(configured);
+  return path.resolve(os.homedir(), 'models');
+}
+
+function isPathInsideDir(filePath: string, baseDir: string): boolean {
+  const rel = path.relative(baseDir, filePath);
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+function checkLocalAiControlAvailability(req: Request): { allowed: boolean; reason?: string } {
+  if (!ALLOW_LOCAL_PROXY) {
+    return {
+      allowed: false,
+      reason: '当前环境未开启本地进程托管（如在本地电脑或 Termux 使用，请设置 ALLOW_LOCAL_PROXY=true）。',
+    };
+  }
+  if (!isLoopbackRequest(req)) {
+    return {
+      allowed: false,
+      reason: '出于安全考虑，仅允许本机回环地址（127.0.0.1 / localhost）自动启停本地模型服务。',
+    };
+  }
+  return { allowed: true };
+}
+
+async function resolveLlamaServerBinary(): Promise<string> {
+  const candidates: string[] = [];
+  const configured = (process.env.LLAMA_SERVER_BIN || '').trim();
+  if (configured) candidates.push(path.resolve(configured));
+  candidates.push(path.resolve(os.homedir(), 'llama.cpp', 'build', 'bin', process.platform === 'win32' ? 'llama-server.exe' : 'llama-server'));
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        return candidate;
+      }
+    } catch {
+      // ignore inaccessible candidates
+    }
+  }
+  try {
+    const finder = process.platform === 'win32' ? 'where' : 'which';
+    const { stdout } = await runFixedCommand(finder, ['llama-server'], 3000);
+    const first = stdout.split(/\r?\n/).map((line) => line.trim()).find(Boolean);
+    if (first && fs.existsSync(first)) return first;
+  } catch {
+    // not installed on PATH
+  }
+  return '';
+}
+
+function listLocalGgufModels(modelDir: string): Array<{ name: string; path: string; sizeBytes: number }> {
+  try {
+    if (!fs.existsSync(modelDir) || !fs.statSync(modelDir).isDirectory()) return [];
+    const entries = fs.readdirSync(modelDir, { withFileTypes: true });
+    const models: Array<{ name: string; path: string; sizeBytes: number }> = [];
+    for (const entry of entries) {
+      if (!entry.isFile() || !/\.gguf$/i.test(entry.name)) continue;
+      const fullPath = path.resolve(modelDir, entry.name);
+      if (!isPathInsideDir(fullPath, modelDir)) continue;
+      const stat = fs.statSync(fullPath);
+      models.push({ name: entry.name, path: fullPath, sizeBytes: stat.size });
+    }
+    return models.sort((a, b) => a.name.localeCompare(b.name));
+  } catch {
+    return [];
+  }
+}
+
+async function probeLocalAiHealth(port: number): Promise<boolean> {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1500);
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/v1/models`, { signal: controller.signal });
+      return res.ok;
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    return false;
+  }
+}
+
+function stopManagedLocalAi(): boolean {
+  if (!managedLocalAiProc) {
+    managedLocalAiState = 'stopped';
+    return false;
+  }
+  const proc = managedLocalAiProc;
+  managedLocalAiProc = null;
+  managedLocalAiState = 'stopped';
+  managedLocalAiLastError = '';
+  try {
+    proc.kill('SIGTERM');
+  } catch {
+    // process may already have exited
+  }
+  return true;
+}
+
+process.on('exit', () => {
+  stopManagedLocalAi();
+});
+process.on('SIGINT', () => {
+  stopManagedLocalAi();
+  process.exit(0);
+});
+process.on('SIGTERM', () => {
+  stopManagedLocalAi();
+  process.exit(0);
+});
+
+app.get('/api/system/local-ai/status', async (req: Request, res: Response) => {
+  const availability = checkLocalAiControlAvailability(req);
+  if (!availability.allowed) {
+    res.json({ available: false, reason: availability.reason });
+    return;
+  }
+  const modelDir = getLocalAiModelDir();
+  const binaryPath = await resolveLlamaServerBinary();
+  const models = listLocalGgufModels(modelDir);
+  if (managedLocalAiProc && managedLocalAiState === 'starting') {
+    const healthy = await probeLocalAiHealth(managedLocalAiPort);
+    if (healthy) managedLocalAiState = 'running';
+  }
+  res.json({
+    available: true,
+    binaryFound: Boolean(binaryPath),
+    binaryPath: binaryPath || undefined,
+    modelDir,
+    models,
+    running: Boolean(managedLocalAiProc) && (managedLocalAiState === 'running' || managedLocalAiState === 'starting'),
+    state: managedLocalAiState,
+    activeModel: managedLocalAiModelPath ? path.basename(managedLocalAiModelPath) : undefined,
+    activePort: managedLocalAiProc ? managedLocalAiPort : undefined,
+    lastError: managedLocalAiLastError || undefined,
+  });
+});
+
+app.post('/api/system/local-ai/start', async (req: Request, res: Response) => {
+  if (!hasSameOrigin(req)) {
+    res.status(403).json({ ok: false, error: '请求来源校验未通过' });
+    return;
+  }
+  const availability = checkLocalAiControlAvailability(req);
+  if (!availability.allowed) {
+    res.status(403).json({ ok: false, error: availability.reason });
+    return;
+  }
+  const binaryPath = await resolveLlamaServerBinary();
+  if (!binaryPath) {
+    res.status(404).json({
+      ok: false,
+      error: '未找到 llama-server 可执行文件，请先安装或通过 LLAMA_SERVER_BIN 指定路径。',
+    });
+    return;
+  }
+
+  const rawModelPath = typeof req.body?.modelPath === 'string' ? req.body.modelPath.trim() : '';
+  const modelDir = getLocalAiModelDir();
+  const resolvedModelPath = rawModelPath ? path.resolve(rawModelPath) : '';
+  if (!resolvedModelPath || !isPathInsideDir(resolvedModelPath, modelDir) || !/\.gguf$/i.test(resolvedModelPath)) {
+    res.status(400).json({ ok: false, error: `模型文件必须位于允许目录（${modelDir}）内且为 .gguf 格式` });
+    return;
+  }
+  if (!fs.existsSync(resolvedModelPath) || !fs.statSync(resolvedModelPath).isFile()) {
+    res.status(404).json({ ok: false, error: '指定的 .gguf 模型文件不存在' });
+    return;
+  }
+
+  const portNum = Number(req.body?.port ?? 8080);
+  const port = Number.isInteger(portNum) && portNum >= 1024 && portNum <= 65535 ? portNum : 8080;
+  const ctxNum = Number(req.body?.contextSize ?? 4096);
+  const contextSize = Number.isInteger(ctxNum) && ctxNum >= 512 && ctxNum <= 32768 ? ctxNum : 4096;
+
+  if (managedLocalAiProc) {
+    if (managedLocalAiModelPath === resolvedModelPath && managedLocalAiPort === port) {
+      const healthy = await probeLocalAiHealth(port);
+      if (healthy) managedLocalAiState = 'running';
+      res.json({
+        ok: true,
+        state: managedLocalAiState,
+        activeModel: path.basename(resolvedModelPath),
+        activePort: port,
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+      });
+      return;
+    }
+    stopManagedLocalAi();
+  }
+
+  managedLocalAiState = 'starting';
+  managedLocalAiModelPath = resolvedModelPath;
+  managedLocalAiPort = port;
+  managedLocalAiLastError = '';
+
+  const proc = spawn(
+    binaryPath,
+    ['-m', resolvedModelPath, '--host', '127.0.0.1', '--port', String(port), '-c', String(contextSize)],
+    {
+      shell: false,
+      stdio: ['ignore', 'ignore', 'pipe'],
+      windowsHide: true,
+    }
+  );
+  managedLocalAiProc = proc;
+
+  let stderrTail = '';
+  proc.stderr?.on('data', (chunk: Buffer) => {
+    stderrTail = `${stderrTail}${chunk.toString('utf8')}`.slice(-800);
+  });
+  proc.on('error', (err) => {
+    if (managedLocalAiProc === proc) {
+      managedLocalAiProc = null;
+      managedLocalAiState = 'error';
+      managedLocalAiLastError = err.message.slice(0, 300);
+    }
+  });
+  proc.on('exit', (code, signal) => {
+    if (managedLocalAiProc === proc) {
+      managedLocalAiProc = null;
+      if (code === 0 || signal === 'SIGTERM') {
+        managedLocalAiState = 'stopped';
+      } else {
+        managedLocalAiState = 'error';
+        managedLocalAiLastError = (stderrTail.trim() || `进程退出（code=${code ?? 'null'}）`).slice(-300);
+      }
+    }
+  });
+
+  // Brief readiness check so small models report running right away
+  for (let i = 0; i < 6; i += 1) {
+    await sleep(500);
+    if (managedLocalAiProc !== proc) break;
+    if (await probeLocalAiHealth(port)) {
+      managedLocalAiState = 'running';
+      break;
+    }
+  }
+
+  const finalState = getManagedLocalAiState();
+  if (finalState === 'error') {
+    res.status(500).json({ ok: false, error: managedLocalAiLastError || '启动 llama-server 失败' });
+    return;
+  }
+
+  res.json({
+    ok: true,
+    state: finalState,
+    activeModel: path.basename(resolvedModelPath),
+    activePort: port,
+    baseUrl: `http://127.0.0.1:${port}/v1`,
+  });
+});
+
+app.post('/api/system/local-ai/stop', (req: Request, res: Response) => {
+  if (!hasSameOrigin(req)) {
+    res.status(403).json({ ok: false, error: '请求来源校验未通过' });
+    return;
+  }
+  const availability = checkLocalAiControlAvailability(req);
+  if (!availability.allowed) {
+    res.status(403).json({ ok: false, error: availability.reason });
+    return;
+  }
+  const stopped = stopManagedLocalAi();
+  res.json({ ok: true, stopped, state: 'stopped' });
 });
 
 // Mount Vite in dev or serve dist in prod

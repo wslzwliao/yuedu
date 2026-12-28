@@ -10,6 +10,9 @@ export interface LocalAiSettings {
   model: string;
   temperature: number;
   maxTokens: number;
+  autoStartLocalServer?: boolean;
+  managedModelPath?: string;
+  managedPort?: number;
 }
 
 export interface LocalAiPromptRequest {

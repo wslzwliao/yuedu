@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, CheckCircle2, Download, ExternalLink, Eye, EyeOff, Plus, Save, Server, Trash2, Upload, Wifi, X } from 'lucide-react';
+import { Check, CheckCircle2, Download, ExternalLink, Eye, EyeOff, Play, Plus, RefreshCw, Save, Server, Square, Trash2, Upload, Wifi, X } from 'lucide-react';
 import {
   CUSTOM_LOCAL_MODELS_KV_KEY,
   DEFAULT_LOCAL_AI_SETTINGS,
@@ -49,7 +49,33 @@ export function LocalAiPluginPanel() {
   const [showAddForm, setShowAddForm] = useState(false);
   const [draft, setDraft] = useState<CustomModelDraft>(EMPTY_DRAFT);
   const [formError, setFormError] = useState('');
+  const [serverBusy, setServerBusy] = useState(false);
+  const [serverStatus, setServerStatus] = useState<{
+    available: boolean;
+    reason?: string;
+    binaryFound?: boolean;
+    binaryPath?: string;
+    modelDir?: string;
+    models?: Array<{ name: string; path: string; sizeBytes: number }>;
+    running?: boolean;
+    state?: 'stopped' | 'starting' | 'running' | 'error';
+    activeModel?: string;
+    activePort?: number;
+    lastError?: string;
+  } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const refreshServerStatus = async () => {
+    try {
+      const res = await fetch('/api/system/local-ai/status');
+      if (!res.ok) return null;
+      const data = await res.json();
+      setServerStatus(data);
+      return data;
+    } catch {
+      return null;
+    }
+  };
 
   useEffect(() => {
     let alive = true;
@@ -58,14 +84,87 @@ export function LocalAiPluginPanel() {
       loadKV<LocalAiModelCatalogEntry[]>(CUSTOM_LOCAL_MODELS_KV_KEY),
     ]).then(([saved, savedCustom]) => {
       if (!alive) return;
-      setSettings({ ...DEFAULT_LOCAL_AI_SETTINGS, ...(saved || {}) });
+      const merged = { ...DEFAULT_LOCAL_AI_SETTINGS, ...(saved || {}) };
+      setSettings(merged);
       setCustomModels(Array.isArray(savedCustom) ? savedCustom : []);
       setLoaded(true);
     });
+    void refreshServerStatus();
     return () => { alive = false; };
   }, []);
 
+  useEffect(() => {
+    if (serverStatus?.state !== 'starting') return;
+    const timer = window.setTimeout(() => {
+      void refreshServerStatus();
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [serverStatus?.state]);
+
   const update = (patch: Partial<LocalAiSettings>) => setSettings((prev) => ({ ...prev, ...patch }));
+
+  const startManagedServer = async (targetSettings: LocalAiSettings) => {
+    const modelPath = targetSettings.managedModelPath || serverStatus?.models?.[0]?.path || '';
+    const port = targetSettings.managedPort || 8080;
+    if (!modelPath) {
+      setMessage('请先在模型目录中放入 .gguf 文件并选择要启动的模型');
+      return;
+    }
+    setServerBusy(true);
+    try {
+      const res = await fetch('/api/system/local-ai/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ modelPath, port, contextSize: 4096 }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || '启动本地服务失败');
+      const nextUrl = data.baseUrl || `http://127.0.0.1:${port}/v1`;
+      const updated = { ...targetSettings, baseUrl: nextUrl, managedModelPath: modelPath, managedPort: port };
+      setSettings(updated);
+      await saveKV('localAiSettings', updated);
+      await refreshServerStatus();
+      setMessage(
+        data.state === 'running'
+          ? `本地模型服务已启动：${data.activeModel || ''}`
+          : '本地模型服务正在加载，请稍候…'
+      );
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : '启动本地模型服务失败');
+      await refreshServerStatus();
+    } finally {
+      setServerBusy(false);
+    }
+  };
+
+  const stopManagedServer = async () => {
+    setServerBusy(true);
+    try {
+      const res = await fetch('/api/system/local-ai/stop', { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || '停止本地服务失败');
+      await refreshServerStatus();
+      setMessage('已停止本机 llama-server 服务');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : '停止本地服务失败');
+    } finally {
+      setServerBusy(false);
+    }
+  };
+
+  const handleToggleEnabled = async (checked: boolean) => {
+    const next = { ...settings, enabled: checked };
+    setSettings(next);
+    await saveKV('localAiSettings', next);
+    if (!next.autoStartLocalServer || !serverStatus?.available) return;
+    if (checked) {
+      if (serverStatus.binaryFound && !serverStatus.running) {
+        await startManagedServer(next);
+      }
+    } else if (serverStatus.running) {
+      await stopManagedServer();
+    }
+  };
 
   const save = async () => {
     setBusy(true);
@@ -183,7 +282,7 @@ export function LocalAiPluginPanel() {
             </div>
           </div>
           <label className="flex items-center gap-2 text-xs shrink-0 px-3 py-2 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] sm:border-0 sm:bg-transparent sm:p-0 cursor-pointer">
-            <input type="checkbox" checked={settings.enabled} onChange={(e) => update({ enabled: e.target.checked })} className="w-4 h-4 accent-[var(--accent)] shrink-0" />
+            <input type="checkbox" checked={settings.enabled} onChange={(e) => void handleToggleEnabled(e.target.checked)} className="w-4 h-4 accent-[var(--accent)] shrink-0" />
             <span>使用本地模型替代云端提示词模型</span>
           </label>
         </div>
@@ -229,6 +328,125 @@ export function LocalAiPluginPanel() {
             </button>
           </div>
         </div>
+        <div className="rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] p-3.5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-medium">自动启停本机 llama-server</span>
+              {serverStatus?.available && (
+                <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
+                  serverStatus.state === 'running'
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : serverStatus.state === 'starting'
+                      ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                      : serverStatus.state === 'error'
+                        ? 'bg-red-500/15 text-[var(--danger)]'
+                        : 'bg-[var(--bg-subtle)] text-[var(--text-muted)]'
+                }`}>
+                  {serverStatus.state === 'running'
+                    ? `运行中${serverStatus.activePort ? ` :${serverStatus.activePort}` : ''}`
+                    : serverStatus.state === 'starting'
+                      ? '启动中…'
+                      : serverStatus.state === 'error'
+                        ? '启动出错'
+                        : '未启动'}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => void refreshServerStatus()}
+              disabled={serverBusy}
+              className="text-[11px] text-[var(--text-secondary)] hover:text-[var(--accent)] inline-flex items-center gap-1"
+            >
+              <RefreshCw className={`w-3 h-3 ${serverBusy ? 'animate-spin' : ''}`} />
+              <span>刷新</span>
+            </button>
+          </div>
+
+          {!serverStatus?.available ? (
+            <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+              {serverStatus?.reason || '当前环境不支持在网页内直接启动本机进程（仅在本地电脑或 Termux 开启 ALLOW_LOCAL_PROXY=true 并安装 llama-server 后可用）。'}
+            </p>
+          ) : (
+            <div className="space-y-3">
+              <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.autoStartLocalServer)}
+                  onChange={(e) => update({ autoStartLocalServer: e.target.checked })}
+                  className="w-4 h-4 accent-[var(--accent)] shrink-0"
+                />
+                <span>开启“使用本地模型”时自动启动，关闭时自动停止</span>
+              </label>
+
+              {!serverStatus.binaryFound && (
+                <p className="text-[11px] text-[var(--danger)] leading-relaxed">
+                  未检测到 llama-server 可执行文件。请先安装或在环境变量中设置 LLAMA_SERVER_BIN。
+                </p>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <label className="block sm:col-span-2 space-y-1">
+                  <span className="text-[11px] text-[var(--text-muted)]">
+                    要启动的 GGUF 模型（目录：{serverStatus.modelDir}）
+                  </span>
+                  <select
+                    value={settings.managedModelPath || serverStatus.models?.[0]?.path || ''}
+                    onChange={(e) => update({ managedModelPath: e.target.value })}
+                    className="w-full h-9 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs"
+                  >
+                    {(serverStatus.models || []).length === 0 ? (
+                      <option value="">目录中暂无 .gguf 文件</option>
+                    ) : (
+                      (serverStatus.models || []).map((item) => (
+                        <option key={item.path} value={item.path}>
+                          {item.name}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-[var(--text-muted)]">端口</span>
+                  <input
+                    type="number"
+                    min={1024}
+                    max={65535}
+                    value={settings.managedPort || 8080}
+                    onChange={(e) => update({ managedPort: Number(e.target.value) || 8080 })}
+                    className="w-full h-9 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs font-mono-tabular"
+                  />
+                </label>
+              </div>
+
+              {serverStatus.lastError && (
+                <p className="text-[11px] text-[var(--danger)] break-all">{serverStatus.lastError}</p>
+              )}
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void startManagedServer(settings)}
+                  disabled={serverBusy || !serverStatus.binaryFound || (serverStatus.models || []).length === 0}
+                  className="min-h-[38px] sm:h-8 px-3 rounded-lg bg-[var(--accent)] text-white text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  <span>{serverStatus.running ? '重新检测 / 切换' : '立即启动'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void stopManagedServer()}
+                  disabled={serverBusy || !serverStatus.running}
+                  className="min-h-[38px] sm:h-8 px-3 rounded-lg border border-[var(--border-hairline)] text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <Square className="w-3.5 h-3.5" />
+                  <span>停止服务</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
         <div className="flex flex-wrap gap-2">
           <button type="button" onClick={test} disabled={busy} className="min-h-[40px] sm:h-9 px-3.5 rounded-lg border border-[var(--border-hairline)] text-xs font-medium flex items-center gap-2 disabled:opacity-50"><Wifi className="w-4 h-4" />{busy ? '正在连接…' : '测试连接 / 获取模型'}</button>
           <button type="button" onClick={save} disabled={busy} className="min-h-[40px] sm:h-9 px-3.5 rounded-lg bg-[var(--accent)] text-white text-xs font-medium flex items-center gap-2 disabled:opacity-50"><Save className="w-4 h-4" />保存设置</button>
