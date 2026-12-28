@@ -1,3 +1,5 @@
+import { prepareReaderPromptMessages } from './auditFilterReaderAdapter';
+
 export type LocalAiRuntime = 'llama.cpp' | 'ollama' | 'lm-studio' | 'openai-compatible';
 
 export interface LocalAiSettings {
@@ -191,16 +193,27 @@ export const localAiPlugin: LocalAiPlugin = {
       request.userWish ? `【额外画面要求】\n${request.userWish}` : '',
       '请只输出最终英文正向提示词。',
     ].filter(Boolean).join('\n\n');
-    const data = await requestJson(endpoint(settings.baseUrl, 'chat/completions'), settings, {
-      model: settings.model,
-      temperature: settings.temperature,
-      max_tokens: settings.maxTokens,
-      messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
-    });
-    const choices = Array.isArray(data.choices) ? data.choices : [];
-    const first = choices[0] as { message?: { content?: unknown } } | undefined;
-    const content = first?.message?.content;
-    if (typeof content !== 'string' || !content.trim()) throw new Error('本地模型没有返回提示词');
-    return { text: content.trim(), model: settings.model };
+    const filtered = prepareReaderPromptMessages([
+      { role: 'system', content: system },
+      { role: 'user', content: user },
+    ]);
+    try {
+      if (filtered.stats.changedMessages > 0) {
+        console.info('[audit-filter]', filtered.summary);
+      }
+      const data = await requestJson(endpoint(settings.baseUrl, 'chat/completions'), settings, {
+        model: settings.model,
+        temperature: settings.temperature,
+        max_tokens: settings.maxTokens,
+        messages: filtered.messages,
+      });
+      const choices = Array.isArray(data.choices) ? data.choices : [];
+      const first = choices[0] as { message?: { content?: unknown } } | undefined;
+      const content = first?.message?.content;
+      if (typeof content !== 'string' || !content.trim()) throw new Error('本地模型没有返回提示词');
+      return { text: filtered.restoreText(content.trim()), model: settings.model };
+    } finally {
+      filtered.dispose();
+    }
   },
 };
