@@ -686,10 +686,15 @@ class ImageQueueManager {
     return [preferred, ...compatible.filter((ep) => ep.id !== preferred.id)];
   }
 
-  private selectEndpoint(task: QueueTask, endpoints: ImageEndpoint[]): ImageEndpoint | undefined {
+  private selectEndpoint(
+    task: QueueTask,
+    endpoints: ImageEndpoint[],
+    candidatePool?: ImageEndpoint[]
+  ): ImageEndpoint | undefined {
     const mode = this.routingModeProvider();
     const all = this.getCompatibleEndpoints(task, endpoints);
-    const compatible = all.filter((ep) => !(task.attemptedEndpointIds || []).includes(ep.id));
+    const compatible = (candidatePool || all)
+      .filter((ep) => !(task.attemptedEndpointIds || []).includes(ep.id));
     if (compatible.length === 0) return undefined;
     if (mode === 'single' || compatible.length === 1) return compatible[0];
     if (mode === 'priority') return [...compatible].sort((a, b) => (a.priority ?? 100) - (b.priority ?? 100))[0];
@@ -702,10 +707,12 @@ class ImageQueueManager {
 
   private pump() {
     const endpoints = this.endpointsProvider();
+    const now = Date.now();
     for (const task of [...this.tasks].reverse()) {
       if (task.status !== 'queued') continue;
-      const endpoint = this.selectEndpoint(task, endpoints);
-      if (!endpoint) {
+      const compatible = this.getCompatibleEndpoints(task, endpoints)
+        .filter((ep) => !(task.attemptedEndpointIds || []).includes(ep.id));
+      if (compatible.length === 0) {
         task.status = 'error';
         task.error = task.attemptedEndpointIds?.length
           ? '所有兼容的生图 API 均已尝试失败，请检查接口配置或手动重试'
@@ -713,6 +720,16 @@ class ImageQueueManager {
         this.emit();
         continue;
       }
+
+      // Prefer endpoints that are both out of cooldown and below their concurrency limit.
+      const available = compatible.filter((ep) => {
+        const limit = Math.max(1, Math.min(8, Number(ep.concurrency) || 1));
+        const running = this.activePerEndpoint.get(ep.id) || 0;
+        return running < limit && (this.endpointCooldownUntil.get(ep.id) || 0) <= now;
+      });
+      const endpoint = this.selectEndpoint(task, endpoints, available.length > 0 ? available : compatible);
+      if (!endpoint) continue;
+
       task.endpointId = endpoint.id;
       task.endpointName = endpoint.name;
       const limit = Math.max(1, Math.min(8, Number(endpoint.concurrency) || 1));
@@ -720,15 +737,18 @@ class ImageQueueManager {
       if (runningCount >= limit) continue;
 
       const cooldownUntil = this.endpointCooldownUntil.get(endpoint.id) || 0;
-      const now = Date.now();
       if (cooldownUntil > now) {
-        if (!this.endpointCooldownTimers.has(endpoint.id)) {
-          const waitMs = Math.max(250, cooldownUntil - now);
+        const earliestCooldown = compatible
+          .map((ep) => ({ id: ep.id, until: this.endpointCooldownUntil.get(ep.id) || 0 }))
+          .filter((item) => item.until > now)
+          .sort((a, b) => a.until - b.until)[0];
+        if (earliestCooldown && !this.endpointCooldownTimers.has(earliestCooldown.id)) {
+          const waitMs = Math.max(250, earliestCooldown.until - now);
           const timer = window.setTimeout(() => {
-            this.endpointCooldownTimers.delete(endpoint.id);
+            this.endpointCooldownTimers.delete(earliestCooldown.id);
             this.pump();
           }, waitMs);
-          this.endpointCooldownTimers.set(endpoint.id, timer);
+          this.endpointCooldownTimers.set(earliestCooldown.id, timer);
         }
         continue;
       }
