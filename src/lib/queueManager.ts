@@ -376,6 +376,32 @@ class ImageQueueManager {
       let firstErrMessage = '';
 
       if (localAiEnabled && localAiSettings) {
+        const localPresetMessages = preset
+          ? [
+              ...compilePresetMessages({
+                preset,
+                promptMode,
+                selection: rawSelection,
+                context: contextSnippet,
+                matchedCharacters: matchedChars,
+                scheme,
+              }),
+              ...(memoryContext.trim()
+                ? [{
+                    role: 'system' as const,
+                    content: `【本书角色连续性记忆】\n${memoryContext}\n请保持角色外观、经历和当前状态连续；如正文明确更新，以正文为准。`,
+                  }]
+                : []),
+              {
+                role: 'system' as const,
+                content: [
+                  '场景提取要求：请直接围绕【本次选中的正文片段】提炼画面提示词（前后文仅用于确认人称指代与角色外观连续性）。',
+                  ...(userWishText ? [`用户个人喜好与额外要求（请优先遵循）：${userWishText}`] : []),
+                  '请直接输出有效的英文绘图提示词或符合要求的 JSON，不要输出拒绝语或多余解释。',
+                ].join('\n'),
+              },
+            ]
+          : undefined;
         const localResult = await localAiPlugin.generatePrompt(localAiSettings, {
           selection: rawSelection,
           context: [contextSnippet, memoryContext ? `【角色连续性记忆】\n${memoryContext}` : ''].filter(Boolean).join('\n'),
@@ -385,6 +411,7 @@ class ImageQueueManager {
           style: scheme.name,
           userWish: userWishText,
           promptMode,
+          ...(localPresetMessages && localPresetMessages.length > 1 ? { messages: localPresetMessages } : {}),
         });
         rawOutput = localResult.text;
         parsed = parseLlmPromptOutput(rawOutput, stripTags);

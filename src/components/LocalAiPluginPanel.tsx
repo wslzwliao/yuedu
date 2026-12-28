@@ -78,6 +78,7 @@ export function LocalAiPluginPanel() {
     activePort?: number;
     activeGpuLayers?: number;
     activeThreads?: number;
+    activeContextSize?: number;
     activeVulkanCompat?: boolean;
     lastError?: string;
   } | null>(null);
@@ -132,13 +133,14 @@ export function LocalAiPluginPanel() {
     }
     const gpuLayers = Math.max(0, Math.min(999, Math.trunc(Number(targetSettings.gpuLayers) || 0)));
     const threads = Math.max(0, Math.min(32, Math.trunc(Number(targetSettings.threads) || 0)));
+    const contextSize = Number(targetSettings.managedContextSize) === 4096 ? 4096 : 2048;
     const vulkanCompatMode = Boolean(targetSettings.vulkanCompatMode);
     setServerBusy(true);
     try {
       const res = await fetch('/api/system/local-ai/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ modelPath, port, contextSize: 4096, gpuLayers, threads, vulkanCompatMode }),
+        body: JSON.stringify({ modelPath, port, contextSize, gpuLayers, threads, vulkanCompatMode }),
       });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || '启动本地服务失败');
@@ -150,6 +152,7 @@ export function LocalAiPluginPanel() {
         managedPort: port,
         gpuLayers,
         threads,
+        managedContextSize: contextSize,
         vulkanCompatMode,
       };
       setSettings(updated);
@@ -161,7 +164,7 @@ export function LocalAiPluginPanel() {
       const threadHint = threads > 0 ? ` · ${threads} 线程` : '';
       setMessage(
         data.state === 'running'
-          ? `本地模型服务已启动：${data.activeModel || ''}${accelHint}${threadHint}`
+          ? `本地模型服务已启动：${data.activeModel || ''}${accelHint}${threadHint} · -c ${contextSize}`
           : '本地模型服务正在加载，请稍候…'
       );
     } catch (error) {
@@ -679,10 +682,34 @@ export function LocalAiPluginPanel() {
                     className="w-full h-9 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs font-mono-tabular"
                   />
                   <span className="text-[10px] text-[var(--text-muted)] block leading-relaxed">
-                    手机端（如骁龙 8 Gen 3）通常填 4–6 线程更稳，避免小核拖慢。
+                    填 0 会占满 8 核导致整机卡顿；骁龙 8 Gen 3 推荐填 4（留核心给系统和浏览器）。
                   </span>
                 </label>
+
+                <label className="block space-y-1 sm:col-span-2">
+                  <span className="text-[11px] text-[var(--text-muted)]">上下文长度（-c）</span>
+                  <select
+                    value={Number(settings.managedContextSize) === 4096 ? 4096 : 2048}
+                    onChange={(e) => update({ managedContextSize: Number(e.target.value) === 4096 ? 4096 : 2048 })}
+                    className="w-full h-9 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs font-mono-tabular"
+                  >
+                    <option value={2048}>2048（推荐手机端，省内存更快）</option>
+                    <option value={4096}>4096（更长上下文，内存占用更高）</option>
+                  </select>
+                </label>
               </div>
+
+              <label className="flex items-start gap-2 pt-1 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={settings.disableThinking !== false}
+                  onChange={(e) => update({ disableThinking: e.target.checked })}
+                  className="mt-0.5 rounded border-[var(--border-hairline)] accent-[var(--accent)]"
+                />
+                <span className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                  关闭 Qwen3 思考模式（跳过 <span className="font-mono-tabular">&lt;think&gt;</span> 推理过程，显著提速并减少手机持续满载）
+                </span>
+              </label>
 
               {(serverStatus.gpuSupported || (settings.gpuLayers || 0) > 0 || settings.vulkanCompatMode) && (
                 <label className="flex items-start gap-2 pt-1 cursor-pointer select-none">
@@ -693,7 +720,7 @@ export function LocalAiPluginPanel() {
                     className="mt-0.5 rounded border-[var(--border-hairline)] accent-[var(--accent)]"
                   />
                   <span className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
-                    Vulkan 兼容模式（禁用 CoopMat / FP16 / 整数点积扩展；Adreno 等手机 GPU 报 <span className="font-mono-tabular">createComputePipeline: ErrorUnknown</span> 时勾选）
+                    Vulkan 兼容模式（禁用 CoopMat / FP16 / BF16 / 整数点积 / MMVQ / 算子融合 / 异步传输；Adreno 等手机 GPU 报 <span className="font-mono-tabular">createComputePipeline: ErrorUnknown</span> 时勾选）
                   </span>
                 </label>
               )}
@@ -702,6 +729,7 @@ export function LocalAiPluginPanel() {
                 <p className="text-[11px] text-[var(--text-secondary)]">
                   当前运行参数：{(serverStatus.activeGpuLayers || 0) > 0 ? `GPU -ngl ${serverStatus.activeGpuLayers}${serverStatus.activeVulkanCompat ? '（Vulkan兼容）' : ''}` : '纯 CPU'}
                   {(serverStatus.activeThreads || 0) > 0 ? ` · ${serverStatus.activeThreads} 线程` : ' · 自动线程'}
+                  {serverStatus.activeContextSize ? ` · -c ${serverStatus.activeContextSize}` : ''}
                 </p>
               )}
 

@@ -16,6 +16,8 @@ export interface LocalAiSettings {
   gpuLayers?: number;
   threads?: number;
   vulkanCompatMode?: boolean;
+  managedContextSize?: number;
+  disableThinking?: boolean;
 }
 
 export interface LocalAiPromptRequest {
@@ -25,6 +27,7 @@ export interface LocalAiPromptRequest {
   style?: string;
   userWish?: string;
   promptMode?: 'tags' | 'natural';
+  messages?: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
 }
 
 export interface LocalAiPluginResult {
@@ -188,6 +191,8 @@ export const DEFAULT_LOCAL_AI_SETTINGS: LocalAiSettings = {
   gpuLayers: 0,
   threads: 0,
   vulkanCompatMode: false,
+  managedContextSize: 2048,
+  disableThinking: true,
 };
 
 function endpoint(baseUrl: string, suffix: string): string {
@@ -302,30 +307,55 @@ export const localAiPlugin: LocalAiPlugin = {
       '输出简洁、具体、适合图像生成模型的英文正向提示词，不输出质量词、负面提示词或解释。',
       request.promptMode === 'tags' ? '优先使用清晰的英文标签与短语。' : '使用自然流畅、连贯的英文画面描述。',
     ].join('\n');
-    const user = [
-      request.style ? `【画风】\n${request.style}` : '',
-      request.characters ? `【角色固定资料】\n${request.characters}` : '',
-      request.context ? `【前后文（仅供身份和连续性参考）】\n${request.context}` : '',
-      `【目标正文】\n${request.selection}`,
-      request.userWish ? `【额外画面要求】\n${request.userWish}` : '',
-      '请只输出最终英文正向提示词。',
-    ].filter(Boolean).join('\n\n');
-    const filtered = prepareReaderPromptMessages([
-      { role: 'system', content: system },
-      { role: 'user', content: user },
-    ]);
+    const disableThinking = settings.disableThinking !== false;
+    const isQwenModel = /qwen/i.test(settings.model);
+    let baseMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
+    if (request.messages && request.messages.length > 0) {
+      baseMessages = request.messages.map((m) => ({ role: m.role, content: m.content }));
+      if (disableThinking && isQwenModel) {
+        for (let i = baseMessages.length - 1; i >= 0; i -= 1) {
+          if (baseMessages[i].role === 'user') {
+            if (!baseMessages[i].content.includes('/no_think')) {
+              baseMessages[i] = {
+                ...baseMessages[i],
+                content: `${baseMessages[i].content}\n/no_think`,
+              };
+            }
+            break;
+          }
+        }
+      }
+    } else {
+      const user = [
+        request.style ? `【画风】\n${request.style}` : '',
+        request.characters ? `【角色固定资料】\n${request.characters}` : '',
+        request.context ? `【前后文（仅供身份和连续性参考）】\n${request.context}` : '',
+        `【目标正文】\n${request.selection}`,
+        request.userWish ? `【额外画面要求】\n${request.userWish}` : '',
+        disableThinking && isQwenModel ? '请只输出最终英文正向提示词。 /no_think' : '请只输出最终英文正向提示词。',
+      ].filter(Boolean).join('\n\n');
+      baseMessages = [
+        { role: 'system', content: system },
+        { role: 'user', content: user },
+      ];
+    }
+    const filtered = prepareReaderPromptMessages(baseMessages);
     try {
       if (filtered.stats.changedMessages > 0) {
         console.info('[audit-filter]', filtered.summary);
       }
       let content: unknown;
       try {
-        const data = await requestJson(endpoint(settings.baseUrl, 'chat/completions'), settings, {
+        const directBody: Record<string, unknown> = {
           model: settings.model,
           temperature: settings.temperature,
           max_tokens: settings.maxTokens,
           messages: filtered.messages,
-        });
+        };
+        if (disableThinking) {
+          directBody.chat_template_kwargs = { enable_thinking: false };
+        }
+        const data = await requestJson(endpoint(settings.baseUrl, 'chat/completions'), settings, directBody);
         const choices = Array.isArray(data.choices) ? data.choices : [];
         const first = choices[0] as { message?: { content?: unknown } } | undefined;
         content = first?.message?.content;
@@ -348,7 +378,11 @@ export const localAiPlugin: LocalAiPlugin = {
         }
       }
       if (typeof content !== 'string' || !content.trim()) throw new Error('本地模型没有返回提示词');
-      return { text: filtered.restoreText(content.trim()), model: settings.model };
+      const cleaned = disableThinking
+        ? content.replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/<think>[\s\S]*$/i, '').trim()
+        : content.trim();
+      if (!cleaned) throw new Error('本地模型没有返回有效提示词（仅输出了思考过程，请确认已关闭思考模式或调大 maxTokens）');
+      return { text: filtered.restoreText(cleaned), model: settings.model };
     } finally {
       filtered.dispose();
     }

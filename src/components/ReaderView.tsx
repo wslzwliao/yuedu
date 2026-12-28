@@ -415,6 +415,7 @@ export function ReaderView({
   const paragraphRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const singleTapTimerRef = useRef<number | null>(null);
   const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
+  const selModalOpenedAtRef = useRef(0);
   const touchSwipeRef = useRef<{
     x: number;
     y: number;
@@ -1746,6 +1747,7 @@ export function ReaderView({
     setSelStart(firstUnit !== -1 ? firstUnit : 0);
     setSelEnd(lastUnit !== -1 ? lastUnit : units.length - 1);
     setFreeSelText('');
+    selModalOpenedAtRef.current = Date.now();
     setSelectedParagraph(anchorIdx);
     onUpdateProgress(chapterIndex, anchorIdx);
   };
@@ -1931,6 +1933,7 @@ export function ReaderView({
     const now = Date.now();
     const prev = lastTapRef.current;
     if (prev && now - prev.time < 280 && Math.hypot(touch.clientX - prev.x, touch.clientY - prev.y) < 32) {
+      if (e.cancelable) e.preventDefault();
       clearSingleTapTimer();
       lastTapRef.current = null;
       if (paraIdx !== null) {
@@ -3599,6 +3602,7 @@ export function ReaderView({
         };
 
         const handleUnitTap = (uIdx: number) => {
+          if (Date.now() - selModalOpenedAtRef.current < 450) return;
           const activeSel = window.getSelection()?.toString().trim() || '';
           if (activeSel.length > 0) return;
           if (uIdx < rangeMin) {
@@ -3624,7 +3628,10 @@ export function ReaderView({
         return (
           <div
             className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
-            onClick={closeSelectionModal}
+            onClick={() => {
+              if (Date.now() - selModalOpenedAtRef.current < 450) return;
+              closeSelectionModal();
+            }}
           >
             <div
               className="animate-sheet-up w-full sm:max-w-xl max-h-[92vh] rounded-t-3xl sm:rounded-2xl bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-hairline)] flex flex-col overflow-hidden"

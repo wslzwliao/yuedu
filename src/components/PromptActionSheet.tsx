@@ -459,6 +459,26 @@ export function PromptActionSheet({
       let lastErr = '';
       if (localAiEnabled && localAiSettings) {
         attemptsUsed = 1;
+        const localPresetMessages = activePreset && activeScheme
+          ? [
+              ...compilePresetMessages({
+                preset: activePreset,
+                promptMode,
+                selection: rawSelection,
+                context: contextSnippet,
+                matchedCharacters: chosenCharacters,
+                scheme: activeScheme,
+              }),
+              {
+                role: 'system' as const,
+                content: [
+                  '场景提取要求：请直接围绕【目标正文】提炼英文绘图提示词（上下文仅用于确认人称指代与角色外观连续性）。',
+                  ...(userWish.trim() ? [`【最高优先级画面指令｜用户明确指定】\n${userWish.trim()}`] : []),
+                  '请直接输出有效的英文绘图提示词或符合要求的 JSON，不要输出拒绝语或多余解释。',
+                ].join('\n'),
+              },
+            ]
+          : undefined;
         const localResult = await localAiPlugin.generatePrompt(localAiSettings, {
           selection: rawSelection,
           context: contextSnippet,
@@ -466,6 +486,7 @@ export function PromptActionSheet({
           style: activeScheme?.name || '',
           userWish: userWish.trim(),
           promptMode,
+          ...(localPresetMessages && localPresetMessages.length > 1 ? { messages: localPresetMessages } : {}),
         });
         rawOutput = localResult.text;
         parsed = parseLlmPromptOutput(rawOutput, stripTags);

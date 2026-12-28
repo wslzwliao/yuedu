@@ -2509,6 +2509,7 @@ let managedLocalAiModelPath = '';
 let managedLocalAiPort = 8080;
 let managedLocalAiGpuLayers = 0;
 let managedLocalAiThreads = 0;
+let managedLocalAiContextSize = 2048;
 let managedLocalAiVulkanCompat = false;
 let managedLocalAiLastError = '';
 let cachedGpuDetect: { key: string; devices: string[] } | null = null;
@@ -2676,6 +2677,16 @@ function stopManagedLocalAi(): boolean {
   managedLocalAiLastError = '';
   try {
     proc.kill('SIGTERM');
+    const killTimer = setTimeout(() => {
+      if (proc.exitCode === null && proc.signalCode === null) {
+        try {
+          proc.kill('SIGKILL');
+        } catch {
+          // already exited
+        }
+      }
+    }, 1500);
+    killTimer.unref?.();
   } catch {
     // process may already have exited
   }
@@ -2722,6 +2733,7 @@ app.get('/api/system/local-ai/status', async (req: Request, res: Response) => {
     activePort: managedLocalAiProc ? managedLocalAiPort : undefined,
     activeGpuLayers: managedLocalAiProc ? managedLocalAiGpuLayers : undefined,
     activeThreads: managedLocalAiProc ? managedLocalAiThreads : undefined,
+    activeContextSize: managedLocalAiProc ? managedLocalAiContextSize : undefined,
     activeVulkanCompat: managedLocalAiProc ? managedLocalAiVulkanCompat : undefined,
     lastError: managedLocalAiLastError || undefined,
   });
@@ -2779,6 +2791,7 @@ app.post('/api/system/local-ai/start', async (req: Request, res: Response) => {
       managedLocalAiPort === port &&
       managedLocalAiGpuLayers === gpuLayers &&
       managedLocalAiThreads === threads &&
+      managedLocalAiContextSize === contextSize &&
       managedLocalAiVulkanCompat === vulkanCompatMode
     ) {
       const healthy = await probeLocalAiHealth(port);
@@ -2790,6 +2803,7 @@ app.post('/api/system/local-ai/start', async (req: Request, res: Response) => {
         activePort: port,
         activeGpuLayers: managedLocalAiGpuLayers,
         activeThreads: managedLocalAiThreads,
+        activeContextSize: managedLocalAiContextSize,
         activeVulkanCompat: managedLocalAiVulkanCompat,
         gpuSupported: gpuDevices.length > 0,
         gpuDevices,
@@ -2805,6 +2819,7 @@ app.post('/api/system/local-ai/start', async (req: Request, res: Response) => {
   managedLocalAiPort = port;
   managedLocalAiGpuLayers = gpuLayers;
   managedLocalAiThreads = threads;
+  managedLocalAiContextSize = contextSize;
   managedLocalAiVulkanCompat = vulkanCompatMode;
   managedLocalAiLastError = '';
 
@@ -2814,7 +2829,10 @@ app.post('/api/system/local-ai/start', async (req: Request, res: Response) => {
     '--port', String(port),
     '-c', String(contextSize),
   ];
-  if (gpuLayers > 0) llamaArgs.push('-ngl', String(gpuLayers));
+  llamaArgs.push('-ngl', String(gpuLayers));
+  if (gpuLayers === 0 && gpuDevices.length > 0) {
+    llamaArgs.push('--device', 'none');
+  }
   if (threads > 0) llamaArgs.push('-t', String(threads));
 
   const spawnEnv: NodeJS.ProcessEnv = vulkanCompatMode && gpuLayers > 0
@@ -2823,7 +2841,11 @@ app.post('/api/system/local-ai/start', async (req: Request, res: Response) => {
         GGML_VK_DISABLE_COOPMAT: '1',
         GGML_VK_DISABLE_COOPMAT2: '1',
         GGML_VK_DISABLE_F16: '1',
+        GGML_VK_DISABLE_BFLOAT16: '1',
         GGML_VK_DISABLE_INTEGER_DOT_PRODUCT: '1',
+        GGML_VK_DISABLE_MMVQ: '1',
+        GGML_VK_DISABLE_FUSION: '1',
+        GGML_VK_DISABLE_ASYNC: '1',
       }
     : process.env;
 
@@ -2837,7 +2859,7 @@ app.post('/api/system/local-ai/start', async (req: Request, res: Response) => {
 
   let stderrTail = '';
   proc.stderr?.on('data', (chunk: Buffer) => {
-    stderrTail = `${stderrTail}${chunk.toString('utf8')}`.slice(-800);
+    stderrTail = `${stderrTail}${chunk.toString('utf8')}`.slice(-4000);
   });
   proc.on('error', (err) => {
     if (managedLocalAiProc === proc) {
@@ -2853,7 +2875,18 @@ app.post('/api/system/local-ai/start', async (req: Request, res: Response) => {
         managedLocalAiState = 'stopped';
       } else {
         managedLocalAiState = 'error';
-        managedLocalAiLastError = (stderrTail.trim() || `进程退出（code=${code ?? 'null'}）`).slice(-300);
+        const lines = stderrTail
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean);
+        const keyLines = lines.filter((l) =>
+          /ggml_vulkan|createComputePipeline|pipeline|terminating|uncaught|error|failed|exception|vulkan/i.test(l)
+          && !/^\d+:\s*0x[0-9a-f]+/i.test(l)
+        );
+        const summary = keyLines.length > 0
+          ? keyLines.slice(-8).join(' | ')
+          : stderrTail.trim();
+        managedLocalAiLastError = (summary || `进程退出（code=${code ?? 'null'}）`).slice(-600);
       }
     }
   });
@@ -2881,6 +2914,7 @@ app.post('/api/system/local-ai/start', async (req: Request, res: Response) => {
     activePort: port,
     activeGpuLayers: managedLocalAiGpuLayers,
     activeThreads: managedLocalAiThreads,
+    activeContextSize: managedLocalAiContextSize,
     activeVulkanCompat: managedLocalAiVulkanCompat,
     gpuSupported: gpuDevices.length > 0,
     gpuDevices,
