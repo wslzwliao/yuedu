@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { FileText, Image as ImageIcon, Library, Plus, SlidersHorizontal, X } from 'lucide-react';
 import { BookshelfView } from './components/BookshelfView';
-import type { ParagraphTarget } from './components/PromptActionSheet';
+import type { LightboxRegeneratePayload } from './components/ImageLightbox';
 
 const ConfigView = lazy(() =>
   import('./components/ConfigView').then((m) => ({ default: m.ConfigView }))
@@ -17,9 +17,6 @@ const ImageLightbox = lazy(() =>
 );
 const LogsView = lazy(() =>
   import('./components/LogsView').then((m) => ({ default: m.LogsView }))
-);
-const PromptActionSheet = lazy(() =>
-  import('./components/PromptActionSheet').then((m) => ({ default: m.PromptActionSheet }))
 );
 const ReaderView = lazy(() =>
   import('./components/ReaderView').then((m) => ({ default: m.ReaderView }))
@@ -94,7 +91,6 @@ export default function App() {
 
   const [queueTasks, setQueueTasks] = useState<QueueTask[]>([]);
   const [importOpen, setImportOpen] = useState(false);
-  const [paragraphTarget, setParagraphTarget] = useState<ParagraphTarget | null>(null);
   const [lightboxIll, setLightboxIll] = useState<Illustration | null>(null);
   const [focusParagraphIndex, setFocusParagraphIndex] = useState<number | null>(null);
 
@@ -315,7 +311,7 @@ export default function App() {
     void saveKV('activeEndpointId', id);
   };
 
-  const handleRegenerateSame = (ill: Illustration) => {
+  const handleRegenerateFromLightbox = (ill: Illustration, edits: LightboxRegeneratePayload) => {
     const scheme = schemes.find((s) => s.name === ill.recipe.schemeName) || schemes[0];
     const ep =
       endpoints.find((e) => e.name === ill.recipe.endpointName && e.enabled) ||
@@ -331,10 +327,10 @@ export default function App() {
       endpointId: ep.id,
       endpointName: ep.name,
       characterIds: ill.characterIds,
-      positivePrompt: ill.recipe.positivePrompt,
-      negativePrompt: ill.recipe.negativePrompt,
-      ...(ill.recipe.charCaptions && ill.recipe.charCaptions.length > 0
-        ? { charCaptions: ill.recipe.charCaptions }
+      positivePrompt: edits.positivePrompt,
+      negativePrompt: edits.negativePrompt,
+      ...(edits.charCaptions && edits.charCaptions.length > 0
+        ? { charCaptions: edits.charCaptions }
         : {}),
       schemeName: ill.recipe.schemeName,
       model: ill.recipe.model,
@@ -344,32 +340,11 @@ export default function App() {
       width: ill.recipe.width,
       height: ill.recipe.height,
       noiseSchedule: scheme?.noiseSchedule || 'karras',
-      rawSelection: ill.recipe.rawSelection,
+      rawSelection: edits.rawSelection,
       contextSnippet: ill.recipe.contextSnippet,
       promptMode: ill.recipe.promptMode,
       presetName: ill.recipe.presetName,
-      ...(ill.recipe.userWish ? { userWish: ill.recipe.userWish } : {}),
-    });
-  };
-
-  const handleRewriteFromLightbox = async (ill: Illustration, useDirectRaw = false) => {
-    const book = books.find((b) => b.id === ill.bookId);
-    if (!book) return;
-    const chs = book.id === activeBookId ? activeChapters : await getChaptersByBook(book.id);
-    const ch = chs.find((c) => c.id === ill.chapterId);
-    if (!ch) return;
-    setParagraphTarget({
-      book,
-      chapter: ch,
-      paragraphIndex: ill.paragraphIndex,
-      initialSelectedText: ill.recipe.rawSelection,
-      initialPositivePrompt: useDirectRaw ? '' : ill.recipe.positivePrompt,
-      initialNegativePrompt: ill.recipe.negativePrompt,
-      initialCharCaptions: useDirectRaw ? undefined : ill.recipe.charCaptions,
-      initialUserWish: ill.recipe.userWish,
-      initialCharacterIds: ill.characterIds,
-      initialSeed: ill.recipe.seed,
-      initialUseDirectRaw: useDirectRaw,
+      ...(edits.userWish ? { userWish: edits.userWish } : {}),
     });
   };
 
@@ -645,43 +620,14 @@ export default function App() {
           />
         )}
 
-        {paragraphTarget && (
-          <PromptActionSheet
-            target={paragraphTarget}
-            endpoints={endpoints}
-            openaiConfig={openaiConfig}
-            presets={presets}
-            schemes={schemes}
-            characters={characters}
-            replaceRules={replaceRules}
-            defaultPresetId={activePresetId}
-            defaultSchemeId={activeSchemeId}
-            defaultEndpointId={activeEndpointId}
-            onClose={() => setParagraphTarget(null)}
-            onEnqueueImage={(payload) => {
-              imageQueue.enqueue(payload);
-            }}
-            onQuickAddReplaceRule={(pattern, bookId) =>
-              setQuickRuleModal({ pattern: pattern.slice(0, 60), replacement: '', bookId })
-            }
-            onApplyCharacterUpdates={handleApplyCharacterUpdates}
-            onJumpToConfig={() => {
-              setConfigSection('endpoints');
-              setReaderOpen(false);
-              setTab('config');
-            }}
-          />
-        )}
-
         {lightboxIll && (
           <ImageLightbox
             illustration={lightboxIll}
             characters={characters}
+            schemes={schemes}
             bookTitle={lightboxBookTitle}
             onClose={() => setLightboxIll(null)}
-            onRegenerateSame={handleRegenerateSame}
-            onRewritePrompt={(ill) => void handleRewriteFromLightbox(ill, false)}
-            onUseDirectRaw={(ill) => void handleRewriteFromLightbox(ill, true)}
+            onRegenerate={handleRegenerateFromLightbox}
             onJumpToParagraph={(ill) => void handleJumpFromLightbox(ill)}
             onSetAsCover={(ill) => handleUpdateBook(ill.bookId, { coverDataUrl: ill.imageDataUrl })}
             onDelete={(id) => void handleDeleteIllustration(id)}

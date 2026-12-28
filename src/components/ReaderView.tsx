@@ -1733,10 +1733,18 @@ export function ReaderView({
       return;
     }
     const anchorIdx = typeof idx === 'number' ? idx : current[0] ?? units[0].paragraphIndex;
+    let firstUnit = -1;
+    let lastUnit = -1;
+    units.forEach((u, i) => {
+      if (u.paragraphIndex === anchorIdx) {
+        if (firstUnit === -1) firstUnit = i;
+        lastUnit = i;
+      }
+    });
     setSelectionCurrentPageIndices(current);
     setSelectionUnits(units);
-    setSelStart(0);
-    setSelEnd(units.length - 1);
+    setSelStart(firstUnit !== -1 ? firstUnit : 0);
+    setSelEnd(lastUnit !== -1 ? lastUnit : units.length - 1);
     setFreeSelText('');
     setSelectedParagraph(anchorIdx);
     onUpdateProgress(chapterIndex, anchorIdx);
@@ -3590,37 +3598,6 @@ export function ReaderView({
           window.addEventListener('mouseup', onUp);
         };
 
-        const selectCurrentPageOnly = () => {
-          const curSet = new Set<number>(selectionCurrentPageIndices);
-          let first = -1;
-          let last = -1;
-          selectionUnits.forEach((u, i) => {
-            if (curSet.has(u.paragraphIndex)) {
-              if (first === -1) first = i;
-              last = i;
-            }
-          });
-          if (first !== -1) {
-            setSelStart(first);
-            setSelEnd(last);
-          }
-        };
-
-        const selectOnlyDoubleClickedPara = () => {
-          let first = -1;
-          let last = -1;
-          selectionUnits.forEach((u, i) => {
-            if (u.paragraphIndex === selectedParagraph) {
-              if (first === -1) first = i;
-              last = i;
-            }
-          });
-          if (first !== -1) {
-            setSelStart(first);
-            setSelEnd(last);
-          }
-        };
-
         const handleUnitTap = (uIdx: number) => {
           const activeSel = window.getSelection()?.toString().trim() || '';
           if (activeSel.length > 0) return;
@@ -3674,56 +3651,19 @@ export function ReaderView({
               </div>
 
               <div className="px-5 pt-2.5 pb-2 flex items-center justify-between gap-2 border-b border-[var(--border-hairline)]/60 shrink-0">
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      clearFreeSel();
-                      setSelStart(0);
-                      setSelEnd(selectionUnits.length - 1);
-                    }}
-                    className={`min-h-[32px] px-3 rounded-lg border text-xs font-medium transition-colors ${
-                      !usingFreeSel && rangeMin === 0 && rangeMax === selectionUnits.length - 1
-                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                        : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]'
-                    }`}
-                  >
-                    三页范围
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      clearFreeSel();
-                      selectCurrentPageOnly();
-                    }}
-                    className="min-h-[32px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
-                  >
-                    当前页
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      clearFreeSel();
-                      selectOnlyDoubleClickedPara();
-                    }}
-                    className="min-h-[32px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
-                  >
-                    仅双击段
-                  </button>
-                  {usingFreeSel && (
-                    <button
-                      type="button"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={clearFreeSel}
-                      className="min-h-[32px] px-3 rounded-lg border border-[var(--accent)] bg-[var(--accent-soft)] text-xs font-medium text-[var(--accent)]"
-                    >
-                      清除划选
-                    </button>
-                  )}
-                </div>
-                <span className="text-[11px] text-[var(--text-muted)] hidden sm:inline">
-                  {usingFreeSel ? '按自由划选生效' : '可自由划选任意字词'}
+                <span className="text-[11px] text-[var(--text-muted)]">
+                  {usingFreeSel ? '按自由划选生效' : '默认当前段落 · 点击句子、拖动起止标或自由划选可调整'}
                 </span>
+                {usingFreeSel && (
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={clearFreeSel}
+                    className="min-h-[30px] px-2.5 rounded-lg border border-[var(--accent)] bg-[var(--accent-soft)] text-xs font-medium text-[var(--accent)] shrink-0"
+                  >
+                    清除划选
+                  </button>
+                )}
               </div>
 
               {/* Clean whole-page reading surface with native free selection + optional handles */}

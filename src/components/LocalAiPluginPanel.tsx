@@ -299,7 +299,10 @@ export function LocalAiPluginPanel() {
       fileName: meta.fileName,
       description: prev.description || `本地导入的模型文件：${meta.fileName}`,
     }));
-    setFormError('当前是云端预览环境，只能登记模型信息、无法写入本机并直接运行；请在本地电脑或 Termux（http://127.0.0.1:3080）打开后再导入即可直接启动使用。');
+    const fallbackReason = serverStatus?.reason
+      ? `${serverStatus.reason} 当前只能登记模型信息，无法直接写入本机模型目录。`
+      : '当前无法连接到本机模型托管接口（可能正在云端预览页面中，或本地服务尚未重启）。请确认在手机浏览器打开的是 http://127.0.0.1:3080 并已更新重启墨绘阅读。';
+    setFormError(fallbackReason);
     setShowAddForm(true);
   };
 
