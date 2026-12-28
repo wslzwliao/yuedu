@@ -106,10 +106,10 @@ export const DEFAULT_LOCAL_AI_SETTINGS: LocalAiSettings = {
 };
 
 function endpoint(baseUrl: string, suffix: string): string {
-  const clean = baseUrl.trim().replace(/\\/+$/, '');
+  const clean = baseUrl.trim().replace(/\/+$/, '');
   if (!clean) throw new Error('请先填写本地模型服务地址');
-  if (/\\/(chat\\/completions|models)$/i.test(clean)) {
-    return clean.replace(/\\/(chat\\/completions|models)$/i, `/${suffix}`);
+  if (/\/(chat\/completions|models)$/i.test(clean)) {
+    return clean.replace(/\/(chat\/completions|models)$/i, `/${suffix}`);
   }
   return `${clean}/${suffix}`;
 }
@@ -162,15 +162,15 @@ export const localAiPlugin: LocalAiPlugin = {
       '提取画面主体、人物数量、动作、表情、服饰、环境、光线和镜头构图。',
       '输出简洁、具体、适合图像生成模型的英文正向提示词，不输出质量词、负面提示词或解释。',
       request.promptMode === 'tags' ? '优先使用清晰的英文标签与短语。' : '使用自然流畅、连贯的英文画面描述。',
-    ].join('\\n');
+    ].join('\n');
     const user = [
-      request.style ? `【画风】\\n${request.style}` : '',
-      request.characters ? `【角色固定资料】\\n${request.characters}` : '',
-      request.context ? `【前后文（仅供身份和连续性参考）】\\n${request.context}` : '',
-      `【目标正文】\\n${request.selection}`,
-      request.userWish ? `【额外画面要求】\\n${request.userWish}` : '',
+      request.style ? `【画风】\n${request.style}` : '',
+      request.characters ? `【角色固定资料】\n${request.characters}` : '',
+      request.context ? `【前后文（仅供身份和连续性参考）】\n${request.context}` : '',
+      `【目标正文】\n${request.selection}`,
+      request.userWish ? `【额外画面要求】\n${request.userWish}` : '',
       '请只输出最终英文正向提示词。',
-    ].filter(Boolean).join('\\n\\n');
+    ].filter(Boolean).join('\n\n');
     const data = await requestJson(endpoint(settings.baseUrl, 'chat/completions'), settings, {
       model: settings.model,
       temperature: settings.temperature,
