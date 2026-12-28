@@ -490,17 +490,24 @@ export function ReaderView({
 
   // This marker survives deleting the image itself, so automatic chapter generation
   // will not silently recreate an image the user previously removed.
-  const [persistedChapterHasImage, setPersistedChapterHasImage] = useState<boolean | null>(null);
+  const [persistedChapterRecord, setPersistedChapterRecord] = useState<{
+    key: string;
+    exists: boolean;
+  } | null>(null);
   useEffect(() => {
     let cancelled = false;
-    setPersistedChapterHasImage(null);
-    if (!book || !chapter) return;
+    if (!book || !chapter) {
+      setPersistedChapterRecord(null);
+      return;
+    }
+    const key = `${book.id}:${chapter.id}`;
+    setPersistedChapterRecord(null);
     void hasChapterGeneratedImage(book.id, chapter.id)
       .then((exists) => {
-        if (!cancelled) setPersistedChapterHasImage(exists);
+        if (!cancelled) setPersistedChapterRecord({ key, exists });
       })
       .catch(() => {
-        if (!cancelled) setPersistedChapterHasImage(false);
+        if (!cancelled) setPersistedChapterRecord({ key, exists: false });
       });
     return () => {
       cancelled = true;
@@ -726,11 +733,12 @@ export function ReaderView({
     const chKey = `ch:${chapter.id}`;
     if (autoTriggeredKeysRef.current.has(chKey)) return;
 
-    // Wait for the persistent record lookup before deciding whether this chapter
-    // has already generated an image in an earlier session.
-    if (persistedChapterHasImage === null) return;
+    // Wait for the persistent record lookup for this exact chapter; never use
+    // the previous chapter's result during a chapter transition.
+    const chapterRecordKey = `${book.id}:${chapter.id}`;
+    if (!persistedChapterRecord || persistedChapterRecord.key !== chapterRecordKey) return;
     // A chapter is auto-illustrated only once, even if its image was later deleted.
-    if (persistedChapterHasImage || chapterImagesByPara.size > 0 || chapterTasksByPara.size > 0) {
+    if (persistedChapterRecord.exists || chapterImagesByPara.size > 0 || chapterTasksByPara.size > 0) {
       autoTriggeredKeysRef.current.add(chKey);
       return;
     }
@@ -789,7 +797,7 @@ export function ReaderView({
     readerSettings.autoGenUseAiPrompt,
     chapterImagesByPara,
     chapterTasksByPara,
-    persistedChapterHasImage,
+    persistedChapterRecord,
     resolveAutoConfig,
     openaiConfig.promptMode,
     openaiConfig.customStripTags,
