@@ -381,6 +381,7 @@ class ImageQueueManager {
         if (parsed.rejectedReason) throw new Error(parsed.rejectedReason);
         if (!parsed.positive) throw new Error('本地模型没有生成有效的英文绘图提示词');
       } else {
+        if (!preset) throw new Error('请先在配置中设置提示词预设');
         const compiledMessages = compilePresetMessages({
           preset,
           promptMode,
