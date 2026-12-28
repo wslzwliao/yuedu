@@ -83,11 +83,12 @@ export function parseModelMetadataFromFile(file: { name: string; size: number })
   fileName: string;
 } {
   const fileName = file.name.trim();
-  const extMatch = fileName.match(/\.(gguf|safetensors|bin|pt|pth|onnx)$/i);
+  const baseFileName = fileName.split(';')[0].trim() || fileName;
+  const extMatch = baseFileName.match(/\.(gguf|safetensors|bin|pt|pth|onnx)$/i);
   const ext = extMatch ? extMatch[1].toLowerCase() : '';
   const format: 'GGUF' | 'Safetensors' | 'Mixed' =
     ext === 'gguf' ? 'GGUF' : ext === 'safetensors' ? 'Safetensors' : 'Mixed';
-  const stem = extMatch ? fileName.slice(0, -extMatch[0].length) : fileName;
+  const stem = extMatch ? baseFileName.slice(0, -extMatch[0].length) : baseFileName;
 
   const quantMatch = stem.match(/[-_.]((?:IQ|Q)\d(?:_[A-Z0-9]+)+|Q[2-8]_[01]|BF16|FP?16|FP?32|INT[48])$/i);
   const quantization = quantMatch ? quantMatch[1].toUpperCase() : '';
@@ -184,11 +185,65 @@ async function requestJson(url: string, settings: LocalAiSettings, body?: unknow
   return data;
 }
 
+function isNetworkFetchError(err: unknown): boolean {
+  return err instanceof TypeError && /failed to fetch|networkerror|load failed/i.test(err.message);
+}
+
+function describeLocalConnectionError(baseUrl: string, detail?: string): string {
+  const cleanUrl = baseUrl.trim() || 'http://127.0.0.1:8080/v1';
+  const isHttpsPage = typeof window !== 'undefined' && window.location.protocol === 'https:';
+  if (isHttpsPage && /^http:\/\//i.test(cleanUrl)) {
+    return `当前是 HTTPS 页面，浏览器会拦截对本地 HTTP 服务（${cleanUrl}）的直连请求。请在本地地址（如 http://127.0.0.1:3080）打开阅读页面后再使用本地模型。`;
+  }
+  const suffix = detail && !/failed to fetch/i.test(detail) ? `（${detail}）` : '';
+  return `无法连接本地模型服务（${cleanUrl}）${suffix}：请确认 llama-server 已启动、端口一致且未被后台杀掉。`;
+}
+
+async function requestProxyJson(path: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const raw = await response.text();
+  let data: Record<string, unknown> = {};
+  try {
+    data = raw ? JSON.parse(raw) as Record<string, unknown> : {};
+  } catch {
+    throw new Error(`本地代理返回了无法解析的响应（HTTP ${response.status}）`);
+  }
+  if (!response.ok) {
+    const message = typeof data.error === 'string' && data.error.trim()
+      ? data.error.trim()
+      : `HTTP ${response.status}`;
+    throw new Error(message);
+  }
+  return data;
+}
+
 export const localAiPlugin: LocalAiPlugin = {
   id: 'yuedu.local-openai-compatible',
   name: 'yuedu 本地模型接口',
   async testConnection(settings) {
-    const data = await requestJson(endpoint(settings.baseUrl, 'models'), settings);
+    let data: Record<string, unknown>;
+    try {
+      data = await requestJson(endpoint(settings.baseUrl, 'models'), settings);
+    } catch (err) {
+      if (!isNetworkFetchError(err)) throw err;
+      try {
+        const proxyData = await requestProxyJson('/api/proxy/openai-models', {
+          baseUrl: settings.baseUrl,
+          apiKey: settings.apiKey,
+          protocol: 'openai',
+        });
+        return Array.isArray(proxyData.models)
+          ? proxyData.models.map((item) => String(item)).filter(Boolean)
+          : [];
+      } catch (proxyErr) {
+        const proxyMsg = proxyErr instanceof Error ? proxyErr.message : '';
+        throw new Error(describeLocalConnectionError(settings.baseUrl, proxyMsg));
+      }
+    }
     const rows = Array.isArray(data.data) ? data.data : Array.isArray(data.models) ? data.models : [];
     return rows.map((row) => {
       if (typeof row === 'string') return row;
@@ -223,15 +278,35 @@ export const localAiPlugin: LocalAiPlugin = {
       if (filtered.stats.changedMessages > 0) {
         console.info('[audit-filter]', filtered.summary);
       }
-      const data = await requestJson(endpoint(settings.baseUrl, 'chat/completions'), settings, {
-        model: settings.model,
-        temperature: settings.temperature,
-        max_tokens: settings.maxTokens,
-        messages: filtered.messages,
-      });
-      const choices = Array.isArray(data.choices) ? data.choices : [];
-      const first = choices[0] as { message?: { content?: unknown } } | undefined;
-      const content = first?.message?.content;
+      let content: unknown;
+      try {
+        const data = await requestJson(endpoint(settings.baseUrl, 'chat/completions'), settings, {
+          model: settings.model,
+          temperature: settings.temperature,
+          max_tokens: settings.maxTokens,
+          messages: filtered.messages,
+        });
+        const choices = Array.isArray(data.choices) ? data.choices : [];
+        const first = choices[0] as { message?: { content?: unknown } } | undefined;
+        content = first?.message?.content;
+      } catch (err) {
+        if (!isNetworkFetchError(err)) throw err;
+        try {
+          const proxyData = await requestProxyJson('/api/proxy/openai', {
+            baseUrl: settings.baseUrl,
+            apiKey: settings.apiKey,
+            protocol: 'openai',
+            model: settings.model,
+            temperature: settings.temperature,
+            maxTokens: settings.maxTokens,
+            messages: filtered.messages,
+          });
+          content = proxyData.content;
+        } catch (proxyErr) {
+          const proxyMsg = proxyErr instanceof Error ? proxyErr.message : '';
+          throw new Error(describeLocalConnectionError(settings.baseUrl, proxyMsg));
+        }
+      }
       if (typeof content !== 'string' || !content.trim()) throw new Error('本地模型没有返回提示词');
       return { text: filtered.restoreText(content.trim()), model: settings.model };
     } finally {
