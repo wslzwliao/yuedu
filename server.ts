@@ -3048,6 +3048,61 @@ app.post('/api/system/local-ai/stop', (req: Request, res: Response) => {
   res.json({ ok: true, stopped, state: 'stopped' });
 });
 
+app.post('/api/system/local-ai/models/delete', (req: Request, res: Response) => {
+  if (!hasSameOrigin(req)) {
+    res.status(403).json({ ok: false, error: '请求来源校验未通过' });
+    return;
+  }
+  const availability = checkLocalAiControlAvailability(req);
+  if (!availability.allowed) {
+    res.status(403).json({ ok: false, error: availability.reason });
+    return;
+  }
+  const rawModelPath = typeof req.body?.modelPath === 'string' ? req.body.modelPath.trim() : '';
+  const modelDir = path.resolve(getLocalAiModelDir());
+  const resolvedPath = rawModelPath ? path.resolve(rawModelPath) : '';
+  if (!resolvedPath || !isPathInsideDir(resolvedPath, modelDir) || !/\.gguf$/i.test(resolvedPath)) {
+    res.status(400).json({ ok: false, error: `仅允许卸载模型目录（${modelDir}）内的 .gguf 文件` });
+    return;
+  }
+  let stat: fs.Stats;
+  try {
+    stat = fs.lstatSync(resolvedPath);
+  } catch {
+    res.status(404).json({ ok: false, error: '未找到要卸载的模型文件' });
+    return;
+  }
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    res.status(400).json({ ok: false, error: '目标不是普通模型文件，拒绝卸载' });
+    return;
+  }
+
+  let stoppedRunning = false;
+  if (managedLocalAiProc && path.resolve(managedLocalAiModelPath) === resolvedPath) {
+    stoppedRunning = stopManagedLocalAi();
+  }
+  if (path.resolve(managedLocalAiModelPath) === resolvedPath) {
+    managedLocalAiModelPath = '';
+  }
+
+  try {
+    fs.unlinkSync(resolvedPath);
+  } catch (err) {
+    res.status(500).json({
+      ok: false,
+      error: `卸载模型文件失败：${err instanceof Error ? err.message : '权限不足或文件被占用'}`,
+    });
+    return;
+  }
+
+  res.json({
+    ok: true,
+    deletedName: path.basename(resolvedPath),
+    freedBytes: stat.size,
+    stoppedRunning,
+  });
+});
+
 app.post('/api/system/local-ai/models/upload', async (req: Request, res: Response) => {
   if (!hasSameOrigin(req)) {
     res.status(403).json({ ok: false, error: '请求来源校验未通过' });

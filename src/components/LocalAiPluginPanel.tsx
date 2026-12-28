@@ -4,6 +4,7 @@ import {
   CUSTOM_LOCAL_MODELS_KV_KEY,
   DEFAULT_LOCAL_AI_SETTINGS,
   LOCAL_AI_MODEL_CATALOG,
+  formatModelFileSize,
   isSafeHttpUrl,
   localAiPlugin,
   parseModelMetadataFromFile,
@@ -61,6 +62,7 @@ export function LocalAiPluginPanel() {
   const [translatorSettings, setTranslatorSettings] = useState<TranslatorSettings>(DEFAULT_TRANSLATOR_SETTINGS);
   const [translatorMsg, setTranslatorMsg] = useState('');
   const [translatorBusy, setTranslatorBusy] = useState(false);
+  const [confirmUninstallPath, setConfirmUninstallPath] = useState<string | null>(null);
   const [serverStatus, setServerStatus] = useState<{
     available: boolean;
     reason?: string;
@@ -175,6 +177,49 @@ export function LocalAiPluginPanel() {
       setMessage('已停止本机 llama-server 服务');
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '停止本地服务失败');
+    } finally {
+      setServerBusy(false);
+    }
+  };
+
+  const handleUninstallModel = async (target: { name: string; path: string; sizeBytes: number }) => {
+    setServerBusy(true);
+    setMessage('');
+    try {
+      const res = await fetch('/api/system/local-ai/models/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ modelPath: target.path }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || '卸载模型失败');
+      setConfirmUninstallPath(null);
+      const latestStatus = await refreshServerStatus();
+      const remainingModels: Array<{ name: string; path: string; sizeBytes: number }> =
+        Array.isArray(latestStatus?.models) ? latestStatus.models : [];
+
+      if (settings.managedModelPath === target.path) {
+        const nextModelPath = remainingModels[0]?.path || '';
+        const nextSettings: LocalAiSettings = {
+          ...settings,
+          managedModelPath: nextModelPath,
+        };
+        setSettings(nextSettings);
+        await saveKV('localAiSettings', nextSettings);
+      }
+
+      const matchingCustom = customModels.filter((item) => item.fileName === target.name);
+      if (matchingCustom.length > 0) {
+        const nextCustom = customModels.filter((item) => item.fileName !== target.name);
+        setCustomModels(nextCustom);
+        await saveKV(CUSTOM_LOCAL_MODELS_KV_KEY, nextCustom);
+      }
+
+      const freedLabel = formatModelFileSize(Number(data.freedBytes) || target.sizeBytes);
+      const stopNote = data.stoppedRunning ? '（已自动停止正在运行的服务）' : '';
+      setMessage(`已卸载 ${data.deletedName || target.name}${freedLabel ? `，释放${freedLabel}` : ''}${stopNote}`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : '卸载模型失败');
     } finally {
       setServerBusy(false);
     }
@@ -665,6 +710,73 @@ export function LocalAiPluginPanel() {
                   <span>停止服务</span>
                 </button>
               </div>
+
+              {(serverStatus.models || []).length > 0 && (
+                <div className="pt-2.5 border-t border-[var(--border-hairline)] space-y-2">
+                  <span className="text-[11px] font-medium text-[var(--text-secondary)] block">
+                    已下载 / 已导入的本地模型（{(serverStatus.models || []).length}）
+                  </span>
+                  <div className="space-y-1.5">
+                    {(serverStatus.models || []).map((item) => {
+                      const isActive =
+                        serverStatus.running && serverStatus.activeModel === item.name;
+                      const confirming = confirmUninstallPath === item.path;
+                      return (
+                        <div
+                          key={item.path}
+                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)]"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="text-xs font-mono-tabular truncate text-[var(--text-primary)]">
+                                {item.name}
+                              </span>
+                              {isActive && (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] shrink-0">
+                                  运行中
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-[10px] text-[var(--text-muted)]">
+                              {formatModelFileSize(item.sizeBytes)}
+                            </span>
+                          </div>
+                          {confirming ? (
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                disabled={serverBusy}
+                                onClick={() => void handleUninstallModel(item)}
+                                className="h-7 px-2.5 rounded-md bg-[var(--danger)] text-white text-[11px] font-medium disabled:opacity-50"
+                              >
+                                确认卸载
+                              </button>
+                              <button
+                                type="button"
+                                disabled={serverBusy}
+                                onClick={() => setConfirmUninstallPath(null)}
+                                className="h-7 px-2 rounded-md border border-[var(--border-hairline)] text-[11px] text-[var(--text-secondary)]"
+                              >
+                                取消
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={serverBusy}
+                              onClick={() => setConfirmUninstallPath(item.path)}
+                              className="h-7 px-2.5 rounded-md border border-[var(--border-hairline)] text-[11px] text-[var(--text-secondary)] hover:border-[var(--danger)] hover:text-[var(--danger)] inline-flex items-center gap-1 shrink-0 transition-colors disabled:opacity-50"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>卸载</span>
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>
