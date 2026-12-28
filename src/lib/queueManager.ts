@@ -575,7 +575,9 @@ class ImageQueueManager {
       task.noiseSchedule = scheme.noiseSchedule;
       task.contextSnippet = contextSnippet;
       task.promptMode = promptMode;
-      task.presetName = localAiEnabled\n        ? `本地模型 · ${localAiSettings?.model || '提示词生成'}`\n        : preset?.name || '云端提示词生成';
+      task.presetName = localAiEnabled
+        ? `本地模型 · ${localAiSettings?.model || '提示词生成'}`
+        : preset?.name || '云端提示词生成';
       task.error = undefined;
       task.status = 'queued';
 
