@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, ExternalLink, RefreshCw, Save, Server, Wifi, WifiOff } from 'lucide-react';
-import { DEFAULT_LOCAL_AI_SETTINGS, LOCAL_AI_MODEL_CATALOG, type LocalAiSettings } from '../lib/localAiPlugin';
+import { CheckCircle2, ExternalLink, Save, Server, Wifi } from 'lucide-react';
+import { DEFAULT_LOCAL_AI_SETTINGS, LOCAL_AI_MODEL_CATALOG, localAiPlugin, type LocalAiSettings } from '../lib/localAiPlugin';
 import { loadKV, saveKV } from '../lib/db';
 
 export function LocalAiPluginPanel() {
@@ -38,15 +38,7 @@ export function LocalAiPluginPanel() {
     setBusy(true);
     setMessage('');
     try {
-      const base = settings.baseUrl.trim().replace(/\\/+$/, '');
-      if (!base) throw new Error('请填写本地模型服务地址');
-      const url = /\\/models$/i.test(base) ? base : `${base}/models`;
-      const headers: Record<string, string> = {};
-      if (settings.apiKey.trim()) headers.Authorization = `Bearer ${settings.apiKey.trim()}`;
-      const response = await fetch(url, { headers });
-      const data = await response.json() as { data?: Array<{ id?: string }>; models?: Array<{ name?: string; id?: string }>; error?: string | { message?: string } };
-      if (!response.ok) throw new Error(typeof data.error === 'string' ? data.error : data.error?.message || `HTTP ${response.status}`);
-      const found = (data.data || data.models || []).map((item) => item.id || item.name || '').filter(Boolean);
+      const found = await localAiPlugin.testConnection(settings);
       setModels(found);
       if (found.length && !found.includes(settings.model)) update({ model: found[0] });
       setMessage(found.length ? `连接成功，发现 ${found.length} 个模型` : '连接成功，但服务未返回模型列表');
