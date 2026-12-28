@@ -351,6 +351,7 @@ export function ReaderView({
   const [drawer, setDrawer] = useState<'none' | 'toc' | 'settings' | 'logs' | 'gallery'>('none');
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const [paraCollapseOverrides, setParaCollapseOverrides] = useState<Record<string, boolean>>({});
+  const [paraImageIndexMap, setParaImageIndexMap] = useState<Record<string, number>>({});
   const [confirmDeleteIllId, setConfirmDeleteIllId] = useState<string | null>(null);
   const [previewAsset, setPreviewAsset] = useState<{ src: string; alt: string } | null>(null);
   const [highlightedParagraph, setHighlightedParagraph] = useState<number | null>(null);
@@ -2281,86 +2282,140 @@ export function ReaderView({
               )}
 
               {/* AI-generated inline illustrations */}
-              {paraImages.length > 0 && (
-                <div className="mt-3 space-y-2 break-inside-avoid" data-no-reader-tap>
-                  {isParaCollapsed ? (
-                    <div data-page-leaf className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={toggleParaFold}
-                        className="min-h-[36px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] text-xs flex items-center gap-1.5 hover:bg-[var(--bg-subtle)]"
-                      >
-                        <ChevronDown className="w-3.5 h-3.5 text-[var(--accent)]" />
-                        <span>展开本段插画（{paraImages.length} 张）</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onOpenLightbox(paraImages[paraImages.length - 1])}
-                        className="min-h-[36px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] text-xs hover:text-[var(--text-primary)]"
-                      >
-                        查看大图
-                      </button>
-                    </div>
-                  ) : (
-                    <>
-                      <div data-page-leaf className="flex items-center gap-2 text-xs">
+              {paraImages.length > 0 && (() => {
+                const count = paraImages.length;
+                const rawIdx = foldKey in paraImageIndexMap ? paraImageIndexMap[foldKey] : count - 1;
+                const activeIdx = Math.min(Math.max(0, rawIdx), count - 1);
+                const ill = paraImages[activeIdx];
+                const stepImage = (delta: number) => {
+                  const nextIdx = (activeIdx + delta + count) % count;
+                  setParaImageIndexMap((prev) => ({ ...prev, [foldKey]: nextIdx }));
+                  setConfirmDeleteIllId(null);
+                };
+                return (
+                  <div className="mt-3 space-y-2 break-inside-avoid" data-no-reader-tap>
+                    {isParaCollapsed ? (
+                      <div data-page-leaf className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
                           onClick={toggleParaFold}
-                          className="min-h-[28px] px-2.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1"
+                          className="min-h-[36px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] text-xs flex items-center gap-1.5 hover:bg-[var(--bg-subtle)]"
                         >
-                          <ChevronUp className="w-3.5 h-3.5" />
-                          <span>收起插画（{paraImages.length}）</span>
+                          <ChevronDown className="w-3.5 h-3.5 text-[var(--accent)]" />
+                          <span>展开本段插画（{count} 张）</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onOpenLightbox(ill)}
+                          className="min-h-[36px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] text-xs hover:text-[var(--text-primary)]"
+                        >
+                          查看大图
                         </button>
                       </div>
-                      <div data-page-leaf className="flex gap-3 overflow-x-auto pb-1 touch-pan-x">
-                        {paraImages.map((ill) => (
-                          <div
-                            key={ill.id}
-                            className={`shrink-0 rounded-xl overflow-hidden border border-[var(--border-hairline)] bg-[var(--bg-surface)] break-inside-avoid ${
-                              paraImages.length === 1
-                                ? 'w-fit max-w-full mx-auto'
-                                : 'w-[76%] sm:w-[260px]'
-                            }`}
+                    ) : (
+                      <>
+                        <div data-page-leaf className="flex items-center justify-between gap-2 text-xs">
+                          <button
+                            type="button"
+                            onClick={toggleParaFold}
+                            className="min-h-[28px] px-2.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1"
                           >
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.currentTarget.blur();
-                                onOpenLightbox(ill);
-                              }}
-                              className="w-full flex items-center justify-center bg-[var(--bg-subtle)]/35"
-                            >
-                              <img
-                                src={ill.imageDataUrl}
-                                alt={ill.recipe.rawSelection.slice(0, 40) || '插画'}
-                                referrerPolicy="no-referrer"
-                                onLoad={
-                                  isPaginated
-                                    ? isPrimary
-                                      ? recomputePages
-                                      : measurePrevChapter
-                                    : undefined
-                                }
-                                onError={
-                                  isPaginated
-                                    ? isPrimary
-                                      ? recomputePages
-                                      : measurePrevChapter
-                                    : undefined
-                                }
-                                style={
-                                  isPaginated && pageSize.height > 0
-                                    ? { maxHeight: `${Math.max(200, Math.floor(pageSize.height - 132))}px` }
-                                    : undefined
-                                }
-                                className={`max-w-full w-auto h-auto object-contain block ${
-                                  isPaginated ? 'max-h-[60vh]' : 'max-h-[78vh]'
-                                }`}
-                              />
-                            </button>
+                            <ChevronUp className="w-3.5 h-3.5" />
+                            <span>收起插画（{count}）</span>
+                          </button>
+                          {count > 1 && (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => stepImage(-1)}
+                                aria-label="上一张插画"
+                                className="w-7 h-7 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] flex items-center justify-center"
+                              >
+                                <ChevronLeft className="w-3.5 h-3.5" />
+                              </button>
+                              <span className="min-w-[38px] text-center text-[11px] font-mono-tabular text-[var(--text-muted)]">
+                                {activeIdx + 1} / {count}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => stepImage(1)}
+                                aria-label="下一张插画"
+                                className="w-7 h-7 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] flex items-center justify-center"
+                              >
+                                <ChevronRight className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                        <div data-page-leaf className="flex justify-center">
+                          <div className="w-fit max-w-full rounded-xl overflow-hidden border border-[var(--border-hairline)] bg-[var(--bg-surface)] break-inside-avoid">
+                            <div className="relative flex items-center justify-center bg-[var(--bg-subtle)]/35">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.currentTarget.blur();
+                                  onOpenLightbox(ill);
+                                }}
+                                className="w-full flex items-center justify-center"
+                              >
+                                <img
+                                  src={ill.imageDataUrl}
+                                  alt={ill.recipe.rawSelection.slice(0, 40) || '插画'}
+                                  referrerPolicy="no-referrer"
+                                  onLoad={
+                                    isPaginated
+                                      ? isPrimary
+                                        ? recomputePages
+                                        : measurePrevChapter
+                                      : undefined
+                                  }
+                                  onError={
+                                    isPaginated
+                                      ? isPrimary
+                                        ? recomputePages
+                                        : measurePrevChapter
+                                      : undefined
+                                  }
+                                  style={
+                                    isPaginated && pageSize.height > 0
+                                      ? { maxHeight: `${Math.max(200, Math.floor(pageSize.height - 132))}px` }
+                                      : undefined
+                                  }
+                                  className={`max-w-full w-auto h-auto object-contain block ${
+                                    isPaginated ? 'max-h-[60vh]' : 'max-h-[78vh]'
+                                  }`}
+                                />
+                              </button>
+                              {count > 1 && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      stepImage(-1);
+                                    }}
+                                    aria-label="切换上一张"
+                                    className="absolute left-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center backdrop-blur-xs transition-colors"
+                                  >
+                                    <ChevronLeft className="w-4 h-4" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      stepImage(1);
+                                    }}
+                                    aria-label="切换下一张"
+                                    className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center backdrop-blur-xs transition-colors"
+                                  >
+                                    <ChevronRight className="w-4 h-4" />
+                                  </button>
+                                </>
+                              )}
+                            </div>
                             <div className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)] border-t border-[var(--border-hairline)]">
                               <span className="truncate font-mono-tabular">
+                                {count > 1 ? `第 ${activeIdx + 1}/${count} 张 · ` : ''}
                                 {ill.recipe.width}×{ill.recipe.height} · seed {ill.recipe.seed}
                               </span>
                               {confirmDeleteIllId === ill.id ? (
@@ -2396,12 +2451,12 @@ export function ReaderView({
                               )}
                             </div>
                           </div>
-                        ))}
-                      </div>
-                    </>
-                  )}
-                </div>
-              )}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           );
         });
