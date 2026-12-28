@@ -344,6 +344,7 @@ export function ReaderView({
   const [selectionCurrentPageIndices, setSelectionCurrentPageIndices] = useState<number[]>([]);
   const [selStart, setSelStart] = useState(0);
   const [selEnd, setSelEnd] = useState(0);
+  const [freeSelText, setFreeSelText] = useState('');
   const [chapterTransitionHidden, setChapterTransitionHidden] = useState(false);
   const [autoToast, setAutoToast] = useState<{ text: string; isError?: boolean } | null>(null);
   const [drawer, setDrawer] = useState<'none' | 'toc' | 'settings' | 'logs' | 'gallery'>('none');
@@ -375,6 +376,29 @@ export function ReaderView({
   const suppressRafRef = useRef<number | null>(null);
   const chapterRevealTimerRef = useRef<number | null>(null);
   const selDragRef = useRef<'start' | 'end' | null>(null);
+  const selContentRef = useRef<HTMLDivElement | null>(null);
+
+  // Track native mouse/touch free text selection inside the "选取正文" modal
+  useEffect(() => {
+    if (selectedParagraph === null) return;
+    const handleSelectionChange = () => {
+      const container = selContentRef.current;
+      if (!container) return;
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return;
+      const anchorInside = sel.anchorNode ? container.contains(sel.anchorNode) : false;
+      const focusInside = sel.focusNode ? container.contains(sel.focusNode) : false;
+      if (!anchorInside && !focusInside) return;
+      const text = sel.toString().trim();
+      if (text.length > 0) {
+        setFreeSelText(text);
+      }
+    };
+    document.addEventListener('selectionchange', handleSelectionChange);
+    return () => {
+      document.removeEventListener('selectionchange', handleSelectionChange);
+    };
+  }, [selectedParagraph]);
   const pendingLastPageRef = useRef(false);
   const pendingFocusParaRef = useRef<{ idx: number; highlight: boolean } | null>(null);
   const restoredKeyRef = useRef<string | null>(null);
@@ -719,13 +743,23 @@ export function ReaderView({
       showAutoToast('本章未检测到符合条件的女性人物画面，已跳过');
       return;
     }
+    const useAi = Boolean(readerSettings.autoGenUseAiPrompt);
+    const focusWish = readerSettings.autoGenCustomFocus.trim() || undefined;
     for (const payload of payloads) {
       autoTriggeredKeysRef.current.add(`p:${chapter.id}:${payload.paragraphIndex}`);
       const prevList = recentAutoTextsRef.current.get(chapter.id) || [];
       recentAutoTextsRef.current.set(chapter.id, [...prevList.slice(-9), payload.rawSelection]);
-      onEnqueueImage(payload);
+      if (useAi) {
+        onEnqueueFromSelection(chapter, payload.paragraphIndex, payload.rawSelection, focusWish);
+      } else {
+        onEnqueueImage(payload);
+      }
     }
-    showAutoToast(`已本地直发排队 ${payloads.length} 张女性人物配图`);
+    showAutoToast(
+      useAi
+        ? `已提交 ${payloads.length} 个达标片段交由 AI 提取提示词`
+        : `已本地直发排队 ${payloads.length} 张女性人物配图`
+    );
   }, [
     book,
     chapter,
@@ -733,6 +767,7 @@ export function ReaderView({
     readerSettings.autoGenChapter,
     readerSettings.autoGenChapterCount,
     readerSettings.autoGenCustomFocus,
+    readerSettings.autoGenUseAiPrompt,
     chapterImagesByPara,
     chapterTasksByPara,
     resolveAutoConfig,
@@ -741,6 +776,7 @@ export function ReaderView({
     characters,
     replaceRules,
     onEnqueueImage,
+    onEnqueueFromSelection,
     showAutoToast,
   ]);
 
@@ -1154,13 +1190,23 @@ export function ReaderView({
       );
       return;
     }
+    const useAi = Boolean(readerSettings.autoGenUseAiPrompt);
+    const focusWish = readerSettings.autoGenCustomFocus.trim() || undefined;
     autoTriggeredKeysRef.current.add(`p:${finalChapter.id}:${payload.paragraphIndex}`);
     recentAutoTextsRef.current.set(finalChapter.id, [...recentTexts.slice(-9), payload.rawSelection]);
-    onEnqueueImage(payload);
+    if (useAi) {
+      onEnqueueFromSelection(finalChapter, payload.paragraphIndex, payload.rawSelection, focusWish);
+    } else {
+      onEnqueueImage(payload);
+    }
     showAutoToast(
-      isNextChapterTarget
-        ? `已直发排队下一章第 ${payload.paragraphIndex + 1} 段女性画面`
-        : `已直发排队第 ${payload.paragraphIndex + 1} 段女性画面`
+      useAi
+        ? isNextChapterTarget
+          ? `已将下一章第 ${payload.paragraphIndex + 1} 段交由 AI 提取提示词`
+          : `已将第 ${payload.paragraphIndex + 1} 段交由 AI 提取提示词`
+        : isNextChapterTarget
+          ? `已直发排队下一章第 ${payload.paragraphIndex + 1} 段女性画面`
+          : `已直发排队第 ${payload.paragraphIndex + 1} 段女性画面`
     );
   }, [
     isPaginated,
@@ -1178,6 +1224,7 @@ export function ReaderView({
     readerSettings.autoGenPageIntervalEnabled,
     readerSettings.autoGenPageLead,
     readerSettings.autoGenCustomFocus,
+    readerSettings.autoGenUseAiPrompt,
     bookImagesByChapter,
     queueTasks,
     replaceRules,
@@ -1186,6 +1233,7 @@ export function ReaderView({
     openaiConfig.customStripTags,
     characters,
     onEnqueueImage,
+    onEnqueueFromSelection,
     showAutoToast,
   ]);
 
@@ -1661,6 +1709,7 @@ export function ReaderView({
     setSelectionUnits(units);
     setSelStart(0);
     setSelEnd(units.length - 1);
+    setFreeSelText('');
     setSelectedParagraph(anchorIdx);
     onUpdateProgress(chapterIndex, anchorIdx);
   };
@@ -3232,8 +3281,27 @@ export function ReaderView({
 
                   {readerSettings.autoGenEnabled && (
                     <div className="space-y-3.5 pl-3 border-l-2 border-[var(--accent)]/35">
+                      <label className="flex items-start justify-between gap-3 p-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)]/70 cursor-pointer">
+                        <div className="min-w-0">
+                          <span className="text-xs font-medium block">使用 AI 提取提示词</span>
+                          <span className="text-[11px] text-[var(--text-muted)] leading-relaxed block mt-0.5">
+                            先由本地规则从人称附近挑出达标片段，再交由当前 AI 预设提炼英文提示词（同步自动更新角色外观与记忆）；关闭则直接用原文生成
+                          </span>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(readerSettings.autoGenUseAiPrompt)}
+                          onChange={(e) =>
+                            onUpdateReaderSettings({ autoGenUseAiPrompt: e.target.checked })
+                          }
+                          className="w-4 h-4 mt-0.5 shrink-0 accent-[var(--accent)]"
+                        />
+                      </label>
+
                       <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed p-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)]/70">
-                        全部使用本地规则筛选女性人物画面（不调用 AI、零等待），命中后按角色卡外貌与画风前后缀直发原文，找不到则跳过。词条与阈值可在「配置 → 视觉词库」自行增删。
+                        {readerSettings.autoGenUseAiPrompt
+                          ? '筛选阶段仅用本地规则（达标即停、不再多拼邻段），命中片段后只让 AI 提取该段提示词；未配置或失败时自动兜底直发原文。'
+                          : '全部使用本地规则筛选女性人物画面（不调用 AI、零等待、达标即停），命中后按角色卡外貌与画风前后缀直发原文，找不到则跳过。'}
                       </p>
 
                       <div className="space-y-1.5">
@@ -3443,8 +3511,21 @@ export function ReaderView({
             selectedUnits[0]?.paragraphIndex ??
             selectedParagraph;
 
+        const trimmedFreeSel = freeSelText.trim();
+        const usingFreeSel = trimmedFreeSel.length > 0;
+        const effectiveText = usingFreeSel ? trimmedFreeSel : chosenText;
+        const clearFreeSel = () => {
+          setFreeSelText('');
+          try {
+            window.getSelection()?.removeAllRanges();
+          } catch {
+            // ignore
+          }
+        };
+
         const closeSelectionModal = () => {
           selDragRef.current = null;
+          clearFreeSel();
           setSelectedParagraph(null);
           setSelectionUnits([]);
           setSelectionCurrentPageIndices([]);
@@ -3549,7 +3630,9 @@ export function ReaderView({
                 <div className="min-w-0">
                   <h2 className="text-base font-semibold leading-tight">选取正文</h2>
                   <p className="text-[11px] text-[var(--text-muted)] mt-0.5 truncate">
-                    默认三页范围（上页+当前页+下页）· 已选 {chosenText.length} 字 · 自动挑最好看的女性画面
+                    {usingFreeSel
+                      ? `已自由划选 ${effectiveText.length} 字 · 将按划选原文精准生成`
+                      : `已选 ${effectiveText.length} 字 · 可直接鼠标/长按自由划选任意文字`}
                   </p>
                 </div>
                 <button
@@ -3563,15 +3646,16 @@ export function ReaderView({
               </div>
 
               <div className="px-5 pt-2.5 pb-2 flex items-center justify-between gap-2 border-b border-[var(--border-hairline)]/60 shrink-0">
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 flex-wrap">
                   <button
                     type="button"
                     onClick={() => {
+                      clearFreeSel();
                       setSelStart(0);
                       setSelEnd(selectionUnits.length - 1);
                     }}
                     className={`min-h-[32px] px-3 rounded-lg border text-xs font-medium transition-colors ${
-                      rangeMin === 0 && rangeMax === selectionUnits.length - 1
+                      !usingFreeSel && rangeMin === 0 && rangeMax === selectionUnits.length - 1
                         ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                         : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]'
                     }`}
@@ -3580,26 +3664,43 @@ export function ReaderView({
                   </button>
                   <button
                     type="button"
-                    onClick={selectCurrentPageOnly}
+                    onClick={() => {
+                      clearFreeSel();
+                      selectCurrentPageOnly();
+                    }}
                     className="min-h-[32px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
                   >
                     当前页
                   </button>
                   <button
                     type="button"
-                    onClick={selectOnlyDoubleClickedPara}
+                    onClick={() => {
+                      clearFreeSel();
+                      selectOnlyDoubleClickedPara();
+                    }}
                     className="min-h-[32px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
                   >
                     仅双击段
                   </button>
+                  {usingFreeSel && (
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={clearFreeSel}
+                      className="min-h-[32px] px-3 rounded-lg border border-[var(--accent)] bg-[var(--accent-soft)] text-xs font-medium text-[var(--accent)]"
+                    >
+                      清除划选
+                    </button>
+                  )}
                 </div>
                 <span className="text-[11px] text-[var(--text-muted)] hidden sm:inline">
-                  拖动「起/止」或点分句微调
+                  {usingFreeSel ? '按自由划选生效' : '可自由划选任意字词'}
                 </span>
               </div>
 
-              {/* Clean whole-page reading surface with draggable start/end handles */}
+              {/* Clean whole-page reading surface with native free selection + optional handles */}
               <div
+                ref={selContentRef}
                 className="flex-1 overflow-y-auto px-5 py-4 bg-[var(--reader-bg)] text-[var(--reader-text)] font-serif-editorial text-[14px] leading-[1.8] select-text"
                 onTouchMove={(e) => {
                   if (!selDragRef.current) return;
@@ -3706,24 +3807,28 @@ export function ReaderView({
               <div className="px-4 pb-4 pt-2 pb-safe bg-[var(--bg-surface)] flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  disabled={!chosenText}
+                  disabled={!effectiveText}
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => {
                     const pref = (readerSettings.manualGenPreference || '').trim();
+                    const pickedText = effectiveText;
                     closeSelectionModal();
-                    onEnqueueFromSelection(chapter, anchorParaIdx, chosenText, pref || undefined);
-                    showAutoToast('已转入后台自动生成');
+                    onEnqueueFromSelection(chapter, anchorParaIdx, pickedText, pref || undefined);
+                    showAutoToast(usingFreeSel ? '已按划选文字转入后台生成' : '已转入后台自动生成');
                   }}
                   className="flex-1 min-w-[140px] h-11 px-4 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-medium flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40"
                 >
                   <Sparkles className="w-4 h-4" />
-                  <span>生成配图</span>
+                  <span>{usingFreeSel ? '按划选生成' : '生成配图'}</span>
                 </button>
                 <button
                   type="button"
-                  disabled={!chosenText}
+                  disabled={!effectiveText}
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => {
+                    const pickedText = effectiveText;
                     closeSelectionModal();
-                    onQuickAddReplaceRule(chosenText, book.id);
+                    onQuickAddReplaceRule(pickedText, book.id);
                   }}
                   className="h-11 px-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-primary)] text-xs font-medium flex items-center gap-1.5 hover:bg-[var(--bg-subtle)] transition-colors disabled:opacity-40"
                 >
@@ -3732,8 +3837,9 @@ export function ReaderView({
                 </button>
                 <button
                   type="button"
-                  disabled={!chosenText}
-                  onClick={() => void handleCopyParagraph(anchorParaIdx, chosenText)}
+                  disabled={!effectiveText}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => void handleCopyParagraph(anchorParaIdx, effectiveText)}
                   className="h-11 px-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-primary)] text-xs font-medium flex items-center gap-1.5 hover:bg-[var(--bg-subtle)] transition-colors disabled:opacity-40"
                 >
                   <Copy className="w-3.5 h-3.5" />

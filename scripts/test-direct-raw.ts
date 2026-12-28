@@ -3,6 +3,7 @@ import {
   MAX_DIRECT_PROMPT_CHARS,
   buildDirectRawPrompt,
   computeTextSimilarity,
+  extractPassingExcerptNearPronoun,
   pickBestFemaleScene,
   scoreFemaleSceneParagraph,
   selectBestExcerptByVisualDensity,
@@ -294,13 +295,14 @@ assert.equal(getGroup(xianxiaLex, 'sceneAtmosphere').scoring.sfw.weight, 80);
 assert.equal(getGroup(xianxiaLex, 'sceneAtmosphere').scoring.nsfw.weight, 60);
 assert.ok(getGroup(xianxiaLex, 'custom_fav').terms.includes('月下抚琴'));
 
-// 13. Adjacent prev AND next sentences enrich short scene while blocking ANY negative group
+// 13. Adjacent prev/next sentences must NOT be stitched into picked text,
+//     while neighbor character cards still attach for pronoun "她"
 const ctxParas = [
-  '窗外月光皎洁，细雨敲打着庭院的石阶。',
-  '她轻轻理了理耳边发丝，素白长裙随晚风摇曳。',
-  '樱花花瓣顺着屋檐飘落在她的肩头。',
+  '窗外月光皎洁，林晚晴推开木门走了出来。',
+  '她轻轻理了理耳边发丝，素白长裙随晚风摇曳，回眸浅笑。',
+  '樱花花瓣顺着屋檐飘落在石阶上。',
 ];
-const enrichedPick = pickBestFemaleScene({
+const focusedPick = pickBestFemaleScene({
   candidates: [{ index: 1, text: ctxParas[1] }],
   allParagraphs: ctxParas,
   characters,
@@ -309,10 +311,12 @@ const enrichedPick = pickBestFemaleScene({
   replaceRules: [],
   lexicon: lex,
 });
-assert.ok(enrichedPick?.text.includes('月光皎洁'), `missing prev context: ${enrichedPick?.text}`);
-assert.ok(enrichedPick?.text.includes('樱花花瓣'), `missing next context: ${enrichedPick?.text}`);
+assert.ok(focusedPick, 'expected eligible pick');
+assert.ok(!focusedPick?.text.includes('月光皎洁'), `prev sentence should not be stitched: ${focusedPick?.text}`);
+assert.ok(!focusedPick?.text.includes('樱花花瓣'), `next sentence should not be stitched: ${focusedPick?.text}`);
+assert.ok(focusedPick?.matchedChars.some((c) => c.id === 'c-girl'), 'neighbor female card should still attach');
 
-// Suggestive (mild negative -80 in SFW) neighbor sentence must NOT be attached in SFW
+// Suggestive neighbor paragraph must NOT leak into picked text either
 const negNeighborParas = [
   '气氛暧昧而挑逗，带着几分情欲的燥热。',
   '她轻轻理了理耳边发丝，素白长裙随晚风摇曳，回眸浅笑。',
@@ -470,6 +474,34 @@ const onlyNegPrompt = buildDirectRawPrompt({
   lexicon: lex,
 });
 assert.ok(!onlyNegPrompt.bodyPrompt.includes('裙子'));
+
+// 19. extractPassingExcerptNearPronoun starts near the pronoun/name and stops as soon as score passes
+const longParaWithFiller =
+  '院外的树叶沙沙作响，远处传来几声钟鸣。' +
+  '她站在月光洒满的窗边，精致锁骨在微光下泛着莹白光泽，素白襦裙广袖随晚风轻扬，微微回眸浅笑。' +
+  '众人散去之后，廊下重新恢复了寂静。';
+const trimmedSpan = extractPassingExcerptNearPronoun(longParaWithFiller, [characters[0]], [], lex);
+assert.ok(trimmedSpan.text.includes('锁骨'), `missing anchor visual detail: ${trimmedSpan.text}`);
+assert.ok(!trimmedSpan.text.includes('钟鸣'), `leading filler should be dropped: ${trimmedSpan.text}`);
+assert.ok(!trimmedSpan.text.includes('寂静'), `trailing filler should be dropped: ${trimmedSpan.text}`);
+
+// pickBestFemaleScene stops at the first eligible candidate in reading order
+const orderedPick = pickBestFemaleScene({
+  candidates: [
+    { index: 0, text: '林晚晴站在廊下，天鹅颈与精致锁骨在月光下泛着莹白光泽，素白襦裙轻扬。' },
+    { index: 1, text: '林晚晴坐在窗前，银发用玉簪挽起，长裙垂落地面，精致锁骨与修长双手映着烛光微笑。' },
+  ],
+  allParagraphs: [
+    '林晚晴站在廊下，天鹅颈与精致锁骨在月光下泛着莹白光泽，素白襦裙轻扬。',
+    '林晚晴坐在窗前，银发用玉簪挽起，长裙垂落地面，精致锁骨与修长双手映着烛光微笑。',
+  ],
+  characters,
+  bookId: 'b1',
+  conversionMode: 'none',
+  replaceRules: [],
+  lexicon: lex,
+});
+assert.equal(orderedPick?.index, 0, 'should stop at first passing candidate in reading order');
 
 console.log(
   `SFW/NSFW 双分组评分与纯简体性违禁词测试通过（共 ${seenProhibited.size} 个违禁词，${PROHIBITED_TYPE_IDS.length} 类）：`,

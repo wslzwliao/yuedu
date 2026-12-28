@@ -357,19 +357,124 @@ function splitSentences(text: string): string[] {
   return parts.map((s) => s.trim()).filter(Boolean);
 }
 
-function hasAnyNegativeHit(
+/**
+ * 从人称/女性主体词附近起截取片段，一旦分数达到阈值即刻停止，不再向前后多加无关句子。
+ */
+export function extractPassingExcerptNearPronoun(
   text: string,
-  lexicon: VisualSceneLexicon,
-  profile: ScoringProfileId
-): boolean {
-  if (!text || NON_SCENE_META_RE.test(text)) return true;
-  const masked = maskWhitelistTerms(text, lexicon.whitelistTerms);
-  for (const g of lexicon.groups) {
-    const rule = getGroupRule(g, profile);
-    if (!rule.enabled || (!rule.hardBlock && rule.weight >= 0)) continue;
-    if (matchLexiconTerms(masked, g.terms).length > 0) return true;
+  directChars: CharacterCard[],
+  contextChars: CharacterCard[] = [],
+  lexicon?: VisualSceneLexicon,
+  profileOverride?: ScoringProfileId
+): { text: string; score: number } {
+  const clean = cleanExcerptForImage(text);
+  const activeLexicon = lexicon || loadVisualSceneLexicon();
+  const profile: ScoringProfileId = profileOverride || activeLexicon.activeProfile || 'sfw';
+  const fullScore = scoreFemaleSceneParagraph(clean, directChars, contextChars, activeLexicon, profile);
+  const sentences = splitSentences(clean);
+  if (sentences.length <= 1 || !fullScore.eligible) {
+    return { text: clean, score: fullScore.score };
   }
-  return false;
+
+  const femaleCardNames = directChars
+    .filter(isProbablyFemaleCharacter)
+    .flatMap((c) => [c.name, ...c.aliases])
+    .map((n) => n.trim())
+    .filter(Boolean);
+  const femaleGateGroups = activeLexicon.groups.filter((g) => {
+    const rule = getGroupRule(g, profile);
+    return g.isFemaleGate && rule.enabled && g.terms.length > 0;
+  });
+  const posGroups = activeLexicon.groups.filter((g) => {
+    const rule = getGroupRule(g, profile);
+    return rule.enabled && rule.weight > 0 && g.terms.length > 0;
+  });
+
+  const anchorIndices: number[] = [];
+  const added = new Set<number>();
+  const pushAnchor = (idx: number) => {
+    if (!added.has(idx)) {
+      added.add(idx);
+      anchorIndices.push(idx);
+    }
+  };
+
+  // Priority 1: sentence containing matched female character name/alias
+  if (femaleCardNames.length > 0) {
+    sentences.forEach((sent, idx) => {
+      if (femaleCardNames.some((n) => sent.includes(n))) pushAnchor(idx);
+    });
+  }
+  // Priority 2: sentence containing female pronoun ("她") or female gate term (non-simile)
+  sentences.forEach((sent, idx) => {
+    const scoringSent = stripNonVisualClausesForScoring(sent);
+    if (/她/.test(scoringSent) || femaleGateGroups.some((g) => matchLexiconTerms(scoringSent, g.terms).length > 0)) {
+      pushAnchor(idx);
+    }
+  });
+  // Priority 3: first sentence carrying positive visual cues
+  if (anchorIndices.length === 0) {
+    sentences.forEach((sent, idx) => {
+      const scoringSent = stripNonVisualClausesForScoring(sent);
+      if (posGroups.some((g) => matchLexiconTerms(scoringSent, g.terms).length > 0)) {
+        pushAnchor(idx);
+      }
+    });
+  }
+  if (anchorIndices.length === 0) pushAnchor(0);
+
+  const scoreSentBonus = (sent: string): number => {
+    const scoringSent = stripNonVisualClausesForScoring(sent);
+    let total = 0;
+    for (const g of posGroups) {
+      const rule = getGroupRule(g, profile);
+      const hits = matchLexiconTerms(scoringSent, g.terms);
+      if (hits.length > 0) total += Math.min(hits.length, rule.cap) * rule.weight;
+    }
+    return total;
+  };
+
+  const contextPool = [...contextChars, ...directChars];
+  let bestPassing: { text: string; score: number } | null = null;
+
+  for (const anchor of anchorIndices) {
+    let left = anchor;
+    let right = anchor;
+    while (true) {
+      const span = sentences.slice(left, right + 1).join('').trim();
+      const spanScore = scoreFemaleSceneParagraph(span, directChars, contextPool, activeLexicon, profile);
+      if (spanScore.eligible) {
+        if (!bestPassing || span.length < bestPassing.text.length) {
+          bestPassing = { text: span, score: spanScore.score };
+        }
+        // Stop immediately once this anchor window passes the threshold
+        break;
+      }
+      const canLeft = left > 0;
+      const canRight = right < sentences.length - 1;
+      if (!canLeft && !canRight) break;
+      if (canLeft && !canRight) {
+        left -= 1;
+      } else if (!canLeft && canRight) {
+        right += 1;
+      } else {
+        // Expand toward the adjacent sentence with stronger visual cue (tie-break: forward)
+        const rightBonus = scoreSentBonus(sentences[right + 1]);
+        const leftBonus = scoreSentBonus(sentences[left - 1]);
+        if (leftBonus > rightBonus) {
+          left -= 1;
+        } else {
+          right += 1;
+        }
+      }
+    }
+    // First anchor that passes cleanly with a compact span wins right away
+    if (bestPassing && bestPassing.text.length <= 140) {
+      return bestPassing;
+    }
+  }
+
+  return bestPassing || { text: clean, score: fullScore.score };
 }
 
 /**
@@ -489,7 +594,6 @@ export function pickBestFemaleScene(params: {
 
   const activeLexicon = lexicon || loadVisualSceneLexicon();
   const activeProfile: ScoringProfileId = activeLexicon.activeProfile || 'sfw';
-  let best: PickedFemaleScene | null = null;
 
   for (const item of candidates) {
     const text = cleanExcerptForImage(item.text);
@@ -515,8 +619,19 @@ export function pickBestFemaleScene(params: {
     );
     if (!scored.eligible) continue;
 
+    // Trim around female pronoun/name and stop immediately once score meets the threshold
+    // (never stitch extra sentences from previous/next paragraphs)
+    const extracted = extractPassingExcerptNearPronoun(
+      text,
+      directChars,
+      neighborChars,
+      activeLexicon,
+      activeProfile
+    );
+    if (recentTexts.some((prev) => computeTextSimilarity(prev, extracted.text) >= 0.45)) continue;
+
     // Attach direct characters plus female neighbor characters when pronoun ("她") refers back
-    const hasPronoun = /她/.test(text);
+    const hasPronoun = /她/.test(extracted.text) || /她/.test(text);
     const attached = [
       ...directChars,
       ...(hasPronoun ? neighborChars.filter((c) => !isProbablyMaleOnlyCharacter(c)) : []),
@@ -529,50 +644,16 @@ export function pickBestFemaleScene(params: {
       dedupedChars.push(c);
     }
 
-    // Lightly enrich short picked scenes with up to 1 safe prev sentence and/or 1 safe next sentence carrying visual/lighting cues
-    const posGroups = activeLexicon.groups.filter((g) => {
-      const rule = getGroupRule(g, activeProfile);
-      return rule.enabled && rule.weight > 0 && g.terms.length > 0;
-    });
-    const hasPositiveCue = (sent: string) => {
-      const scoringSent = stripNonVisualClausesForScoring(sent);
-      return posGroups.some((g) => matchLexiconTerms(scoringSent, g.terms).length > 0);
+    // Stop at the first eligible candidate in reading order
+    return {
+      index: item.index,
+      text: extracted.text,
+      matchedChars: dedupedChars,
+      score: extracted.score,
     };
-    let enrichedText = text;
-    if (enrichedText.length < 180 && prevClean) {
-      const prevSentence = splitSentences(prevClean).slice(-1)[0] || '';
-      if (
-        prevSentence.length >= 10 &&
-        prevSentence.length <= 90 &&
-        !hasAnyNegativeHit(prevSentence, activeLexicon, activeProfile) &&
-        hasPositiveCue(prevSentence)
-      ) {
-        enrichedText = `${prevSentence}${enrichedText}`;
-      }
-    }
-    if (enrichedText.length < 180 && nextClean) {
-      const nextSentence = splitSentences(nextClean)[0] || '';
-      if (
-        nextSentence.length >= 10 &&
-        nextSentence.length <= 90 &&
-        !hasAnyNegativeHit(nextSentence, activeLexicon, activeProfile) &&
-        hasPositiveCue(nextSentence)
-      ) {
-        enrichedText = `${enrichedText}${nextSentence}`;
-      }
-    }
-
-    if (!best || scored.score > best.score) {
-      best = {
-        index: item.index,
-        text: enrichedText,
-        matchedChars: dedupedChars,
-        score: scored.score,
-      };
-    }
   }
 
-  return best;
+  return null;
 }
 
 export interface DirectRawPromptResult {

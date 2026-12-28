@@ -659,6 +659,7 @@ export default function App() {
             onQuickAddReplaceRule={(pattern, bookId) =>
               setQuickRuleModal({ pattern: pattern.slice(0, 60), replacement: '', bookId })
             }
+            onApplyCharacterUpdates={handleApplyCharacterUpdates}
             onJumpToConfig={() => {
               setConfigSection('endpoints');
               setReaderOpen(false);

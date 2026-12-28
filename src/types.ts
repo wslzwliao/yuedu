@@ -222,6 +222,7 @@ export interface ReaderSettings {
   autoGenPageInterval: number;
   autoGenPageLead: number;
   autoGenCustomFocus: string;
+  autoGenUseAiPrompt?: boolean;
   bgImageDataUrl?: string;
   bgImageOpacity?: number;
   bgImageTextTone?: 'auto' | 'dark' | 'light';

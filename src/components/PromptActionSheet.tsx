@@ -3,7 +3,6 @@ import { ChevronDown, ChevronUp, Loader2, Plus, Replace, Sparkles, Trash2, X } f
 import {
   combineFullPrompt,
   compilePresetMessages,
-  isV4PlusModel,
   matchCharactersInText,
   parseLlmPromptOutput,
   resolveDimensions,
@@ -23,8 +22,14 @@ import type {
 } from '../types';
 import { applyOutputReplaceRules, stripCustomXmlTags, transformNovelText } from '../lib/textEngine';
 import { DEFAULT_STRIP_TAGS, isNaturalLanguageModel } from '../defaults';
-import { type AuditFilterConfig, type AuditRuleAction, type ContentFilterMode } from '../lib/auditFilter';
-import { loadAuditFilterConfig, saveAuditFilterConfig, prepareReaderPromptMessages, parseAuditFilterConfig, serializeAuditFilterConfig } from '../lib/auditFilterReaderAdapter';
+import { loadAuditFilterConfig, prepareReaderPromptMessages } from '../lib/auditFilterReaderAdapter';
+import {
+  buildCharacterSyncInstruction,
+  parseCharacterUpdatesFromRaw,
+  type ExtractedCharacterDraft,
+} from '../lib/characterExtractor';
+import { loadCharacterMemory, saveCharacterMemory } from '../lib/db';
+import { upsertCharacterMemory } from '../lib/characterMemory';
 import { buildDirectRawPrompt } from '../lib/directRawPrompt';
 import { createRunRecord, finishRunRecord, loadRunHistory, saveRunHistory } from '../lib/runHistory';
 
@@ -83,6 +88,7 @@ interface PromptActionSheetProps {
     userWish?: string;
   }) => void;
   onQuickAddReplaceRule: (pattern: string, bookId: string) => void;
+  onApplyCharacterUpdates?: (bookId: string, drafts: ExtractedCharacterDraft[]) => string[];
   onJumpToConfig: () => void;
 }
 
@@ -100,6 +106,7 @@ export function PromptActionSheet({
   onClose,
   onEnqueueImage,
   onQuickAddReplaceRule,
+  onApplyCharacterUpdates,
   onJumpToConfig,
 }: PromptActionSheetProps) {
   const [presetId, setPresetId] = useState(defaultPresetId);
@@ -120,61 +127,7 @@ export function PromptActionSheet({
   const [readyTargetKey, setReadyTargetKey] = useState<string | null>(null);
   const [llmLoading, setLlmLoading] = useState(false);
   const [error, setError] = useState('');
-  const [auditConfig, setAuditConfig] = useState<AuditFilterConfig>(() => loadAuditFilterConfig());
-  const [auditSummary, setAuditSummary] = useState('');
-  const [auditPreview, setAuditPreview] = useState('');
-  const [auditRuleAction, setAuditRuleAction] = useState<AuditRuleAction>(() => loadAuditFilterConfig().rules[0]?.action || 'block');
-  const [auditRulesText, setAuditRulesText] = useState(() => loadAuditFilterConfig().rules.map((rule) => rule.pattern).join('\n'));
-  const [auditPasteOpen, setAuditPasteOpen] = useState(false);
-  const [auditPasteText, setAuditPasteText] = useState('');
   const autoExtractKeyRef = useRef<string | null>(null);
-
-  const updateAuditLexicon = (
-    key: keyof AuditFilterConfig['lexicon'],
-    patch: { enabled?: boolean; action?: AuditRuleAction; terms?: string[] }
-  ) => {
-    const current = auditConfig.lexicon;
-    const lexicon = {
-      age: key === 'age' ? { ...current.age, ...patch } : current.age,
-      school: key === 'school' ? { ...current.school, ...patch } : current.school,
-      occupation: key === 'occupation' ? { ...current.occupation, ...patch } : current.occupation,
-      sensitive: key === 'sensitive' ? { ...current.sensitive, ...patch } : current.sensitive,
-    };
-    const next = { ...auditConfig, lexicon };
-    setAuditConfig(next);
-    saveAuditFilterConfig(next);
-  };
-
-  const applyAuditLexiconPreset = (preset: 'light' | 'standard' | 'strict') => {
-    const current = auditConfig.lexicon;
-    const next = {
-      ...auditConfig,
-      lexicon: {
-        age: { ...current.age, enabled: true, action: 'block' as const },
-        school: { ...current.school, enabled: true, action: preset === 'strict' ? 'block' as const : 'flag' as const },
-        occupation: { ...current.occupation, enabled: true, action: 'flag' as const },
-        sensitive: { ...current.sensitive, enabled: true, action: preset === 'light' ? 'flag' as const : 'block' as const },
-      },
-    };
-    setAuditConfig(next);
-    saveAuditFilterConfig(next);
-  };
-
-  useEffect(() => {
-    if (!target) return;
-    const latest = loadAuditFilterConfig();
-    setAuditConfig(latest);
-    setAuditRulesText(latest.rules.map((rule) => rule.pattern).join('\n'));
-    setAuditRuleAction(latest.rules[0]?.action || 'block');
-  }, [target]);
-
-  const hasAdvancedAuditRules = useMemo(() => {
-    if (auditConfig.rules.length === 0) return false;
-    const firstAction = auditConfig.rules[0].action;
-    return auditConfig.rules.some(
-      (r) => r.kind === 'regex' || !r.enabled || r.action !== firstAction || (r.name && r.name !== r.pattern)
-    );
-  }, [auditConfig.rules]);
 
   const availableCharacters = useMemo(() => {
     if (!target) return [];
@@ -327,19 +280,24 @@ export function PromptActionSheet({
       scheme: activeScheme,
     });
     const wish = userWish.trim();
-    if (!wish) return base;
+    const syncGuide = buildCharacterSyncInstruction(availableCharacters, promptMode);
     return [
       ...base,
       {
         role: 'system' as const,
         content: [
-          '【最高优先级画面指令｜用户明确指定】',
-          '用户希望本张画面重点呈现以下内容，其权重高于前文预设的默认选景、构图与氛围倾向；请在不偏离既定 JSON 输出结构的前提下，优先围绕用户要求安排镜头、景别、站位、动作、表情与光影细节：',
-          wish,
+          '场景提取要求：请直接围绕【目标正文】提炼英文绘图提示词（上下文仅用于确认人称指代与角色外观连续性）。',
+          ...(wish
+            ? [
+                '【最高优先级画面指令｜用户明确指定】',
+                wish,
+              ]
+            : []),
+          ...(syncGuide ? [syncGuide] : []),
         ].join('\n'),
       },
     ];
-  }, [activePreset, activeScheme, target, promptMode, rawSelection, contextSnippet, chosenCharacters, userWish]);
+  }, [activePreset, activeScheme, target, promptMode, rawSelection, contextSnippet, chosenCharacters, availableCharacters, userWish]);
 
   const enqueueNow = useCallback(
     (
@@ -465,14 +423,14 @@ export function PromptActionSheet({
       return;
     }
     setLlmLoading(true);
-    const filteredRequest = prepareReaderPromptMessages(compiledMessages, auditConfig);
+    const filteredRequest = prepareReaderPromptMessages(compiledMessages, loadAuditFilterConfig());
     const runStart = createRunRecord(loadRunHistory(), {
       kind: 'illustration-prompt', bookId: target?.book.id, chapterId: target?.chapter.id,
       model: openaiConfig.model, endpoint: openaiConfig.baseUrl, inputPreview: rawSelection,
     });
     saveRunHistory(runStart.history);
     try {
-      setAuditSummary(filteredRequest.summary);
+      let rawOutput = '';
       let parsed = parseLlmPromptOutput('', stripTags);
       let lastErr = '';
       for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -497,7 +455,8 @@ export function PromptActionSheet({
           if (attempt === 0 && (res.status >= 500 || lastErr.includes('空'))) continue;
           throw new Error(lastErr);
         }
-        parsed = parseLlmPromptOutput(filteredRequest.restoreText(data.content || ''), stripTags);
+        rawOutput = filteredRequest.restoreText(data.content || '');
+        parsed = parseLlmPromptOutput(rawOutput, stripTags);
         if (parsed.rejectedReason) {
           throw new Error(parsed.rejectedReason);
         }
@@ -507,6 +466,61 @@ export function PromptActionSheet({
       if (!parsed.positive) {
         throw new Error(lastErr || '模型返回为空（空回），请重试或切换模型');
       }
+
+      // Sync character appearance cards & continuity memory when LLM returns character updates
+      if (target && rawOutput) {
+        const charDrafts = parseCharacterUpdatesFromRaw(rawOutput, availableCharacters);
+        if (charDrafts.length > 0) {
+          const syncedCharIds = onApplyCharacterUpdates
+            ? onApplyCharacterUpdates(target.book.id, charDrafts)
+            : [];
+          if (syncedCharIds.length > 0) {
+            setSelectedCharIds((prev) => Array.from(new Set([...prev, ...syncedCharIds])));
+          }
+          let nextMemory = await loadCharacterMemory();
+          charDrafts.forEach((draft, index) => {
+            const name = draft.name.trim().toLowerCase();
+            const matched = availableCharacters.find(
+              (c) =>
+                c.id === draft.matchedExistingId ||
+                c.name.trim().toLowerCase() === name ||
+                c.aliases.some((alias) => alias.trim().toLowerCase() === name)
+            );
+            const character: CharacterCard = matched || {
+              id:
+                draft.matchedExistingId ||
+                syncedCharIds[index] ||
+                `memory-character-${target.book.id}-${index}`,
+              name: draft.name,
+              aliases: draft.aliases,
+              appearanceTags: draft.appearanceTags,
+              bookId: target.book.id,
+              note: draft.note,
+            };
+            nextMemory = upsertCharacterMemory(nextMemory, {
+              bookId: target.book.id,
+              character,
+              chapterId: target.chapter.id,
+              chapterIndex: target.chapter.index,
+              source: 'extraction',
+              changes: {
+                appearance: draft.appearanceTags,
+                ...(draft.gender ? { gender: draft.gender } : {}),
+                ...(draft.personality ? { personality: draft.personality } : {}),
+                ...(draft.history
+                  ? { history: draft.history }
+                  : draft.note
+                    ? { history: draft.note }
+                    : {}),
+                ...(draft.status ? { status: draft.status } : {}),
+              },
+              summary: '从改词/重写提取更新角色设定',
+            });
+          });
+          await saveCharacterMemory(nextMemory);
+        }
+      }
+
       const bookId = target?.book.id || '__global__';
       const cleanedPositive = applyOutputReplaceRules(parsed.positive, replaceRules, bookId);
       const cleanedNegative = applyOutputReplaceRules(parsed.negative, replaceRules, bookId);
@@ -568,6 +582,7 @@ export function PromptActionSheet({
     }
   }, [
     openaiConfig.baseUrl,
+    openaiConfig.protocol,
     openaiConfig.apiKey,
     openaiConfig.model,
     openaiConfig.temperature,
@@ -575,13 +590,13 @@ export function PromptActionSheet({
     openaiConfig.reasoningEffort,
     openaiConfig.jsonMode,
     compiledMessages,
-    auditConfig,
     activeScheme,
     aspectOverride,
     replaceRules,
     stripTags,
-    target?.book.id,
-    target?.chapter.id,
+    target,
+    availableCharacters,
+    onApplyCharacterUpdates,
     rawSelection,
     chosenCharacters,
     promptMode,
@@ -646,12 +661,6 @@ export function PromptActionSheet({
   }, [target, targetKey, readyTargetKey, handleExtractPrompt]);
 
   if (!target) return null;
-
-  const toggleCharacter = (id: string) => {
-    setSelectedCharIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
-  };
 
   return (
     <div
@@ -750,456 +759,21 @@ export function PromptActionSheet({
             </p>
           )}
 
-          {/* Selectors grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <label className="block">
-              <span className="text-xs text-[var(--text-muted)] block mb-1">LLM 提示词预设</span>
-              <select
-                value={presetId}
-                onChange={(e) => setPresetId(e.target.value)}
-                className="w-full h-11 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm focus:outline-none focus:border-[var(--accent)]"
-              >
-                {presets.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="block">
-              <span className="text-xs text-[var(--text-muted)] block mb-1">画风方案</span>
-              <select
-                value={schemeId}
-                onChange={(e) => {
-                  setSchemeId(e.target.value);
-                  const found = schemes.find((s) => s.id === e.target.value);
-                  if (found?.endpointId) setEndpointId(found.endpointId);
-                  if (found) {
-                    setNegativePrompt(found.negativePrompt);
-                    setPromptMode(
-                      found.preferredPromptMode ||
-                        (isNaturalLanguageModel(found.model) ? 'natural' : openaiConfig.promptMode)
-                    );
-                  }
-                }}
-                className="w-full h-11 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm focus:outline-none focus:border-[var(--accent)]"
-              >
-                {schemes.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="block">
-              <span className="text-xs text-[var(--text-muted)] block mb-1">生图接入点</span>
-              <select
-                value={endpointId}
-                onChange={(e) => setEndpointId(e.target.value)}
-                className="w-full h-11 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm focus:outline-none focus:border-[var(--accent)]"
-              >
-                {endpoints.map((ep) => (
-                  <option key={ep.id} value={ep.id}>
-                    {ep.name} (并发 {ep.concurrency})
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-
-          {/* Prompt mode & aspect */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="inline-flex p-1 rounded-lg bg-[var(--bg-subtle)]">
-              <button
-                type="button"
-                onClick={() => setPromptMode('tags')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                  promptMode === 'tags'
-                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
-                    : 'text-[var(--text-secondary)]'
-                }`}
-              >
-                Tag 标签模式
-              </button>
-              <button
-                type="button"
-                onClick={() => setPromptMode('natural')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                  promptMode === 'natural'
-                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
-                    : 'text-[var(--text-secondary)]'
-                }`}
-              >
-                自然语言模式
-              </button>
-            </div>
-
-            <div className="inline-flex items-center gap-2">
-              <select
-                value={aspectOverride}
-                onChange={(e) => setAspectOverride(e.target.value as AspectPreset | 'scheme')}
-                className="h-9 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
-              >
-                <option value="scheme">跟随方案画幅</option>
-                <option value="portrait">竖屏 832×1216</option>
-                <option value="landscape">横屏 1216×832</option>
-                <option value="square">方图 1024×1024</option>
-              </select>
-              <input
-                type="text"
-                inputMode="numeric"
-                value={seedInput}
-                onChange={(e) => setSeedInput(e.target.value.replace(/[^0-9]/g, ''))}
-                placeholder="随机 Seed"
-                className="w-28 h-9 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular"
-              />
-              {seedInput && (
-                <button
-                  type="button"
-                  onClick={() => setSeedInput('')}
-                  className="h-9 px-2 rounded-lg border border-[var(--border-hairline)] text-[11px] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)] whitespace-nowrap"
-                >
-                  随机
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Character matching toggles */}
-          {availableCharacters.length > 0 && (
-            <div>
-              <span className="text-xs text-[var(--text-muted)] block mb-1.5">
-                注入角色外观卡（自动匹配本段提到的角色）
-              </span>
-              <div className="flex flex-wrap gap-2">
-                {availableCharacters.map((char) => {
-                  const active = selectedCharIds.includes(char.id);
-                  return (
-                    <button
-                      key={char.id}
-                      type="button"
-                      onClick={() => toggleCharacter(char.id)}
-                      className={`min-h-[36px] px-3 text-xs font-medium rounded-lg border transition-colors ${
-                        active
-                          ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
-                          : 'bg-[var(--bg-canvas)] border-[var(--border-hairline)] text-[var(--text-secondary)]'
-                      }`}
-                    >
-                      {char.name}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 space-y-2">
-            <div className="flex items-center justify-between gap-3">
-              <label className="flex items-center gap-2 text-xs font-medium">
-                <input
-                  type="checkbox"
-                  checked={auditConfig.enabled}
-                  onChange={(e) => {
-                    const next = { ...auditConfig, enabled: e.target.checked };
-                    setAuditConfig(next);
-                    saveAuditFilterConfig(next);
-                  }}
-                />
-                提示词审核与隐私过滤器
-              </label>
-              <span className="text-[10px] text-[var(--text-muted)]">仅处理发给提炼模型的消息副本</span>
-            </div>
-            <div className="flex flex-wrap gap-3 text-xs text-[var(--text-secondary)]">
-              {([
-                ['email', '邮箱'],
-                ['phone', '电话号码'],
-                ['apiKey', 'API Key'],
-              ] as const).map(([key, label]) => (
-                <label key={key} className="flex items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={auditConfig.privacy[key]}
-                    disabled={!auditConfig.enabled}
-                    onChange={(e) => {
-                      const next = { ...auditConfig, privacy: { ...auditConfig.privacy, [key]: e.target.checked } };
-                      setAuditConfig(next);
-                      saveAuditFilterConfig(next);
-                    }}
-                  />
-                  {label}
-                </label>
+          {/* Preset selector only — keep rewrite/raw-redraw focused on source text and prompt editing */}
+          <label className="block">
+            <span className="text-xs text-[var(--text-muted)] block mb-1">LLM 提示词预设</span>
+            <select
+              value={presetId}
+              onChange={(e) => setPresetId(e.target.value)}
+              className="w-full h-11 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm focus:outline-none focus:border-[var(--accent)]"
+            >
+              {presets.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
               ))}
-            </div>
-            <div className="flex flex-wrap gap-3 text-xs text-[var(--text-secondary)]">
-              {([
-                ['json', 'JSON'], ['xml', 'XML'], ['yaml', 'YAML'], ['keyValue', 'KV'],
-              ] as const).map(([key, label]) => (
-                <label key={key} className="flex items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={auditConfig.structure[key]}
-                    disabled={!auditConfig.enabled}
-                    onChange={(e) => {
-                      const next = { ...auditConfig, structure: { ...auditConfig.structure, [key]: e.target.checked } };
-                      setAuditConfig(next);
-                      saveAuditFilterConfig(next);
-                    }}
-                  />
-                  {label} 结构过滤
-                </label>
-              ))}
-            </div>
-            <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2.5 space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="text-xs font-medium">内容词库与年龄代理</div>
-                <div className="flex flex-wrap gap-1">
-                  {([
-                    ['lexicon', '分类词库'],
-                    ['proxy', '双向代理'],
-                    ['both', '叠加'],
-                  ] as Array<[ContentFilterMode, string]>).map(([modeId, label]) => (
-                    <button
-                      key={modeId}
-                      type="button"
-                      disabled={!auditConfig.enabled}
-                      onClick={() => {
-                        const next = { ...auditConfig, contentFilterMode: modeId };
-                        setAuditConfig(next);
-                        saveAuditFilterConfig(next);
-                      }}
-                      className={`rounded-md border px-2 py-0.5 text-[10px] font-medium disabled:opacity-50 ${
-                        auditConfig.contentFilterMode === modeId
-                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                          : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]'
-                      }`}
-                    >{label}</button>
-                  ))}
-                </div>
-              </div>
-              <p className="text-[10px] leading-relaxed text-[var(--text-muted)]">
-                {auditConfig.contentFilterMode === 'lexicon'
-                  ? '仅使用下方 4 类词表与年龄阈值（标记不改写，屏蔽/替换/删除仅作用于消息副本），适合英文绘图提示词。'
-                  : auditConfig.contentFilterMode === 'proxy'
-                    ? '仅使用原版双向代理（17岁→19岁等代称，收到回复后尝试还原中文）；下方分类词库暂不重复执行。'
-                    : '先执行双向代理替换，再执行下方分类词库。'}
-              </p>
-              <div className={`space-y-2 ${auditConfig.contentFilterMode === 'proxy' ? 'opacity-55' : ''}`}>
-              <div className="flex flex-wrap gap-1.5">
-                <button type="button" disabled={!auditConfig.enabled || auditConfig.contentFilterMode === 'proxy'} onClick={() => applyAuditLexiconPreset('light')} className="rounded-md border border-[var(--border-hairline)] px-2 py-1 text-[10px] disabled:opacity-50">轻度</button>
-                <button type="button" disabled={!auditConfig.enabled || auditConfig.contentFilterMode === 'proxy'} onClick={() => applyAuditLexiconPreset('standard')} className="rounded-md border border-[var(--border-hairline)] px-2 py-1 text-[10px] disabled:opacity-50">标准</button>
-                <button type="button" disabled={!auditConfig.enabled || auditConfig.contentFilterMode === 'proxy'} onClick={() => applyAuditLexiconPreset('strict')} className="rounded-md border border-[var(--border-hairline)] px-2 py-1 text-[10px] disabled:opacity-50">严格</button>
-              </div>
-              {([
-                ['age', '年龄', auditConfig.lexicon.age],
-                ['school', '校园', auditConfig.lexicon.school],
-                ['occupation', '职业', auditConfig.lexicon.occupation],
-                ['sensitive', '敏感词', auditConfig.lexicon.sensitive],
-              ] as const).map(([key, label, setting]) => (
-                <div key={key} className="flex flex-wrap items-center gap-2 text-xs">
-                  <label className="flex min-w-16 items-center gap-1.5">
-                    <input
-                      type="checkbox"
-                      checked={setting.enabled}
-                      disabled={!auditConfig.enabled}
-                      onChange={(e) => {
-                        updateAuditLexicon(key, { enabled: e.target.checked });
-                      }}
-                    />
-                    {label}
-                  </label>
-                  <select
-                    value={setting.action}
-                    disabled={!auditConfig.enabled || !setting.enabled}
-                    onChange={(e) => {
-                      updateAuditLexicon(key, { action: e.target.value as AuditRuleAction });
-                    }}
-                    className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 py-1"
-                  >
-                    <option value="flag">仅标记</option>
-                    <option value="block">屏蔽命中词</option>
-                    <option value="mask">替换命中词</option>
-                    <option value="remove">删除命中词</option>
-                  </select>
-                  {key === 'age' && (
-                    <label className="flex items-center gap-1 text-[var(--text-secondary)]">
-                      年龄阈值
-                      <input
-                        type="number"
-                        min={1}
-                        max={99}
-                        value={auditConfig.lexicon.age.threshold}
-                        disabled={!auditConfig.enabled || !setting.enabled}
-                        onChange={(e) => {
-                          const threshold = Math.max(1, Math.min(99, Number(e.target.value) || 18));
-                          const next = {
-                            ...auditConfig,
-                            lexicon: {
-                              ...auditConfig.lexicon,
-                              age: { ...auditConfig.lexicon.age, threshold },
-                            },
-                          };
-                          setAuditConfig(next);
-                          saveAuditFilterConfig(next);
-                        }}
-                        className="w-14 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-1.5 py-1"
-                      />
-                    </label>
-                  )}
-                  <textarea
-                    rows={2}
-                    value={setting.terms.join('\n')}
-                    disabled={!auditConfig.enabled || !setting.enabled}
-                    onChange={(e) => {
-                      updateAuditLexicon(
-                        key,
-                        { terms: e.target.value.split('\n').map((term) => term.trim()).filter(Boolean) }
-                      );
-                    }}
-                    placeholder={`每行一个${label}词条，可直接编辑词表`}
-                    className="w-full rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 text-[11px]"
-                  />
-                </div>
-              ))}
-              </div>
-            </div>
-            {hasAdvancedAuditRules ? (
-              <p className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-2 text-[11px] text-[var(--text-secondary)] leading-relaxed">
-                当前含 {auditConfig.rules.length} 条逐条/正则规则，为避免覆盖单条设置，请前往「配置 → 审核过滤」进行细项管理。
-              </p>
-            ) : (
-              <>
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="text-[var(--text-secondary)]">规则动作</span>
-                  <select
-                    value={auditRuleAction}
-                    disabled={!auditConfig.enabled}
-                    onChange={(e) => {
-                      const action = e.target.value as AuditRuleAction;
-                      setAuditRuleAction(action);
-                      const rules = auditRulesText.split('\n').map((pattern) => pattern.trim()).filter(Boolean).map((pattern, index) => ({
-                        id: `custom-${index}-${pattern}`, name: pattern, pattern,
-                        kind: 'literal' as const, action, enabled: true, category: 'custom',
-                      }));
-                      const next = { ...auditConfig, rules };
-                      setAuditConfig(next);
-                      saveAuditFilterConfig(next);
-                    }}
-                    className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-1"
-                  >
-                    <option value="flag">仅标记</option>
-                    <option value="block">屏蔽</option>
-                    <option value="mask">替换</option>
-                    <option value="remove">删除</option>
-                  </select>
-                </div>
-                <label className="block space-y-1">
-                  <span className="text-xs text-[var(--text-secondary)]">自定义屏蔽词（每行一条，按普通文本匹配）</span>
-                  <textarea
-                    rows={3}
-                    value={auditRulesText}
-                    disabled={!auditConfig.enabled}
-                    onChange={(e) => {
-                      const value = e.target.value;
-                      setAuditRulesText(value);
-                      const rules = value.split('\n').map((pattern) => pattern.trim()).filter(Boolean).map((pattern, index) => ({
-                        id: `custom-${index}-${pattern}`,
-                        name: pattern,
-                        pattern,
-                        kind: 'literal' as const,
-                        action: auditRuleAction,
-                        enabled: true,
-                      }));
-                      const next = { ...auditConfig, rules };
-                      setAuditConfig(next);
-                      saveAuditFilterConfig(next);
-                    }}
-                    placeholder={'每行一个词或短语\n例如：私人邮箱地址'}
-                    className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2 text-xs"
-                  />
-                </label>
-              </>
-            )}
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                disabled={!auditConfig.enabled}
-                onClick={() => {
-                  const preview = prepareReaderPromptMessages(compiledMessages, auditConfig, { preview: true });
-                  setAuditSummary(preview.summary);
-                  setAuditPreview(preview.messages.map((message) => {
-                    const body = typeof message.content === 'string'
-                      ? message.content
-                      : JSON.stringify(message.content, null, 2);
-                    return `[${message.role}]\n${body || ''}`;
-                  }).join('\n\n'));
-                }}
-                className="rounded-md border border-[var(--border-hairline)] px-2 py-1 text-xs"
-              >预览过滤结果</button>
-              <button
-                type="button"
-                disabled={!auditConfig.enabled}
-                onClick={() => setAuditPasteOpen((prev) => !prev)}
-                className="rounded-md border border-[var(--border-hairline)] px-2 py-1 text-xs"
-              >导入配置 JSON</button>
-              <button
-                type="button"
-                onClick={() => {
-                  void navigator.clipboard?.writeText(serializeAuditFilterConfig(auditConfig))
-                    .then(() => setAuditSummary('配置 JSON 已复制'))
-                    .catch(() => setAuditSummary('复制失败，请检查浏览器剪贴板权限'));
-                }}
-                className="rounded-md border border-[var(--border-hairline)] px-2 py-1 text-xs"
-              >复制配置 JSON</button>
-            </div>
-            {auditPasteOpen && (
-              <div className="space-y-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2.5">
-                <textarea
-                  rows={3}
-                  value={auditPasteText}
-                  onChange={(e) => setAuditPasteText(e.target.value)}
-                  placeholder="粘贴审核过滤器 JSON 配置..."
-                  className="w-full rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 text-xs font-mono-tabular"
-                />
-                <div className="flex items-center justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuditPasteOpen(false);
-                      setAuditPasteText('');
-                    }}
-                    className="rounded-md border border-[var(--border-hairline)] px-2 py-1 text-xs text-[var(--text-secondary)]"
-                  >取消</button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      try {
-                        const next = parseAuditFilterConfig(auditPasteText);
-                        setAuditConfig(next);
-                        setAuditRulesText(next.rules.map((rule) => rule.pattern).join('\n'));
-                        setAuditRuleAction(next.rules[0]?.action || 'block');
-                        saveAuditFilterConfig(next);
-                        setAuditPasteOpen(false);
-                        setAuditPasteText('');
-                        setAuditSummary('配置导入成功');
-                      } catch (err) {
-                        setAuditSummary(err instanceof Error ? err.message : '配置导入失败');
-                      }
-                    }}
-                    className="rounded-md bg-[var(--accent)] px-2.5 py-1 text-xs font-medium text-white"
-                  >确认导入</button>
-                </div>
-              </div>
-            )}
-            <p className="text-[10px] leading-relaxed text-[var(--text-muted)]">
-              完整逐条规则、正则、占位符与测试台可在「配置 → 审核过滤」中管理。仅处理消息副本，不改动书籍原文；隐私值不会自动恢复到模型输出。
-            </p>
-            {auditSummary && <p className="text-[10px] text-[var(--text-secondary)]">{auditSummary}</p>}
-            {auditPreview && (
-              <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 text-[10px] leading-relaxed">{auditPreview}</pre>
-            )}
-          </div>
+            </select>
+          </label>
 
           {/* LLM Extract / Direct-Raw buttons + Preview toggle */}
           <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -1300,7 +874,7 @@ export function PromptActionSheet({
               />
             </label>
 
-            {(charCaptions.length > 0 || (activeScheme && isV4PlusModel(activeScheme.model))) && (
+            {charCaptions.length > 0 && (
               <div className="p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <div>

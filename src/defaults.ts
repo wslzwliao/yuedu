@@ -28,6 +28,7 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   autoGenPageInterval: 5,
   autoGenPageLead: 2,
   autoGenCustomFocus: '',
+  autoGenUseAiPrompt: false,
   bgImageDataUrl: '',
   bgImageOpacity: 0.72,
   bgImageTextTone: 'auto',
