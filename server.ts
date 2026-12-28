@@ -2507,12 +2507,9 @@ let managedLocalAiState: ManagedLocalAiState = 'stopped';
 const getManagedLocalAiState = (): ManagedLocalAiState => managedLocalAiState;
 let managedLocalAiModelPath = '';
 let managedLocalAiPort = 8080;
-let managedLocalAiGpuLayers = 0;
 let managedLocalAiThreads = 0;
 let managedLocalAiContextSize = 2048;
-let managedLocalAiVulkanCompat = false;
 let managedLocalAiLastError = '';
-let cachedGpuDetect: { key: string; devices: string[] } | null = null;
 
 function getLocalAiModelDir(): string {
   const configured = (process.env.LOCAL_AI_MODEL_DIR || '').trim();
@@ -2608,49 +2605,6 @@ function listLocalGgufModels(modelDir: string): Array<{ name: string; path: stri
   }
 }
 
-async function detectLlamaGpuDevices(binaryPath: string): Promise<string[]> {
-  if (!binaryPath) return [];
-  let cacheKey = binaryPath;
-  try {
-    const stat = fs.statSync(binaryPath);
-    cacheKey = `${binaryPath}:${stat.size}:${stat.mtimeMs}`;
-  } catch {
-    return [];
-  }
-  if (cachedGpuDetect && cachedGpuDetect.key === cacheKey) {
-    return cachedGpuDetect.devices;
-  }
-  try {
-    const { stdout, stderr } = await runFixedCommand(binaryPath, ['--list-devices'], 4000);
-    const combined = `${stdout}\n${stderr}`;
-    const devices: string[] = [];
-    let inSection = false;
-    for (const rawLine of combined.split(/\r?\n/)) {
-      const line = rawLine.trim();
-      if (!line) continue;
-      if (/^Available devices:/i.test(line)) {
-        inSection = true;
-        const tail = line.replace(/^Available devices:\s*/i, '').trim();
-        if (tail && !/^\(none\)$/i.test(tail) && !/^CPU\b/i.test(tail)) {
-          devices.push(tail);
-        }
-        continue;
-      }
-      if (!inSection) continue;
-      if (/^\(none\)$/i.test(line)) continue;
-      if (/^(CPU\d*\b|error|usage|warning)/i.test(line)) continue;
-      if (/vulkan|cuda|metal|opencl|rocm|hip|sycl|gpu|adreno|mali|nvidia|radeon|apple/i.test(line)) {
-        devices.push(line);
-      }
-    }
-    cachedGpuDetect = { key: cacheKey, devices };
-    return devices;
-  } catch {
-    cachedGpuDetect = { key: cacheKey, devices: [] };
-    return [];
-  }
-}
-
 async function probeLocalAiHealth(port: number): Promise<boolean> {
   try {
     const controller = new AbortController();
@@ -2714,7 +2668,6 @@ app.get('/api/system/local-ai/status', async (req: Request, res: Response) => {
   const modelDir = getLocalAiModelDir();
   const binaryPath = await resolveLlamaServerBinary();
   const models = listLocalGgufModels(modelDir);
-  const gpuDevices = binaryPath ? await detectLlamaGpuDevices(binaryPath) : [];
   if (managedLocalAiProc && managedLocalAiState === 'starting') {
     const healthy = await probeLocalAiHealth(managedLocalAiPort);
     if (healthy) managedLocalAiState = 'running';
@@ -2725,16 +2678,12 @@ app.get('/api/system/local-ai/status', async (req: Request, res: Response) => {
     binaryPath: binaryPath || undefined,
     modelDir,
     models,
-    gpuSupported: gpuDevices.length > 0,
-    gpuDevices,
     running: Boolean(managedLocalAiProc) && (managedLocalAiState === 'running' || managedLocalAiState === 'starting'),
     state: managedLocalAiState,
     activeModel: managedLocalAiModelPath ? path.basename(managedLocalAiModelPath) : undefined,
     activePort: managedLocalAiProc ? managedLocalAiPort : undefined,
-    activeGpuLayers: managedLocalAiProc ? managedLocalAiGpuLayers : undefined,
     activeThreads: managedLocalAiProc ? managedLocalAiThreads : undefined,
     activeContextSize: managedLocalAiProc ? managedLocalAiContextSize : undefined,
-    activeVulkanCompat: managedLocalAiProc ? managedLocalAiVulkanCompat : undefined,
     lastError: managedLocalAiLastError || undefined,
   });
 });
@@ -2772,27 +2721,19 @@ app.post('/api/system/local-ai/start', async (req: Request, res: Response) => {
 
   const portNum = Number(req.body?.port ?? 8080);
   const port = Number.isInteger(portNum) && portNum >= 1024 && portNum <= 65535 ? portNum : 8080;
-  const ctxNum = Number(req.body?.contextSize ?? 4096);
-  const contextSize = Number.isInteger(ctxNum) && ctxNum >= 512 && ctxNum <= 32768 ? ctxNum : 4096;
-  const rawGpuLayers = Number(req.body?.gpuLayers ?? 0);
-  const gpuLayers = Number.isFinite(rawGpuLayers)
-    ? Math.max(0, Math.min(999, Math.trunc(rawGpuLayers)))
-    : 0;
+  const ctxNum = Number(req.body?.contextSize ?? 2048);
+  const contextSize = Number.isInteger(ctxNum) && ctxNum >= 512 && ctxNum <= 32768 ? ctxNum : 2048;
   const rawThreads = Number(req.body?.threads ?? 0);
   const threads = Number.isFinite(rawThreads)
     ? Math.max(0, Math.min(32, Math.trunc(rawThreads)))
     : 0;
-  const vulkanCompatMode = Boolean(req.body?.vulkanCompatMode);
-  const gpuDevices = await detectLlamaGpuDevices(binaryPath);
 
   if (managedLocalAiProc) {
     if (
       managedLocalAiModelPath === resolvedModelPath &&
       managedLocalAiPort === port &&
-      managedLocalAiGpuLayers === gpuLayers &&
       managedLocalAiThreads === threads &&
-      managedLocalAiContextSize === contextSize &&
-      managedLocalAiVulkanCompat === vulkanCompatMode
+      managedLocalAiContextSize === contextSize
     ) {
       const healthy = await probeLocalAiHealth(port);
       if (healthy) managedLocalAiState = 'running';
@@ -2801,12 +2742,8 @@ app.post('/api/system/local-ai/start', async (req: Request, res: Response) => {
         state: managedLocalAiState,
         activeModel: path.basename(resolvedModelPath),
         activePort: port,
-        activeGpuLayers: managedLocalAiGpuLayers,
         activeThreads: managedLocalAiThreads,
         activeContextSize: managedLocalAiContextSize,
-        activeVulkanCompat: managedLocalAiVulkanCompat,
-        gpuSupported: gpuDevices.length > 0,
-        gpuDevices,
         baseUrl: `http://127.0.0.1:${port}/v1`,
       });
       return;
@@ -2817,10 +2754,8 @@ app.post('/api/system/local-ai/start', async (req: Request, res: Response) => {
   managedLocalAiState = 'starting';
   managedLocalAiModelPath = resolvedModelPath;
   managedLocalAiPort = port;
-  managedLocalAiGpuLayers = gpuLayers;
   managedLocalAiThreads = threads;
   managedLocalAiContextSize = contextSize;
-  managedLocalAiVulkanCompat = vulkanCompatMode;
   managedLocalAiLastError = '';
 
   const llamaArgs = [
@@ -2828,32 +2763,15 @@ app.post('/api/system/local-ai/start', async (req: Request, res: Response) => {
     '--host', '127.0.0.1',
     '--port', String(port),
     '-c', String(contextSize),
+    '-ngl', '0',
+    '--device', 'none',
   ];
-  llamaArgs.push('-ngl', String(gpuLayers));
-  if (gpuLayers === 0 && gpuDevices.length > 0) {
-    llamaArgs.push('--device', 'none');
-  }
   if (threads > 0) llamaArgs.push('-t', String(threads));
-
-  const spawnEnv: NodeJS.ProcessEnv = vulkanCompatMode && gpuLayers > 0
-    ? {
-        ...process.env,
-        GGML_VK_DISABLE_COOPMAT: '1',
-        GGML_VK_DISABLE_COOPMAT2: '1',
-        GGML_VK_DISABLE_F16: '1',
-        GGML_VK_DISABLE_BFLOAT16: '1',
-        GGML_VK_DISABLE_INTEGER_DOT_PRODUCT: '1',
-        GGML_VK_DISABLE_MMVQ: '1',
-        GGML_VK_DISABLE_FUSION: '1',
-        GGML_VK_DISABLE_ASYNC: '1',
-      }
-    : process.env;
 
   const proc = spawn(binaryPath, llamaArgs, {
     shell: false,
     stdio: ['ignore', 'ignore', 'pipe'],
     windowsHide: true,
-    env: spawnEnv,
   });
   managedLocalAiProc = proc;
 
@@ -2912,12 +2830,8 @@ app.post('/api/system/local-ai/start', async (req: Request, res: Response) => {
     state: finalState,
     activeModel: path.basename(resolvedModelPath),
     activePort: port,
-    activeGpuLayers: managedLocalAiGpuLayers,
     activeThreads: managedLocalAiThreads,
     activeContextSize: managedLocalAiContextSize,
-    activeVulkanCompat: managedLocalAiVulkanCompat,
-    gpuSupported: gpuDevices.length > 0,
-    gpuDevices,
     baseUrl: `http://127.0.0.1:${port}/v1`,
   });
 });

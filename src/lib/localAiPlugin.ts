@@ -13,9 +13,7 @@ export interface LocalAiSettings {
   autoStartLocalServer?: boolean;
   managedModelPath?: string;
   managedPort?: number;
-  gpuLayers?: number;
   threads?: number;
-  vulkanCompatMode?: boolean;
   managedContextSize?: number;
   disableThinking?: boolean;
 }
@@ -188,9 +186,7 @@ export const DEFAULT_LOCAL_AI_SETTINGS: LocalAiSettings = {
   model: 'Qwen3-1.7B-abliterated',
   temperature: 0.35,
   maxTokens: 900,
-  gpuLayers: 0,
   threads: 0,
-  vulkanCompatMode: false,
   managedContextSize: 2048,
   disableThinking: true,
 };

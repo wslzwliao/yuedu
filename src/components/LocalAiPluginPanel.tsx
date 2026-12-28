@@ -70,16 +70,12 @@ export function LocalAiPluginPanel() {
     binaryPath?: string;
     modelDir?: string;
     models?: Array<{ name: string; path: string; sizeBytes: number }>;
-    gpuSupported?: boolean;
-    gpuDevices?: string[];
     running?: boolean;
     state?: 'stopped' | 'starting' | 'running' | 'error';
     activeModel?: string;
     activePort?: number;
-    activeGpuLayers?: number;
     activeThreads?: number;
     activeContextSize?: number;
-    activeVulkanCompat?: boolean;
     lastError?: string;
   } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -131,16 +127,14 @@ export function LocalAiPluginPanel() {
       setMessage('请先在模型目录中放入 .gguf 文件并选择要启动的模型');
       return;
     }
-    const gpuLayers = Math.max(0, Math.min(999, Math.trunc(Number(targetSettings.gpuLayers) || 0)));
     const threads = Math.max(0, Math.min(32, Math.trunc(Number(targetSettings.threads) || 0)));
     const contextSize = Number(targetSettings.managedContextSize) === 4096 ? 4096 : 2048;
-    const vulkanCompatMode = Boolean(targetSettings.vulkanCompatMode);
     setServerBusy(true);
     try {
       const res = await fetch('/api/system/local-ai/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ modelPath, port, contextSize, gpuLayers, threads, vulkanCompatMode }),
+        body: JSON.stringify({ modelPath, port, contextSize, threads }),
       });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || '启动本地服务失败');
@@ -150,21 +144,16 @@ export function LocalAiPluginPanel() {
         baseUrl: nextUrl,
         managedModelPath: modelPath,
         managedPort: port,
-        gpuLayers,
         threads,
         managedContextSize: contextSize,
-        vulkanCompatMode,
       };
       setSettings(updated);
       await saveKV('localAiSettings', updated);
       await refreshServerStatus();
-      const accelHint = gpuLayers > 0
-        ? ` · GPU -ngl ${gpuLayers}${vulkanCompatMode ? ' (Vulkan兼容)' : ''}`
-        : ' · 纯 CPU';
       const threadHint = threads > 0 ? ` · ${threads} 线程` : '';
       setMessage(
         data.state === 'running'
-          ? `本地模型服务已启动：${data.activeModel || ''}${accelHint}${threadHint} · -c ${contextSize}`
+          ? `本地模型服务已启动：${data.activeModel || ''} · 纯 CPU${threadHint} · -c ${contextSize}`
           : '本地模型服务正在加载，请稍候…'
       );
     } catch (error) {
@@ -622,52 +611,6 @@ export function LocalAiPluginPanel() {
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 border-t border-[var(--border-hairline)]">
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] text-[var(--text-muted)]">GPU 加速层数（-ngl）</span>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => update({ gpuLayers: 0 })}
-                        className={`px-1.5 py-0.5 rounded text-[10px] border ${
-                          (settings.gpuLayers || 0) === 0
-                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                            : 'border-[var(--border-hairline)] text-[var(--text-muted)]'
-                        }`}
-                      >
-                        纯 CPU
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => update({ gpuLayers: 99 })}
-                        className={`px-1.5 py-0.5 rounded text-[10px] border ${
-                          (settings.gpuLayers || 0) === 99
-                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                            : 'border-[var(--border-hairline)] text-[var(--text-muted)]'
-                        }`}
-                      >
-                        全 GPU (99)
-                      </button>
-                    </div>
-                  </div>
-                  <input
-                    type="number"
-                    min={0}
-                    max={999}
-                    value={settings.gpuLayers ?? 0}
-                    onChange={(e) => {
-                      const n = Math.trunc(Number(e.target.value));
-                      update({ gpuLayers: Number.isFinite(n) ? Math.max(0, Math.min(999, n)) : 0 });
-                    }}
-                    className="w-full h-9 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs font-mono-tabular"
-                  />
-                  <p className="text-[10px] text-[var(--text-muted)] leading-relaxed">
-                    {serverStatus.gpuSupported && serverStatus.gpuDevices?.length
-                      ? `检测到 GPU 设备：${serverStatus.gpuDevices.join(' / ')}`
-                      : '未检测到 GPU 后端（当前 llama-server 为纯 CPU 版，填 >0 仍需重新编译 Vulkan/CUDA/OpenCL）。'}
-                  </p>
-                </div>
-
                 <label className="block space-y-1">
                   <span className="text-[11px] text-[var(--text-muted)]">CPU 线程数（-t，0 为自动）</span>
                   <input
@@ -686,7 +629,7 @@ export function LocalAiPluginPanel() {
                   </span>
                 </label>
 
-                <label className="block space-y-1 sm:col-span-2">
+                <label className="block space-y-1">
                   <span className="text-[11px] text-[var(--text-muted)]">上下文长度（-c）</span>
                   <select
                     value={Number(settings.managedContextSize) === 4096 ? 4096 : 2048}
@@ -711,67 +654,16 @@ export function LocalAiPluginPanel() {
                 </span>
               </label>
 
-              {(serverStatus.gpuSupported || (settings.gpuLayers || 0) > 0 || settings.vulkanCompatMode) && (
-                <label className="flex items-start gap-2 pt-1 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(settings.vulkanCompatMode)}
-                    onChange={(e) => update({ vulkanCompatMode: e.target.checked })}
-                    className="mt-0.5 rounded border-[var(--border-hairline)] accent-[var(--accent)]"
-                  />
-                  <span className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
-                    Vulkan 兼容模式（禁用 CoopMat / FP16 / BF16 / 整数点积 / MMVQ / 算子融合 / 异步传输；Adreno 等手机 GPU 报 <span className="font-mono-tabular">createComputePipeline: ErrorUnknown</span> 时勾选）
-                  </span>
-                </label>
-              )}
-
               {serverStatus.running && (
                 <p className="text-[11px] text-[var(--text-secondary)]">
-                  当前运行参数：{(serverStatus.activeGpuLayers || 0) > 0 ? `GPU -ngl ${serverStatus.activeGpuLayers}${serverStatus.activeVulkanCompat ? '（Vulkan兼容）' : ''}` : '纯 CPU'}
+                  当前运行参数：纯 CPU
                   {(serverStatus.activeThreads || 0) > 0 ? ` · ${serverStatus.activeThreads} 线程` : ' · 自动线程'}
                   {serverStatus.activeContextSize ? ` · -c ${serverStatus.activeContextSize}` : ''}
                 </p>
               )}
 
               {serverStatus.lastError && (
-                <div className="space-y-1.5">
-                  <p className="text-[11px] text-[var(--danger)] break-all">{serverStatus.lastError}</p>
-                  {/createComputePipeline|ErrorUnknown|vk::Device/i.test(serverStatus.lastError) && (
-                    <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-2 space-y-1.5">
-                      <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
-                        检测到手机 GPU（如 Adreno 750）Vulkan 驱动编译计算着色器失败，建议先用兼容模式重试，或直接切回纯 CPU（骁龙 8 Gen 3 跑 1.7B 纯 CPU 也很快）。
-                      </p>
-                      <div className="flex flex-wrap gap-1.5">
-                        {!settings.vulkanCompatMode && (settings.gpuLayers || 0) > 0 && (
-                          <button
-                            type="button"
-                            disabled={serverBusy}
-                            onClick={() => {
-                              const next = { ...settings, vulkanCompatMode: true };
-                              setSettings(next);
-                              void startManagedServer(next);
-                            }}
-                            className="h-7 px-2.5 rounded-md border border-[var(--accent)] text-[var(--accent)] text-[11px] font-medium disabled:opacity-50"
-                          >
-                            兼容模式重试
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          disabled={serverBusy}
-                          onClick={() => {
-                            const next = { ...settings, gpuLayers: 0 };
-                            setSettings(next);
-                            void startManagedServer(next);
-                          }}
-                          className="h-7 px-2.5 rounded-md border border-[var(--border-hairline)] text-[var(--text-secondary)] text-[11px] font-medium disabled:opacity-50"
-                        >
-                          切回纯 CPU 启动
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
+                <p className="text-[11px] text-[var(--danger)] break-all">{serverStatus.lastError}</p>
               )}
 
               <div className="flex flex-wrap gap-2">
@@ -1231,7 +1123,7 @@ export function LocalAiPluginPanel() {
 
       <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 space-y-2">
         <h2 className="text-sm font-semibold">当前接口范围与 Android 说明</h2>
-        <p className="text-xs text-[var(--text-secondary)] leading-relaxed">在本地电脑或 Termux（开启 ALLOW_LOCAL_PROXY=true 并编译好 llama-server）访问时，「导入本地文件」会直接流式导入 GGUF 文件到本机模型目录并绑定；开启“使用本地模型替代云端提示词模型”开关即可自动启动 llama-server（支持 -ngl GPU 卸载与 -t 线程数），关闭即自动停止并切回云端。若在云端预览网址打开，导入只会登记模型信息，无法在浏览器内直接运行 GGUF 权重。</p>
+        <p className="text-xs text-[var(--text-secondary)] leading-relaxed">在本地电脑或 Termux（开启 ALLOW_LOCAL_PROXY=true 并编译好 llama-server）访问时，「导入本地文件」会直接流式导入 GGUF 文件到本机模型目录并绑定；开启“使用本地模型替代云端提示词模型”开关即可自动启动纯 CPU 模式 llama-server（支持 -t 线程数与 -c 上下文长度），关闭即自动停止并切回云端。若在云端预览网址打开，导入只会登记模型信息，无法在浏览器内直接运行 GGUF 权重。</p>
       </section>
     </div>
   );
