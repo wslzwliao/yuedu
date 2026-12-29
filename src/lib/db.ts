@@ -478,7 +478,7 @@ export async function hasChapterGeneratedImage(bookId: string, chapterId: string
 }
 
 
-/** Persist the reviewed TwinTail character transaction and its illustration undo token atomically. */
+/** Persist the reviewed TwinTail character transaction and all affected storyboard images atomically. */
 export async function saveTwinTailCharacterTransaction(
   characters: CharacterCard[],
   memory: CharacterMemoryStore,
