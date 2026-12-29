@@ -71,8 +71,8 @@ export function processWithTwintail(input: ProcessInput, config: TwintailConfig)
   const changes: string[] = [];
   if (config.cleanInternalTails) {
     const cleaned = content
-      .replace(/\\n?\\s*<\\/?(?:tw-postscript|xxs-npc-memo|hallucinated-update-variables)[^>]*>[\\s\\S]*$/i, "")
-      .replace(/\\n?\\s*\\[\\[(?:START|END)_(?:TW_POSTSCRIPT|NPC_MEMO)\\]\\][\\s\\S]*$/i, "")
+      .replace(/\n?\s*<\/?(?:tw-postscript|xxs-npc-memo|hallucinated-update-variables)[^>]*>[\s\S]*$/i, "")
+      .replace(/\n?\s*\[\[(?:START|END)_(?:TW_POSTSCRIPT|NPC_MEMO)\]\][\s\S]*$/i, "")
       .trim();
     if (cleaned !== content) { content = cleaned; changes.push("internal-tail-cleaned"); }
   }
