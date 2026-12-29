@@ -8,7 +8,7 @@ import { twinTailIllustrationRequestHook, parseTwinTailStoryboardOutput, extract
 import { parseLlmPromptOutput } from '../src/lib/promptBuilder';
 import { buildProviderRequest } from '../src/lib/providerProtocols';
 import { buildTwinTailStoryboardTool, prepareTwinTailToolTransportMessages } from '../src/lib/twintailIllustrationAdapter';
-import { buildTwinTailCharacterChangeReview } from '../src/lib/twinTailCharacterChanges';
+import { applyTwinTailCharacterChanges, buildTwinTailCharacterChangeReview, undoTwinTailCharacterChanges } from '../src/lib/twinTailCharacterChanges';
 import { EMPTY_CHARACTER_MEMORY, upsertCharacterMemory, undoLatestCharacterMemoryRevision, setCharacterMemoryLocked } from '../src/lib/characterMemory';
 
 const messages = [
@@ -211,6 +211,98 @@ const blockedUndoWithoutSnapshot = undoLatestCharacterMemoryRevision({
   records: [{ ...lockedMemory.records[0], revisions: [{ ...lockedMemory.records[0].revisions[0], before: undefined }] }],
 }, 'book-memory', memoryCharacter.id);
 assert.equal(blockedUndoWithoutSnapshot.undone, false);
+
+
+// TwinTail character changes are a single confirmed transaction across cards + continuity memory.
+const transactionCards = [
+  { id: 'tx-lina', name: 'Lina', aliases: ['Lin'], appearanceTags: 'old hair', bookId: 'tx-book', note: 'old note' },
+  { id: 'tx-amb-a', name: 'Mira A', aliases: ['Mira'], appearanceTags: 'blue eyes', bookId: 'tx-book' },
+  { id: 'tx-amb-b', name: 'Mira B', aliases: ['Mira'], appearanceTags: 'green eyes', bookId: 'tx-book' },
+  { id: 'tx-foreign', name: 'Foreign', aliases: [], appearanceTags: '1boy', bookId: 'other-book' },
+];
+const transactionItems = buildTwinTailCharacterChangeReview({ characters: [
+  { name: 'Lina', aliases: ['Lin'], appearanceTags: 'silver hair', gender: 'female', personality: 'calm', history: 'new journey', status: 'present', note: 'new note' },
+  { name: 'Mira', appearanceTags: 'long hair' },
+  { name: 'Newcomer', aliases: ['New'], appearanceTags: 'brown hair', gender: 'female' },
+] }, transactionCards, 'tx-book');
+const transactionApplied = applyTwinTailCharacterChanges({
+  items: transactionItems,
+  selections: [
+    { itemIndex: 0, confirmed: true },
+    { itemIndex: 1, confirmed: true, targetCharacterId: 'tx-amb-b' },
+    { itemIndex: 2, confirmed: true, createNew: true, newCharacterId: 'tx-new' },
+  ],
+  existingCharacters: transactionCards,
+  memoryStore: EMPTY_CHARACTER_MEMORY,
+  bookId: 'tx-book',
+  illustrationId: 'tx-illustration',
+});
+assert.equal(transactionApplied.ok, true);
+if (transactionApplied.ok) {
+  assert.equal(transactionApplied.appliedCount, 3);
+  assert.equal(transactionApplied.characters.find((c) => c.id === 'tx-lina')?.appearanceTags, 'silver hair');
+  assert.equal(transactionApplied.characters.find((c) => c.id === 'tx-lina')?.note, 'new note');
+  assert.equal(transactionApplied.characters.find((c) => c.id === 'tx-amb-b')?.appearanceTags, 'long hair');
+  assert.equal(transactionApplied.characters.find((c) => c.id === 'tx-new')?.bookId, 'tx-book');
+  assert.equal(transactionApplied.memoryStore.records.length, 3);
+  assert.equal(transactionApplied.memoryStore.records.find((m) => m.characterId === 'tx-lina')?.personality, 'calm');
+  const transactionUndone = undoTwinTailCharacterChanges({
+    token: transactionApplied.undoToken,
+    characters: transactionApplied.characters,
+    memoryStore: transactionApplied.memoryStore,
+  });
+  assert.equal(transactionUndone.ok, true);
+  if (transactionUndone.ok) {
+    assert.deepEqual(transactionUndone.characters, transactionCards);
+    assert.equal(transactionUndone.memoryStore.records.length, 0);
+  }
+}
+const missingAmbiguousChoice = applyTwinTailCharacterChanges({
+  items: transactionItems,
+  selections: [{ itemIndex: 1, confirmed: true }],
+  existingCharacters: transactionCards,
+  memoryStore: EMPTY_CHARACTER_MEMORY,
+  bookId: 'tx-book',
+  illustrationId: 'tx-illustration',
+});
+assert.equal(missingAmbiguousChoice.ok, false);
+const noExplicitNew = applyTwinTailCharacterChanges({
+  items: transactionItems,
+  selections: [{ itemIndex: 2, confirmed: true, newCharacterId: 'tx-new' }],
+  existingCharacters: transactionCards,
+  memoryStore: EMPTY_CHARACTER_MEMORY,
+  bookId: 'tx-book',
+  illustrationId: 'tx-illustration',
+});
+assert.equal(noExplicitNew.ok, false);
+const foreignTarget = applyTwinTailCharacterChanges({
+  items: transactionItems,
+  selections: [{ itemIndex: 0, confirmed: true, targetCharacterId: 'tx-foreign' }],
+  existingCharacters: transactionCards,
+  memoryStore: EMPTY_CHARACTER_MEMORY,
+  bookId: 'tx-book',
+  illustrationId: 'tx-illustration',
+});
+assert.equal(foreignTarget.ok, false);
+const lockedTransactionMemory = {
+  version: 1 as const,
+  records: [{
+    id: 'locked-tx-memory', bookId: 'tx-book', characterId: 'tx-lina', name: 'Lina', aliases: ['Lin'],
+    gender: 'female', appearance: 'protected hair', personality: 'protected', history: 'protected',
+    status: 'protected', locked: true, lastSeenAt: 1, revisions: [],
+  }],
+};
+const lockedApply = applyTwinTailCharacterChanges({
+  items: transactionItems,
+  selections: [{ itemIndex: 0, confirmed: true }],
+  existingCharacters: transactionCards,
+  memoryStore: lockedTransactionMemory,
+  bookId: 'tx-book',
+  illustrationId: 'tx-illustration',
+});
+assert.equal(lockedApply.ok, false);
+if (!lockedApply.ok) assert.match(lockedApply.error, /已锁定/);
+assert.deepEqual(lockedApply.ok ? lockedApply.characters : lockedApply.characters, transactionCards);
 
 
 assert.equal(parseTwinTailStoryboardOutput('not json'), null);
