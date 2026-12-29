@@ -49,6 +49,7 @@ interface ImageLightboxProps {
   onDelete: (id: string) => void;
   lockedCharacterIds?: string[];
   characterLocksReady?: boolean;
+  characterLocksLoadFailed?: boolean;
   onApplyTwinTailChanges?: (ill: Illustration, selections: TwinTailCharacterChangeSelection[]) => Promise<void>;
   onUndoTwinTailChanges?: (ill: Illustration) => Promise<void>;
 }
@@ -67,6 +68,7 @@ export function ImageLightbox({
   onDelete,
   lockedCharacterIds = [],
   characterLocksReady = true,
+  characterLocksLoadFailed = false,
   onApplyTwinTailChanges,
   onUndoTwinTailChanges,
 }: ImageLightboxProps) {
@@ -698,7 +700,7 @@ export function ImageLightbox({
                                   确认将变更应用到此角色
                                 </label>
                               )}
-                              {!characterLocksReady && <p className="text-[11px] text-[var(--text-muted)]">正在读取角色记忆锁定状态，读取完成前不能应用变更。</p>}
+                              {!characterLocksReady && <p className="text-[11px] text-[var(--text-muted)]">{characterLocksLoadFailed ? '读取角色记忆锁定状态失败，请关闭并重新打开图片详情后重试。' : '正在读取角色记忆锁定状态，读取完成前不能应用变更。'}</p>}
                               {locked && <p className="text-[11px] text-amber-600">连续性记忆已锁定，请先到「配置 → 角色卡 → 当前小说 → 连续性记忆」解锁。</p>}
                               {item.aliases.length > 0 && <p className="text-[11px] text-[var(--text-secondary)]">别名：{item.aliases.join('、')}</p>}
                               {item.appearanceTags && <p className="text-[11px] break-words">外貌：{item.appearanceTags}</p>}
