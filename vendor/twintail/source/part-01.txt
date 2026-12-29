@@ -4320,6 +4320,8 @@
     }
 
     function syncFetchInstallation() {
+        // Embedded yuedu mode owns provider transport; never install the userscript fetch interceptor.
+        if (embeddedHost()) return false;
         if (runtime.disposed) return false;
         const yielding = isYieldingStoryToTaCore();
         if (!yielding) {
