@@ -79,9 +79,8 @@ try {
     assert.ok(item.expectedShape in capturedBody, `${item.protocol} provider body shape`);
     assert.equal(capturedChat.at(-1)?.mes, 'chapter excerpt');
     assert.equal(host.getChatMessages, originalGetter);
+    if (item.protocol !== 'gemini') assert.equal(capturedBody.model, 'test-model');
   }
-
-  assert.equal(capturedBody.model, 'test-model');
   console.log('TwinTail browser request protocol fixtures passed');
 } finally {
   if (previousWindow === undefined) delete (globalThis as { window?: unknown }).window;
