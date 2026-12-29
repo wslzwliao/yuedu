@@ -108,6 +108,11 @@ export interface IllustrationRecipe {
   userWish?: string;
   /** Original TwinTail storyboard-level character/state changes, retained for traceability. */
   storyboardChanges?: unknown;
+  /** Stable storyboard ordering retained with the saved image after the queue is cleared. */
+  storyboardBatchId?: string;
+  storyboardFrameIndex?: number;
+  storyboardFrameCount?: number;
+  storyboardFrameLabel?: string;
 }
 
 export interface Illustration {
