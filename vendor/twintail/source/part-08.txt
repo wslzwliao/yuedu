@@ -1373,6 +1373,7 @@
     }
 
     function openConfigPanel() {
+        if (embeddedHost()) return false;
         if (!mountConfigPanel()) return false;
         const panel = runtime.panel;
         const doc = panel.ownerDocument;
