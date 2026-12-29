@@ -173,7 +173,7 @@ export interface TwinTailStoryboardResult {
  * Unknown fields are preserved on each frame so later adapters can map
  * version-specific metadata without losing information.
  */
-export function parseTwinTailStoryboardOutput(raw: string): TwinTailStoryboardResult | null {
+export function parseTwinTailStoryboardOutput(raw: string, allowNl = true): TwinTailStoryboardResult | null {
   let text = raw.trim();
   if (!text) return null;
 
@@ -223,7 +223,7 @@ export function parseTwinTailStoryboardOutput(raw: string): TwinTailStoryboardRe
     const tagValue =
       item.positive_prompt ?? item.positive ?? item.prompt ?? item.tag ??
       item.danbooru ?? prompts.positive_prompt ?? prompts.positive ?? prompts.prompt;
-    const nlValue = item.nl ?? prompts.nl;
+    const nlValue = allowNl ? (item.nl ?? prompts.nl) : undefined;
     const tag = typeof tagValue === 'string' ? tagValue.trim() : '';
     const nl = typeof nlValue === 'string' ? nlValue.trim() : '';
     const positive = tag && nl && !tag.includes(nl) ? `${tag}, ${nl}` : tag || nl;
