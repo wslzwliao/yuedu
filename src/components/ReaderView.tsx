@@ -2293,166 +2293,140 @@ export function ReaderView({
                   setConfirmDeleteIllId(null);
                 };
                 return (
-                  <div className="mt-3 space-y-2 break-inside-avoid" data-no-reader-tap>
+                  <div className="mt-2.5 mb-1.5 break-inside-avoid" data-no-reader-tap>
                     {isParaCollapsed ? (
                       <div data-page-leaf className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
                           onClick={toggleParaFold}
-                          className="min-h-[36px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] text-xs flex items-center gap-1.5 hover:bg-[var(--bg-subtle)]"
+                          className="min-h-[32px] px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] text-xs flex items-center gap-1 hover:bg-[var(--bg-subtle)]"
                         >
                           <ChevronDown className="w-3.5 h-3.5 text-[var(--accent)]" />
-                          <span>展开本段插画（{count} 张）</span>
+                          <span>展开插画（{count}）</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => onOpenLightbox(ill)}
-                          className="min-h-[36px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] text-xs hover:text-[var(--text-primary)]"
+                          className="min-h-[32px] px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] text-xs hover:text-[var(--text-primary)]"
                         >
                           查看大图
                         </button>
                       </div>
                     ) : (
-                      <>
-                        <div data-page-leaf className="flex items-center justify-between gap-2 text-xs">
-                          <button
-                            type="button"
-                            onClick={toggleParaFold}
-                            className="min-h-[28px] px-2.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1"
-                          >
-                            <ChevronUp className="w-3.5 h-3.5" />
-                            <span>收起插画（{count}）</span>
-                          </button>
-                          {count > 1 && (
-                            <div className="flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => stepImage(-1)}
-                                aria-label="上一张插画"
-                                className="w-7 h-7 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] flex items-center justify-center"
-                              >
-                                <ChevronLeft className="w-3.5 h-3.5" />
-                              </button>
-                              <span className="min-w-[38px] text-center text-[11px] font-mono-tabular text-[var(--text-muted)]">
-                                {activeIdx + 1} / {count}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => stepImage(1)}
-                                aria-label="下一张插画"
-                                className="w-7 h-7 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] flex items-center justify-center"
-                              >
-                                <ChevronRight className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                        <div data-page-leaf className="flex justify-center">
-                          <div className="w-fit max-w-full rounded-xl overflow-hidden border border-[var(--border-hairline)] bg-[var(--bg-surface)] break-inside-avoid">
-                            <div className="relative flex items-center justify-center bg-[var(--bg-subtle)]/35">
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.currentTarget.blur();
-                                  onOpenLightbox(ill);
-                                }}
-                                className="w-full flex items-center justify-center"
-                              >
-                                <img
-                                  src={ill.imageDataUrl}
-                                  alt={ill.recipe.rawSelection.slice(0, 40) || '插画'}
-                                  referrerPolicy="no-referrer"
-                                  onLoad={
-                                    isPaginated
-                                      ? isPrimary
-                                        ? recomputePages
-                                        : measurePrevChapter
-                                      : undefined
-                                  }
-                                  onError={
-                                    isPaginated
-                                      ? isPrimary
-                                        ? recomputePages
-                                        : measurePrevChapter
-                                      : undefined
-                                  }
-                                  style={
-                                    isPaginated && pageSize.height > 0
-                                      ? { maxHeight: `${Math.max(200, Math.floor(pageSize.height - 132))}px` }
-                                      : undefined
-                                  }
-                                  className={`max-w-full w-auto h-auto object-contain block ${
-                                    isPaginated ? 'max-h-[60vh]' : 'max-h-[78vh]'
-                                  }`}
-                                />
-                              </button>
-                              {count > 1 && (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      stepImage(-1);
-                                    }}
-                                    aria-label="切换上一张"
-                                    className="absolute left-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center backdrop-blur-xs transition-colors"
-                                  >
-                                    <ChevronLeft className="w-4 h-4" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      stepImage(1);
-                                    }}
-                                    aria-label="切换下一张"
-                                    className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center backdrop-blur-xs transition-colors"
-                                  >
-                                    <ChevronRight className="w-4 h-4" />
-                                  </button>
-                                </>
-                              )}
-                            </div>
-                            <div className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)] border-t border-[var(--border-hairline)]">
-                              <span className="truncate font-mono-tabular">
-                                {count > 1 ? `第 ${activeIdx + 1}/${count} 张 · ` : ''}
-                                {ill.recipe.width}×{ill.recipe.height} · seed {ill.recipe.seed}
-                              </span>
-                              {confirmDeleteIllId === ill.id ? (
-                                <div className="flex items-center gap-1.5 shrink-0">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      onDeleteIllustration(ill.id);
-                                      setConfirmDeleteIllId(null);
-                                    }}
-                                    className="text-[var(--danger)] font-medium"
-                                  >
-                                    确认删除
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setConfirmDeleteIllId(null)}
-                                    className="text-[var(--text-secondary)]"
-                                  >
-                                    取消
-                                  </button>
-                                </div>
-                              ) : (
+                      <div data-page-leaf className="flex justify-center">
+                        <div className="w-fit max-w-[260px] sm:max-w-[320px] rounded-xl overflow-hidden border border-[var(--border-hairline)] bg-[var(--bg-surface)] break-inside-avoid">
+                          <div className="relative flex items-center justify-center bg-[var(--bg-subtle)]/30">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.currentTarget.blur();
+                                onOpenLightbox(ill);
+                              }}
+                              className="w-full flex items-center justify-center"
+                            >
+                              <img
+                                src={ill.imageDataUrl}
+                                alt={ill.recipe.rawSelection.slice(0, 40) || '插画'}
+                                referrerPolicy="no-referrer"
+                                onLoad={
+                                  isPaginated
+                                    ? isPrimary
+                                      ? recomputePages
+                                      : measurePrevChapter
+                                    : undefined
+                                }
+                                onError={
+                                  isPaginated
+                                    ? isPrimary
+                                      ? recomputePages
+                                      : measurePrevChapter
+                                    : undefined
+                                }
+                                style={
+                                  isPaginated && pageSize.height > 0
+                                    ? { maxHeight: `${Math.min(280, Math.max(160, Math.floor(pageSize.height * 0.44)))}px` }
+                                    : undefined
+                                }
+                                className={`max-w-full w-auto h-auto object-contain block ${
+                                  isPaginated ? 'max-h-[280px]' : 'max-h-[320px] sm:max-h-[360px]'
+                                }`}
+                              />
+                            </button>
+                            {count > 1 && (
+                              <>
                                 <button
                                   type="button"
-                                  onClick={() => setConfirmDeleteIllId(ill.id)}
-                                  className="flex items-center gap-0.5 hover:text-[var(--danger)] shrink-0"
-                                  aria-label="删除插画"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    stepImage(-1);
+                                  }}
+                                  aria-label="切换上一张"
+                                  className="absolute left-1.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center backdrop-blur-xs transition-colors"
                                 >
-                                  <Trash2 className="w-3 h-3" />
-                                  <span>删除</span>
+                                  <ChevronLeft className="w-3.5 h-3.5" />
                                 </button>
-                              )}
-                            </div>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    stepImage(1);
+                                  }}
+                                  aria-label="切换下一张"
+                                  className="absolute right-1.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center backdrop-blur-xs transition-colors"
+                                >
+                                  <ChevronRight className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                          <div className="px-2 py-1 flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)] border-t border-[var(--border-hairline)]">
+                            <button
+                              type="button"
+                              onClick={toggleParaFold}
+                              className="flex items-center gap-0.5 hover:text-[var(--text-primary)] shrink-0"
+                            >
+                              <ChevronUp className="w-3 h-3" />
+                              <span>收起</span>
+                            </button>
+                            {count > 1 && (
+                              <span className="font-mono-tabular text-[11px] shrink-0">
+                                {activeIdx + 1}/{count}
+                              </span>
+                            )}
+                            {confirmDeleteIllId === ill.id ? (
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onDeleteIllustration(ill.id);
+                                    setConfirmDeleteIllId(null);
+                                  }}
+                                  className="text-[var(--danger)] font-medium"
+                                >
+                                  确认
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteIllId(null)}
+                                  className="text-[var(--text-secondary)]"
+                                >
+                                  取消
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteIllId(ill.id)}
+                                className="flex items-center gap-0.5 hover:text-[var(--danger)] shrink-0"
+                                aria-label="删除插画"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                <span>删除</span>
+                              </button>
+                            )}
                           </div>
                         </div>
-                      </>
+                      </div>
                     )}
                   </div>
                 );
