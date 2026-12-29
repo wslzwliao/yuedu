@@ -84,7 +84,7 @@ assert.ok(String(twinTailResult[0].content).includes('changes'));
 // Local-model requests bypass the server proxy, so they must receive the same
 // narrowly-scoped TwinTail compatibility instruction before being sent.
 const localTwinTailMessages = prepareTwinTailIllustrationMessages(
-  twinTailMessages as Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
+  twinTailMessages as unknown as Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
   'local-test-model',
 );
 assert.ok(String(localTwinTailMessages[0].content).includes('[Yuedu × TwinTail illustration compatibility]'));
