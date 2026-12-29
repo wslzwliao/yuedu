@@ -1,3 +1,4 @@
+import { TWIN_TAIL_STORYBOARD_PRESET } from './lib/twinTailPreset';
 import type {
   Book,
   Chapter,
@@ -531,6 +532,7 @@ export const DEFAULT_PRESETS: PromptPreset[] = [
       },
     ],
   },
+  TWIN_TAIL_STORYBOARD_PRESET,
 ];
 
 export const DEFAULT_CHARACTERS: CharacterCard[] = [
