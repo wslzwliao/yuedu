@@ -4,6 +4,7 @@ import {
   prepareReaderRequest,
   registerReaderRequestHook,
 } from '../src/lib/readerRequestAdapter';
+import { twinTailIllustrationRequestHook } from '../src/lib/twintailIllustrationAdapter';
 
 const messages = [
   { role: 'user', content: '请根据角色档案提取角色' },
