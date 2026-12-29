@@ -1,4 +1,4 @@
-import { DEFAULT_PRESETS } from '../src/defaults';
+import { DEFAULT_PRESETS, DEFAULT_SCHEMES } from '../src/defaults';
 import { validateNativeCharacterSlotCompatibility } from '../src/lib/imageEndpointCompatibility';
 import assert from 'node:assert/strict';
 import {
@@ -7,7 +7,7 @@ import {
   registerReaderRequestHook,
 } from '../src/lib/readerRequestAdapter';
 import { twinTailIllustrationRequestHook, parseTwinTailStoryboardOutput, extractTwinTailStoryboardToolOutput, prepareTwinTailIllustrationMessages, validateTwinTailStoryboard } from '../src/lib/twintailIllustrationAdapter';
-import { parseLlmPromptOutput } from '../src/lib/promptBuilder';
+import { parseLlmPromptOutput, resolveDimensions } from '../src/lib/promptBuilder';
 import { buildProviderRequest } from '../src/lib/providerProtocols';
 import { buildTwinTailStoryboardTool, prepareTwinTailToolTransportMessages } from '../src/lib/twintailIllustrationAdapter';
 import { applyTwinTailCharacterChanges, buildTwinTailCharacterChangeReview, undoTwinTailCharacterChanges } from '../src/lib/twinTailCharacterChanges';
@@ -174,6 +174,8 @@ const parsedBaiBaiFrame = parseLlmPromptOutput(JSON.stringify(baiBaiFields?.fram
 assert.equal(parsedBaiBaiFrame.charCaptions?.[0]?.name, 'Lina');
 assert.deepEqual(parsedBaiBaiFrame.charCaptions?.[0]?.center, { x: 0.28, y: 0.62 });
 assert.equal(parsedBaiBaiFrame.aspect, 'landscape');
+const twinTailFrameDims = resolveDimensions({ ...DEFAULT_SCHEMES[0], aspect: 'auto' }, parsedBaiBaiFrame.aspect);
+assert.deepEqual(twinTailFrameDims, { width: 1216, height: 832 });
 const tagsOnlyStoryboard = parseTwinTailStoryboardOutput(JSON.stringify({ images: [{
   position: 'P5', positive_prompt: '1girl, sitting', nl: 'warm light', aspect: 'portrait',
   negative_prompt: 'blurry', char_captions: [{ name: 'Lina', caption: 'long hair', nl: 'gentle expression', center: { x: 0.4, y: 0.7 } }],
