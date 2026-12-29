@@ -1,0 +1,122 @@
+import {
+  buildProviderRequest,
+  type ProviderProtocol,
+} from './providerProtocols';
+import {
+  classifyReaderTask,
+  type PipelineMessage,
+} from './requestPipeline';
+import { getTwinTailApi } from './twintailEmbeddedHost';
+
+let currentChatMessages: Record<string, unknown>[] = [];
+
+export function getCurrentTwinTailChatMessages(): Record<string, unknown>[] {
+  return currentChatMessages;
+}
+
+function contentText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content.map((part) => {
+    if (!part || typeof part !== 'object') return '';
+    const item = part as Record<string, unknown>;
+    return typeof item.text === 'string' ? item.text : '';
+  }).join('');
+}
+
+export interface TwinTailClientRequestInput {
+  protocol: ProviderProtocol;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  messages: Record<string, unknown>[];
+  temperature: number;
+  maxTokens: number;
+  reasoningEffort?: string;
+  jsonMode?: boolean;
+  bookId?: string;
+  bookTitle?: string;
+  chapterId?: string;
+  chapterIndex?: number;
+  presetId?: string;
+  caller?: string;
+}
+
+/**
+ * Runs the original TwinTail request transformer in the browser, where its
+ * embedded userscript runtime exists. The server remains responsible for
+ * endpoint validation, credentials, network transport and response parsing.
+ */
+export function prepareTwinTailClientBody(
+  input: TwinTailClientRequestInput,
+): { endpoint: string; body?: Record<string, unknown>; result?: Record<string, unknown> } {
+  const provider = buildProviderRequest({
+    protocol: input.protocol,
+    baseUrl: input.baseUrl,
+    apiKey: input.apiKey,
+    model: input.model,
+    messages: input.messages as unknown as PipelineMessage[],
+    temperature: input.temperature,
+    maxTokens: input.maxTokens,
+    reasoningEffort: input.reasoningEffort,
+    jsonMode: input.jsonMode,
+  });
+  const host = typeof window !== 'undefined' ? window.__TWINTAIL_EMBEDDED_HOST__ : undefined;
+  if (!host) return { endpoint: provider.endpoint };
+  let api: ReturnType<typeof getTwinTailApi>;
+  try {
+    api = getTwinTailApi();
+  } catch {
+    return { endpoint: provider.endpoint };
+  }
+
+  const previous = host.getChatMessages;
+  const chat = input.messages.map((message) => ({
+    role: message.role,
+    is_user: message.role === 'user',
+    is_system: message.role === 'system' || message.role === 'developer',
+    mes: contentText(message.content),
+    content: message.content,
+    name: message.name,
+  }));
+  currentChatMessages = chat;
+  host.getChatMessages = () => chat;
+  try {
+    const taskKind = classifyReaderTask(input.messages as unknown as PipelineMessage[]);
+    const requestMeta: Record<string, unknown> = {
+      caller: input.caller || 'yuedu-reader',
+      protocol: input.protocol,
+      model: input.model,
+      taskKind,
+      bookId: input.bookId,
+      bookTitle: input.bookTitle,
+      chapterId: input.chapterId,
+      chapterIndex: input.chapterIndex,
+      presetId: input.presetId,
+      currentUserText: [...chat].reverse().find((message) => message.is_user)?.mes || '',
+    };
+    const result = api.prepareRequest?.(
+      JSON.stringify(provider.body),
+      provider.endpoint,
+      requestMeta,
+    ) as Record<string, unknown> | undefined;
+    if (!result || result.kind !== 'prepared' || typeof result.body !== 'string') {
+      return { endpoint: provider.endpoint, result };
+    }
+    try {
+      const body = JSON.parse(result.body);
+      if (body && typeof body === 'object' && !Array.isArray(body)) {
+        return { endpoint: provider.endpoint, body: body as Record<string, unknown>, result };
+      }
+    } catch (error) {
+      console.warn('[twintail-client] TwinTail returned invalid request JSON; using server-built body', error);
+    }
+    return { endpoint: provider.endpoint, result };
+  } catch (error) {
+    console.warn('[twintail-client] TwinTail prepareRequest failed; using server-built body', error);
+    return { endpoint: provider.endpoint };
+  } finally {
+    host.getChatMessages = previous;
+    currentChatMessages = [];
+  }
+}
