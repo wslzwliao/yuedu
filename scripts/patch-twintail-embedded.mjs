@@ -12,10 +12,10 @@ const sourceJson = JSON.parse(fs.readFileSync(input, 'utf8'));
 if (typeof sourceJson.content !== 'string' || !sourceJson.content.includes('function prepareRequest(')) {
   throw new Error('Input is not the expected TwinTail userscript JSON (content/prepareRequest missing)');
 }
-let source = sourceJson.content.replace(/\\r\\n/g, '\\n');
+let source = sourceJson.content.replace(/\r\n/g, '\n');
 
 const patches = [
-  ['    function settingsStorage() {\\n        try {',
+  ['    function settingsStorage() {\n        try {',
    `    function embeddedHost() {
         try {
             const host = window.__TWINTAIL_EMBEDDED_HOST__;
@@ -28,7 +28,7 @@ const patches = [
         if (embedded?.storage && typeof embedded.storage.getItem === 'function'
             && typeof embedded.storage.setItem === 'function') return embedded.storage;
         try {`],
-  ['    function readLiveChatMessages() {\\n        const pools = [];',
+  ['    function readLiveChatMessages() {\n        const pools = [];',
    `    function readLiveChatMessages() {
         const embedded = embeddedHost();
         if (embedded) {
@@ -38,15 +38,15 @@ const patches = [
             } catch (_) { return []; }
         }
         const pools = [];`],
-  ['    function resolveStContext() {\\n        for (const win of hostWindows()) {',
+  ['    function resolveStContext() {\n        for (const win of hostWindows()) {',
    `    function resolveStContext() {
         const embedded = embeddedHost();
         if (embedded) {
             try { return embedded.getContext?.() || null; } catch (_) { return null; }
         }
         for (const win of hostWindows()) {`],
-  ['    function syncSliceToBackend(slice, value, updatedAt = Date.now()) {\\n        if (!runtime.localSliceUpdatedAt',
-   '    function syncSliceToBackend(slice, value, updatedAt = Date.now()) {\\n        if (embeddedHost()) return false;\\n        if (!runtime.localSliceUpdatedAt'],
+  ['    function syncSliceToBackend(slice, value, updatedAt = Date.now()) {\n        if (!runtime.localSliceUpdatedAt',
+   '    function syncSliceToBackend(slice, value, updatedAt = Date.now()) {\n        if (embeddedHost()) return false;\n        if (!runtime.localSliceUpdatedAt'],
   [`        if (!lrlDryCollectOnly) {
             normalizeModes();
             syncStPostProcessingForToolTransport();
@@ -55,7 +55,7 @@ const patches = [
             normalizeModes();
             if (!embeddedHost()) syncStPostProcessingForToolTransport();
         }`],
-  ['    function init() {\\n        const host = rootWindow();',
+  ['    function init() {\n        const host = rootWindow();',
    `    function initEmbedded() {
         const host = embeddedHost();
         if (!host) throw new Error('TwinTail embedded host adapter is missing');
@@ -64,7 +64,7 @@ const patches = [
         }
         loadSettings();
         loadPaddingLibrary();
-        try { loadRunHistory(); } catch (err) { console.warn(\`[${SCRIPT_NAME}] 读取请求日志失败\`, err); }
+        try { loadRunHistory(); } catch (err) { console.warn(\`[\${SCRIPT_NAME}] 读取请求日志失败\`, err); }
         exposeApi();
         runtime.embeddedMode = true;
         return true;
@@ -89,7 +89,7 @@ const header = [
   ' * Source: https://github.com/wslzwliao/yuedu/blob/twintail-source-review/-_v5.6.31.json',
   ' */',
   '',
-].join('\\n');
+].join('\n');
 
 fs.mkdirSync(path.dirname(output), { recursive: true });
 fs.writeFileSync(output, header + source, 'utf8');
