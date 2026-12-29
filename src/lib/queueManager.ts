@@ -510,7 +510,9 @@ class ImageQueueManager {
           });
         }
 
-        const charSlotGuide = buildCharCaptionsInstruction(scheme.model, promptMode);
+        const charSlotGuide = twinTailStoryboardEnabled
+          ? ''
+          : buildCharCaptionsInstruction(scheme.model, promptMode);
         compiledMessages.push({
           role: 'system',
           content: [
@@ -518,13 +520,17 @@ class ImageQueueManager {
             ...(userWishText
               ? [`用户个人喜好与额外要求（请优先遵循）：${userWishText}`]
               : []),
-            '务必直接输出有效英文绘图提示词，不要返回空内容、拒绝语或多余解释。',
+            twinTailStoryboardEnabled
+              ? '当前为 TwinTail 柏宝绘分镜任务：严格遵循已导入预设的完整 images/pages 与 changes JSON schema，输出 1–4 个独立分镜；不得改写为单图 positive/negative 格式。角色资料变化只写入 changes，等待用户审核。'
+              : '务必直接输出有效英文绘图提示词，不要返回空内容、拒绝语或多余解释。',
             ...(charSlotGuide ? [charSlotGuide] : []),
-            buildCharacterSyncInstruction(scopedCharacters, promptMode, {
-              priorityIds: [...matchedChars, ...contextCandidates].map((c) => c.id),
-              memoryRecords: bookMemoryRecords,
-              chapterIndex: chapter.index,
-            }),
+            ...(!twinTailStoryboardEnabled
+              ? [buildCharacterSyncInstruction(scopedCharacters, promptMode, {
+                  priorityIds: [...matchedChars, ...contextCandidates].map((c) => c.id),
+                  memoryRecords: bookMemoryRecords,
+                  chapterIndex: chapter.index,
+                })]
+              : []),
           ].join('\n'),
         });
 
@@ -577,6 +583,19 @@ class ImageQueueManager {
 
         if (parsed.rejectedReason) {
           throw new Error(parsed.rejectedReason);
+        }
+
+        // Never retry a malformed TwinTail storyboard with yuedu's generic single-image prompt.
+        // That fallback changes the output contract and can silently turn a multi-frame request
+        // into one ordinary illustration.
+        if (twinTailStoryboardEnabled) {
+          const firstStoryboard = parseTwinTailStoryboardOutput(rawOutput, promptMode === 'natural');
+          const storyboardError = validateTwinTailStoryboard(firstStoryboard);
+          if (storyboardError) {
+            throw new Error(firstErrMessage
+              ? `TwinTail 分镜请求失败：${firstErrMessage}；${storyboardError}`
+              : storyboardError);
+          }
         }
 
         if (!parsed.positive && !(twinTailStoryboardEnabled && parseTwinTailStoryboardOutput(rawOutput, promptMode === 'natural'))) {
