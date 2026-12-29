@@ -233,3 +233,14 @@ embedded 启动设计：原版 `init()` 最前面检测 `window.__TWINTAIL_EMBED
 原版 `prepareRequest` 的 Google Native 与常规 prepared 分支都提供序列化 `body`；`bypass` 和 `lrl-skip` 不是可发送的新 body。provider bridge 按此契约处理。
 
 **状态：原型代码已提交，但 patcher 未用真实 JSON 执行，未生成 vendor 文件，未运行 lint/测试，也未在启动流程注册。不得视为已接入。** 直接上传约 5.1MB vendor JS 的尝试因 GitHub 工具连接协议错误失败；后续应在本地生成并以可行方式加入仓库，或使用分块 Git blob/tree 方式。
+
+
+## 9. 原版运行时代码与 embedded 隔离补丁已提交（2026-12-30）
+
+- 原版 v5.6.31 JS 的 yuedu embedded 构建已保存在 `vendor/twintail/source/part-01.txt` 至 `part-08.txt`，共 8 个文本片段。通过 `npm run assemble:twintail:embedded` 生成 `vendor/twintail/twintail-v5.6.31.embedded.js`。
+- embedded host 初始化会绕过原版完整 userscript init：只加载原版设置/文本库/请求历史并调用 `exposeApi()`，不会进入 UI bus、fetch interception、CSRF、酒馆事件或更新调度。
+- 为避免隐式跨页面宿主发现，embedded `hostWindows()` 仅返回当前 window；`readBackendStore` / `readScriptDataStore` 禁用远端酒馆存储；API 暴露到当前 window。
+- yuedu provider bridge 通过 `prepareRequest(rawPayload, targetUrl, requestMeta)` 调用原版 API，并在同步调用期间临时提供当前请求 chat history。仅消费 `kind: 'prepared'` 的 body。
+- CI workflow `.github/workflows/twintail-adapter-check.yml` 已加入：组装、Node syntax check、TS check、provider bridge fixture。
+
+结构检查已从 GitHub 重新读取并拼接全部 8 个片段通过；**CI 执行状态尚未确认**。目前尚未加载进 yuedu 浏览器生命周期，也未在 server.ts 注册 provider hook，因此仍不能称为已完成插件接入。
