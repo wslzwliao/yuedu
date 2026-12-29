@@ -194,3 +194,31 @@ export function parseTwinTailStoryboardOutput(raw: string): TwinTailStoryboardRe
     ...(thinking ? { thinking } : {}),
   };
 }
+
+
+/**
+ * TwinTail v5.6.31 can deliver BaiBai-Image output through its synthetic
+ * submit_story_output tool instead of assistant message content. yuedu does
+ * not execute that tool; it unwraps only the documented response string so
+ * the existing storyboard parser/queue can process it.
+ */
+export function extractTwinTailStoryboardToolOutput(toolCalls: unknown[]): string | null {
+  for (const rawCall of toolCalls) {
+    if (!rawCall || typeof rawCall !== 'object') continue;
+    const call = rawCall as Record<string, unknown>;
+    const fn = call.function;
+    if (!fn || typeof fn !== 'object') continue;
+    const record = fn as Record<string, unknown>;
+    if (record.name !== 'submit_story_output' || typeof record.arguments !== 'string') continue;
+    try {
+      const args: unknown = JSON.parse(record.arguments);
+      if (!args || typeof args !== 'object' || Array.isArray(args)) continue;
+      const response = (args as Record<string, unknown>).response;
+      if (typeof response !== 'string') continue;
+      if (parseTwinTailStoryboardOutput(response)) return response;
+    } catch {
+      // Ignore unrelated or malformed tool calls and let the ordinary path handle them.
+    }
+  }
+  return null;
+}
