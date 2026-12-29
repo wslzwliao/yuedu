@@ -706,7 +706,7 @@ export function ImageLightbox({
                             </div>
                           );
                         })}
-                        {onApplyTwinTailChanges && (
+                        {onApplyTwinTailChanges && !characterChangeUndoToken && (
                           <button
                             type="button"
                             disabled={applyingTwinTailChanges}
@@ -715,6 +715,11 @@ export function ImageLightbox({
                           >
                             {applyingTwinTailChanges ? '正在应用…' : '应用已确认的角色变更'}
                           </button>
+                        )}
+                        {Boolean(characterChangeUndoToken) && (
+                          <p className="text-[11px] text-[var(--text-secondary)]">
+                            本组分镜的角色变更已统一应用，避免在其他分镜重复写入。
+                          </p>
                         )}
                         {Boolean(characterChangeUndoToken) && onUndoTwinTailChanges && (
                           <button
