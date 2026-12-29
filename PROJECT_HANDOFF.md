@@ -432,3 +432,19 @@ prepareRequest
 - 已确认原版初始化含宿主副作用，不能把完整 userscript 直接作为普通模块加载。
 - 尚未完成公开 API 全量清单、每个 API 的依赖矩阵、Host Adapter 契约和原版运行时接入。
 - 下一项工作应是**从原始 v5.6.31 源码提取公开 API 暴露清单及其依赖关系，并与 yuedu 现有接口逐项对照**；暂不继续扩大纯函数拆分工作。
+
+
+## 14. v5.6.31 公开 API 与 yuedu 宿主接口对照（2026-12-30）
+
+本轮从原始 JSON 中解析 userscript 的 `content` 字段，并在 `exposeApi()` 对象中静态提取到 **187 个顶层 API 项**。完整清单、初步分类、yuedu 接入点和 Host Adapter 草案见新增 `TWINTAIL_API_ADAPTER_AUDIT.md`。
+
+确认事实：
+- 公开 API 名称为 `window.__twintailPlugin__`。
+- 主请求入口 `prepareRequest(rawPayload, targetUrl = '', requestMeta = null)` 可直接作为集成边界；输入是完整 JSON 请求体字符串、目标 URL 和请求元信息，不是单独 messages。
+- API 对象包含大量设置 setter、状态/诊断、输入处理、工具传输、快捷预设、三红/呼噜专项预设等能力；不应只保留 `prepareRequest` 而忽略其余功能。
+- API 在原版 `init()` 加载设置/文本库/历史后暴露；同一 init 随后会注册 UI bus、安装全局 fetch 拦截、访问 SillyTavern context、注册酒馆事件、挂载 launcher、启动更新检查。公开 API 暴露不等于无宿主依赖。
+- `dispose()` 会清理定时器、事件、UI、活动请求并调用 `removeFetch()`，需要在适配后审查其行为。
+- yuedu `server.ts` 当前请求代理在发送前调用 `prepareReaderRequest(safeMessages, ...)`，而 `readerRequestAdapter.ts` 只传 messages；这是下一步需要升级的接口边界。现有 provider 构造器负责协议转换，应保留完整请求字段再交给 TwinTail。
+- 暂定方向：保留原版大接口，yuedu 实现 Host Adapter；只在真实宿主阻塞处最小改动，不先拆小函数或删功能。
+
+本轮只完成静态盘点与文档，不代表核心已加载或请求增强已联调。下一步先追踪原版主 API 的依赖读取点，并设计最小 headless 启动方式及 request-level hook 契约。
