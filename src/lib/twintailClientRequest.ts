@@ -45,6 +45,41 @@ export interface TwinTailClientRequestInput {
   requestId?: string;
 }
 
+export function reportTwinTailRequestSkipped(input: {
+  protocol: ProviderProtocol;
+  model: string;
+  caller: string;
+  reason: string;
+  messageCount: number;
+}): void {
+  const event = {
+    source: 'yuedu-request-adapter',
+    outcome: 'bypass',
+    reason: input.reason,
+    protocol: input.protocol,
+    model: input.model,
+    caller: input.caller,
+    messageCount: input.messageCount,
+    requestId: `tt-${Date.now().toString(36)}`,
+  };
+  try {
+    const host = typeof window !== 'undefined' ? window.__TWINTAIL_EMBEDDED_HOST__ : undefined;
+    if (host?.onDiagnostic) {
+      host.onDiagnostic(event);
+      return;
+    }
+    recordPluginLog({
+      action: 'prepare',
+      outcome: 'empty',
+      source: input.caller,
+      model: input.model,
+      summary: `TwinTail 诊断: bypass（${input.reason}）`,
+      detail: `protocol=${input.protocol} · messages=${input.messageCount} · requestId=${event.requestId}`,
+      preview: JSON.stringify(event),
+    });
+  } catch { /* Diagnostics must never affect request delivery. */ }
+}
+
 /**
  * Runs the original TwinTail request transformer in the browser, where its
  * embedded userscript runtime exists. The server remains responsible for
