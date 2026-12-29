@@ -1,0 +1,96 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+const input = process.argv[2];
+const output = process.argv[3] || 'vendor/twintail/twintail-v5.6.31.embedded.js';
+if (!input) {
+  console.error('Usage: node scripts/patch-twintail-embedded.mjs <twin-tail-plugin.json> [output.js]');
+  process.exit(2);
+}
+
+const sourceJson = JSON.parse(fs.readFileSync(input, 'utf8'));
+if (typeof sourceJson.content !== 'string' || !sourceJson.content.includes('function prepareRequest(')) {
+  throw new Error('Input is not the expected TwinTail userscript JSON (content/prepareRequest missing)');
+}
+let source = sourceJson.content.replace(/\\r\\n/g, '\\n');
+
+const patches = [
+  ['    function settingsStorage() {\\n        try {',
+   `    function embeddedHost() {
+        try {
+            const host = window.__TWINTAIL_EMBEDDED_HOST__;
+            return host && host.mode === 'embedded' ? host : null;
+        } catch (_) { return null; }
+    }
+
+    function settingsStorage() {
+        const embedded = embeddedHost();
+        if (embedded?.storage && typeof embedded.storage.getItem === 'function'
+            && typeof embedded.storage.setItem === 'function') return embedded.storage;
+        try {`],
+  ['    function readLiveChatMessages() {\\n        const pools = [];',
+   `    function readLiveChatMessages() {
+        const embedded = embeddedHost();
+        if (embedded) {
+            try {
+                const supplied = embedded.getChatMessages?.();
+                return Array.isArray(supplied) ? supplied : [];
+            } catch (_) { return []; }
+        }
+        const pools = [];`],
+  ['    function resolveStContext() {\\n        for (const win of hostWindows()) {',
+   `    function resolveStContext() {
+        const embedded = embeddedHost();
+        if (embedded) {
+            try { return embedded.getContext?.() || null; } catch (_) { return null; }
+        }
+        for (const win of hostWindows()) {`],
+  ['    function syncSliceToBackend(slice, value, updatedAt = Date.now()) {\\n        if (!runtime.localSliceUpdatedAt',
+   '    function syncSliceToBackend(slice, value, updatedAt = Date.now()) {\\n        if (embeddedHost()) return false;\\n        if (!runtime.localSliceUpdatedAt'],
+  [`        if (!lrlDryCollectOnly) {
+            normalizeModes();
+            syncStPostProcessingForToolTransport();
+        }`,
+   `        if (!lrlDryCollectOnly) {
+            normalizeModes();
+            if (!embeddedHost()) syncStPostProcessingForToolTransport();
+        }`],
+  ['    function init() {\\n        const host = rootWindow();',
+   `    function initEmbedded() {
+        const host = embeddedHost();
+        if (!host) throw new Error('TwinTail embedded host adapter is missing');
+        if (host.storage && (typeof host.storage.getItem !== 'function' || typeof host.storage.setItem !== 'function')) {
+            throw new Error('TwinTail embedded storage must implement getItem/setItem');
+        }
+        loadSettings();
+        loadPaddingLibrary();
+        try { loadRunHistory(); } catch (err) { console.warn(\`[${SCRIPT_NAME}] 读取请求日志失败\`, err); }
+        exposeApi();
+        runtime.embeddedMode = true;
+        return true;
+    }
+
+    function init() {
+        if (embeddedHost()) return initEmbedded();
+        const host = rootWindow();`],
+];
+
+for (const [before, after] of patches) {
+  const count = source.split(before).length - 1;
+  if (count !== 1) throw new Error(`Expected one patch anchor, found ${count}: ${before.slice(0, 90)}`);
+  source = source.replace(before, after);
+}
+
+const header = [
+  '/*',
+  ' * TwinTail v5.6.31 embedded build for yuedu.',
+  ' * Upstream userscript logic preserved with an opt-in embedded host branch.',
+  ' * Ordinary userscript startup remains unchanged.',
+  ' * Source: https://github.com/wslzwliao/yuedu/blob/twintail-source-review/-_v5.6.31.json',
+  ' */',
+  '',
+].join('\\n');
+
+fs.mkdirSync(path.dirname(output), { recursive: true });
+fs.writeFileSync(output, header + source, 'utf8');
+console.log(`Patched TwinTail embedded build written to ${output}`);
