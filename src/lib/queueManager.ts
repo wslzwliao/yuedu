@@ -43,7 +43,7 @@ import { prepareReaderPromptMessages } from './auditFilterReaderAdapter';
 import { buildDirectRawPrompt } from './directRawPrompt';
 import { translateRawTextForPrompt } from './translator';
 import { isTwinTailBaiBaiImageRequest, parseTwinTailStoryboardOutput, prepareTwinTailIllustrationMessages, validateTwinTailStoryboard } from './twintailIllustrationAdapter';
-import { prepareTwinTailClientBody } from './twintailClientRequest';
+import { prepareTwinTailClientBody, reportTwinTailRequestSkipped } from './twintailClientRequest';
 
 type Listener = (tasks: QueueTask[], newIllustration?: Illustration) => void;
 
@@ -549,7 +549,17 @@ class ImageQueueManager {
             // TwinTail is a browser userscript runtime, so its original request
             // API must run here before the request crosses into the Node proxy.
             // Tool-transport requests keep the server's existing dedicated path.
-            const twinTailPrepared = cloudConfig.twinTailToolTransportEnabled === true
+            const twinTailToolTransportActive = cloudConfig.twinTailToolTransportEnabled === true;
+            if (twinTailToolTransportActive) {
+              reportTwinTailRequestSkipped({
+                protocol: requestProtocol,
+                model: cloudConfig.model,
+                caller: sourceLabel,
+                reason: 'tool-transport-enabled',
+                messageCount: filtered.messages.length,
+              });
+            }
+            const twinTailPrepared = twinTailToolTransportActive
               ? undefined
               : prepareTwinTailClientBody({
                   protocol: requestProtocol,
