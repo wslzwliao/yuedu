@@ -84,7 +84,6 @@ const TWIN_TAIL_TOOL_TRANSPORT_MARKER = '[Yuedu × TwinTail submit_story_output 
 
 /** Add the carrier instruction without changing the preset's inner JSON schema. */
 export function prepareTwinTailToolTransportMessages(messages: PipelineMessage[]): PipelineMessage[] {
-  if (!isTwinTailBaiBaiImageRequest(messages)) return messages;
   if (messages.some((message) => typeof message.content === 'string' && message.content.includes(TWIN_TAIL_TOOL_TRANSPORT_MARKER))) {
     return messages;
   }
