@@ -283,6 +283,9 @@ class ImageQueueManager {
         task.presetName = missingLlm
           ? translatedBody.translated ? '原文直发（已自动译英 · 未配LLM）' : '原文直发（未配LLM）'
           : translatedBody.translated ? '原文直发（已自动译英 · 无预设）' : '原文直发（无预设）';
+        task.fallbackReason = missingLlm
+          ? '未配置 AI 接口或模型名称，已自动改用原文'
+          : '未找到可用提示词预设，已自动改用原文';
         task.error = undefined;
         task.status = 'queued';
         this.extractInputs.delete(task.id);
@@ -460,7 +463,7 @@ class ImageQueueManager {
           ...(localPresetMessages && localPresetMessages.length > 1 ? { messages: localPresetMessages } : {}),
         });
         rawOutput = localResult.text;
-        parsed = parseLlmPromptOutput(rawOutput, stripTags);
+        parsed = parseLlmPromptOutput(rawOutput, stripTags, promptMode === 'natural');
         if (parsed.rejectedReason) throw new Error(parsed.rejectedReason);
         if (!parsed.positive) throw new Error('本地模型没有生成有效的英文绘图提示词');
       } else {
@@ -552,7 +555,7 @@ class ImageQueueManager {
 
         try {
           rawOutput = await callProxy(compiledMessages, 2400, true, '手动选区');
-          parsed = parseLlmPromptOutput(rawOutput, stripTags);
+          parsed = parseLlmPromptOutput(rawOutput, stripTags, promptMode === 'natural');
         } catch (firstErr) {
           firstErrMessage = firstErr instanceof Error ? firstErr.message : '首次提炼失败';
           // Retry once with simplified direct prompt below
@@ -565,8 +568,8 @@ class ImageQueueManager {
         if (!parsed.positive) {
           const modeHint =
             promptMode === 'tags'
-              ? '只输出英文 Danbooru 标签（逗号分隔）'
-              : '只输出精炼英文画面描述';
+              ? '只写英文 Danbooru 标签（逗号分隔，不要写自然语言句子）'
+              : '先写英文 Danbooru 标签（逗号分隔），再为画面与每个角色额外写 1 段简短英文自然语言描述';
           const fallbackMessages: typeof compiledMessages = [
             {
               role: 'system',
@@ -596,7 +599,7 @@ class ImageQueueManager {
             },
           ];
           rawOutput = await callProxy(fallbackMessages, 2200, false, '手动重试');
-          parsed = parseLlmPromptOutput(rawOutput, stripTags);
+          parsed = parseLlmPromptOutput(rawOutput, stripTags, promptMode === 'natural');
         }
 
         if (parsed.rejectedReason) {
@@ -692,6 +695,7 @@ class ImageQueueManager {
       task.presetName = localAiEnabled
         ? `本地模型 · ${localAiSettings?.model || '提示词生成'}`
         : preset?.name || '云端提示词生成';
+      task.fallbackReason = undefined;
       task.error = undefined;
       task.status = 'queued';
 
@@ -750,6 +754,7 @@ class ImageQueueManager {
         task.noiseSchedule = scheme.noiseSchedule;
         task.promptMode = promptMode;
         task.presetName = translatedBody.translated ? '原文直发（已自动译英 · 提炼兜底）' : '原文直发（提炼失败兜底）';
+        task.fallbackReason = reason;
         task.error = undefined;
         task.status = 'queued';
         this.extractInputs.delete(task.id);
@@ -1036,6 +1041,7 @@ class ImageQueueManager {
           seed: typeof finalPayload.seed === 'number' ? finalPayload.seed : task.seed || 0,
           promptMode: task.promptMode,
           presetName: task.presetName,
+          ...(task.fallbackReason ? { fallbackReason: task.fallbackReason } : {}),
           ...(task.userWish ? { userWish: task.userWish } : {}),
         },
       };

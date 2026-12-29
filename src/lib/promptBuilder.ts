@@ -31,7 +31,7 @@ export function buildCharCaptionsInstruction(model: string, promptMode: PromptMo
   ].join('\n');
 }
 
-export function extractCharCaptionsFromRaw(value: unknown): CharCaptionItem[] {
+export function extractCharCaptionsFromRaw(value: unknown, allowNl = true): CharCaptionItem[] {
   if (!Array.isArray(value)) return [];
   const results: CharCaptionItem[] = [];
   for (const item of value) {
@@ -45,7 +45,7 @@ export function extractCharCaptionsFromRaw(value: unknown): CharCaptionItem[] {
           : typeof rec.prompt === 'string'
             ? rec.prompt
             : '';
-    const nl = typeof rec.nl === 'string' ? rec.nl.trim() : '';
+    const nl = allowNl && typeof rec.nl === 'string' ? rec.nl.trim() : '';
     const parts = [rawCaption.trim(), nl].filter(Boolean);
     const caption = parts.join(', ').trim();
     if (!caption) continue;
@@ -296,7 +296,8 @@ export function detectInvalidPrompt(text: string): string | null {
 
 export function parseLlmPromptOutput(
   raw: string,
-  customStripTags: string | undefined = DEFAULT_STRIP_TAGS
+  customStripTags: string | undefined = DEFAULT_STRIP_TAGS,
+  allowNl = true
 ): ParsedPromptResult {
   let text = raw.trim();
   let thinking: string | undefined;
@@ -352,7 +353,7 @@ export function parseLlmPromptOutput(
               : typeof parsed.tag === 'string'
                 ? parsed.tag.trim()
                 : '';
-      const baseNl = typeof parsed.nl === 'string' ? parsed.nl.trim() : '';
+      const baseNl = allowNl && typeof parsed.nl === 'string' ? parsed.nl.trim() : '';
       const positive =
         basePositive && baseNl && !basePositive.includes(baseNl)
           ? `${basePositive}, ${baseNl}`
@@ -380,10 +381,15 @@ export function parseLlmPromptOutput(
             ? parsed.paragraphIndex
             : Number(parsed.index ?? parsed.paragraphIndex);
       const index = Number.isFinite(rawIdx) && rawIdx >= 0 ? Math.floor(rawIdx) : undefined;
-      const directCaptions = extractCharCaptionsFromRaw(parsed.charCaptions ?? parsed.char_captions);
+      const directCaptions = extractCharCaptionsFromRaw(
+        parsed.charCaptions ?? parsed.char_captions,
+        allowNl
+      );
       // Fallback: if a custom preset returned `characters[]` items with `tag`/`caption`/`prompt` (not `appearanceTags`)
       const charCaptions =
-        directCaptions.length > 0 ? directCaptions : extractCharCaptionsFromRaw(parsed.characters);
+        directCaptions.length > 0
+          ? directCaptions
+          : extractCharCaptionsFromRaw(parsed.characters, allowNl);
       const captionField = charCaptions.length > 0 ? { charCaptions } : {};
       if (positive) {
         const rejectedReason = detectInvalidPrompt(positive);

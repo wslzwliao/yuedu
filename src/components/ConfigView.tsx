@@ -711,10 +711,12 @@ export function ConfigView(props: ConfigViewProps) {
                 )}
               </div>
 
-              <label className="flex items-center justify-between gap-3 h-11 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] cursor-pointer">
-                <div className="min-w-0">
-                  <span className="text-xs text-[var(--text-primary)] font-medium block truncate">启用自然语言补充</span>
-                  <span className="text-[11px] text-[var(--text-muted)] block truncate">关闭为仅 Tag；开启为 Tag + 自然语言</span>
+              <label className="flex items-start justify-between gap-3 p-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] cursor-pointer">
+                <div className="min-w-0 space-y-1">
+                  <span className="text-xs text-[var(--text-primary)] font-medium block">自然语言描述</span>
+                  <span className="text-[11px] text-[var(--text-muted)] block leading-relaxed">
+                    开：AI 为画面与每个角色额外写一段英文描述；关：只写 tag。4.5 的提示词上限约 512 token，自然语言最占篇幅，画得怪可以关掉试试。
+                  </span>
                 </div>
                 <input
                   type="checkbox"
@@ -725,7 +727,7 @@ export function ConfigView(props: ConfigViewProps) {
                       promptMode: e.target.checked ? 'natural' : 'tags',
                     })
                   }
-                  className="w-4 h-4 accent-[var(--accent)] shrink-0"
+                  className="w-4 h-4 mt-0.5 accent-[var(--accent)] shrink-0"
                 />
               </label>
 
@@ -1728,8 +1730,13 @@ export function ConfigView(props: ConfigViewProps) {
                     </div>
 
                     <div className="grid grid-cols-2 gap-3">
-                      <label className="flex items-center justify-between gap-2 h-10 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] cursor-pointer">
-                        <span className="text-xs text-[var(--text-secondary)] truncate">启用自然语言（Tag+NL）</span>
+                      <label className="flex items-start justify-between gap-2.5 p-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] cursor-pointer">
+                        <div className="min-w-0 space-y-0.5">
+                          <span className="text-xs text-[var(--text-primary)] font-medium block">自然语言描述</span>
+                          <span className="text-[11px] text-[var(--text-muted)] block leading-snug">
+                            开：AI 为画面与每个角色额外写一段英文描述；关：只写 tag。4.5 约 512 token 上限，画得怪可关掉试试。
+                          </span>
+                        </div>
                         <input
                           type="checkbox"
                           checked={
@@ -1741,7 +1748,7 @@ export function ConfigView(props: ConfigViewProps) {
                               preferredPromptMode: (e.target.checked ? 'natural' : 'tags') as PromptMode,
                             })
                           }
-                          className="w-4 h-4 accent-[var(--accent)] shrink-0"
+                          className="w-4 h-4 mt-0.5 accent-[var(--accent)] shrink-0"
                         />
                       </label>
 

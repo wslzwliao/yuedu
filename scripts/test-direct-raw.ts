@@ -225,6 +225,8 @@ const built = buildDirectRawPrompt({
 });
 assert.ok(built.positivePrompt.includes('best quality'), 'prefix missing');
 assert.ok(built.positivePrompt.includes('very aesthetic'), 'suffix missing');
+assert.ok(built.positivePrompt.includes('detailed character illustration'), 'Danbooru tag lead missing in Tag+NL mode');
+assert.ok(!built.positivePrompt.includes('轻小说插画风格'), 'old pure natural prose lead should be gone');
 assert.ok(built.positivePrompt.includes('long silver hair'), 'female char tags missing');
 assert.ok(!built.positivePrompt.includes('short black hair'), 'male-only card should be excluded in femaleFocus');
 assert.ok(built.positivePrompt.length <= MAX_DIRECT_PROMPT_CHARS, `prompt too long: ${built.positivePrompt.length}`);
@@ -745,6 +747,26 @@ assert.ok(STRICT_SCENE_BOUNDARY_INSTRUCTION.includes('严禁入画'));
   assert.equal(parsedHybrid.aspect, 'landscape');
   assert.equal(parsedHybrid.charCaptions?.length, 1);
   assert.ok(parsedHybrid.charCaptions?.[0].caption.includes('She rests her chin'));
+
+  const parsedTagsOnly = parseLlmPromptOutput(
+    JSON.stringify({
+      positive: '1girl, medium shot, sunset',
+      nl: 'Warm evening light falls across the window.',
+      size: 'landscape',
+      charCaptions: [
+        {
+          name: '林晚晴',
+          caption: 'girl, silver hair, amber eyes, smile, looking at viewer',
+          nl: 'She rests her chin softly on her hand.',
+          negative: '',
+        },
+      ],
+    }),
+    undefined,
+    false
+  );
+  assert.equal(parsedTagsOnly.positive, '1girl, medium shot, sunset');
+  assert.ok(!parsedTagsOnly.charCaptions?.[0].caption.includes('She rests her chin'));
 }
 
 console.log(

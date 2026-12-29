@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowUpRight,
   BookmarkCheck,
   Copy,
@@ -382,6 +383,24 @@ export function ImageLightbox({
             </label>
 
             <div className="pt-3 border-t border-[var(--border-hairline)] space-y-3">
+              {Boolean(
+                recipe.fallbackReason ||
+                  (recipe.presetName &&
+                    /原文直发|提炼兜底|提炼失败|未配LLM/.test(recipe.presetName))
+              ) && (
+                <div className="flex items-start gap-2 p-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 text-xs text-amber-800 dark:text-amber-200 leading-relaxed">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="font-medium">
+                      本次返回异常，已回退使用原文（未采用 AI 提炼提示词）
+                    </p>
+                    <p className="text-[11px] opacity-90 break-words">
+                      原因：{recipe.fallbackReason || recipe.presetName}
+                    </p>
+                  </div>
+                </div>
+              )}
+
               <label className="block space-y-1">
                 <span className="text-xs font-medium text-[var(--text-muted)]">
                   前置词 / 画师串（翻译不改动）

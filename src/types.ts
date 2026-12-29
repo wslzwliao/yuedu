@@ -104,6 +104,7 @@ export interface IllustrationRecipe {
   seed: number;
   promptMode: PromptMode;
   presetName?: string;
+  fallbackReason?: string;
   userWish?: string;
 }
 
@@ -268,6 +269,7 @@ export interface QueueTask {
   contextSnippet?: string;
   promptMode: PromptMode;
   presetName?: string;
+  fallbackReason?: string;
   userWish?: string;
   error?: string;
   createdAt: number;

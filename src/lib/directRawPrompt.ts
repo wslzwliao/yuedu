@@ -760,17 +760,12 @@ export function buildDirectRawPrompt(params: {
     .filter(Boolean)
     .join(', ');
 
-  const leadPart =
-    promptMode === 'tags'
-      ? femaleFocus
-        ? '1girl, female focus, detailed character illustration, expressive eyes, cinematic lighting, depth of field, clear composition'
-        : 'detailed character illustration, expressive eyes, cinematic lighting, depth of field, clear composition'
-      : femaleFocus
-        ? '轻小说插画风格，以女性角色为视觉主体，自然光影与景深层次，突出人物外貌、服饰、神态与动作构图'
-        : '轻小说插画风格，以人物为视觉主体，自然光影与景深层次，突出角色外貌、服饰、神态与动作构图';
+  const leadPart = femaleFocus
+    ? '1girl, female focus, detailed character illustration, expressive eyes, cinematic lighting, depth of field, clear composition'
+    : 'detailed character illustration, expressive eyes, cinematic lighting, depth of field, clear composition';
 
   let tagHintPart = '';
-  if (promptMode === 'tags' && shouldAddTagHints) {
+  if (shouldAddTagHints) {
     const existingLower = `${leadPart} ${charPart}`.toLowerCase();
     const hints = extractTagHintsFromText(promptExcerpt, 12).filter(
       (tag) => !existingLower.includes(tag.toLowerCase())

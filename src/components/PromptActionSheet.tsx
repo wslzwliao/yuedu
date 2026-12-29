@@ -589,7 +589,7 @@ export function PromptActionSheet({
           ...(localPresetMessages && localPresetMessages.length > 1 ? { messages: localPresetMessages } : {}),
         });
         rawOutput = localResult.text;
-        parsed = parseLlmPromptOutput(rawOutput, stripTags);
+        parsed = parseLlmPromptOutput(rawOutput, stripTags, promptMode === 'natural');
         if (parsed.rejectedReason) {
           throw new Error(parsed.rejectedReason);
         }
@@ -621,7 +621,7 @@ export function PromptActionSheet({
             throw new Error(lastErr);
           }
           rawOutput = filteredRequest.restoreText(data.content || '');
-          parsed = parseLlmPromptOutput(rawOutput, stripTags);
+          parsed = parseLlmPromptOutput(rawOutput, stripTags, promptMode === 'natural');
           if (parsed.rejectedReason) {
             throw new Error(parsed.rejectedReason);
           }
