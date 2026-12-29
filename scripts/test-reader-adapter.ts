@@ -302,7 +302,7 @@ const lockedApply = applyTwinTailCharacterChanges({
 });
 assert.equal(lockedApply.ok, false);
 if (!lockedApply.ok) assert.match(lockedApply.error, /已锁定/);
-assert.deepEqual(lockedApply.ok ? lockedApply.characters : lockedApply.characters, transactionCards);
+assert.deepEqual(lockedApply.characters, transactionCards);
 
 
 assert.equal(parseTwinTailStoryboardOutput('not json'), null);
