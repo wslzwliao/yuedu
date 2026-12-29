@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Lock, LockOpen, RefreshCw, Trash2 } from 'lucide-react';
+import { Lock, LockOpen, RefreshCw, Trash2, Undo2 } from 'lucide-react';
 import { loadCharacterMemory, saveCharacterMemory } from '../lib/db';
 import {
-  deleteCharacterMemory, setCharacterMemoryLocked, type CharacterMemoryRecord,
+  deleteCharacterMemory, setCharacterMemoryLocked, undoLatestCharacterMemoryRevision, type CharacterMemoryRecord,
 } from '../lib/characterMemory';
 
 export function CharacterMemoryPanel({ bookId }: { bookId: string }) {
@@ -25,6 +25,17 @@ export function CharacterMemoryPanel({ bookId }: { bookId: string }) {
     const next = setCharacterMemoryLocked(store, bookId, record.characterId, !record.locked);
     await saveCharacterMemory(next); await refresh();
   };
+  const undo = async (record: CharacterMemoryRecord) => {
+    if (!window.confirm('撤销“' + record.name + '”最近一次连续性记忆修改？')) return;
+    const store = await loadCharacterMemory();
+    const result = undoLatestCharacterMemoryRevision(store, bookId, record.characterId);
+    if (!result.undone) {
+      setError('这条旧记录没有保存修改前快照，无法安全撤销。');
+      return;
+    }
+    await saveCharacterMemory(result.store);
+    await refresh();
+  };
   const remove = async (record: CharacterMemoryRecord) => {
     if (!window.confirm('删除“' + record.name + '”的连续性记忆？不会删除角色卡。')) return;
     const store = await loadCharacterMemory();
@@ -36,7 +47,7 @@ export function CharacterMemoryPanel({ bookId }: { bookId: string }) {
       <div className="flex items-center justify-between gap-3">
         <div>
           <h3 className="text-sm font-semibold">角色连续性记忆</h3>
-          <p className="mt-1 text-xs text-[var(--text-muted)]">与角色卡分开保存，按章节回注；锁定后自动提取不会覆盖记忆内容。</p>
+          <p className="mt-1 text-xs text-[var(--text-muted)]">与角色卡分开保存，按章节回注；锁定后自动提取不会覆盖记忆内容；新记录支持撤销最近一次有快照的修改。</p>
         </div>
         <button type="button" onClick={() => void refresh()} disabled={loading}
           className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-hairline)] px-3 py-2 text-xs">
@@ -63,6 +74,12 @@ export function CharacterMemoryPanel({ bookId }: { bookId: string }) {
                 className="rounded-md border border-[var(--border-hairline)] p-2 text-xs">
                 {record.locked ? <Lock className="h-3.5 w-3.5" /> : <LockOpen className="h-3.5 w-3.5" />}
               </button>
+              {record.revisions[record.revisions.length - 1]?.before && (
+                <button type="button" onClick={() => void undo(record)} title="撤销最近一次记忆修改"
+                  className="rounded-md border border-[var(--border-hairline)] p-2 text-xs">
+                  <Undo2 className="h-3.5 w-3.5" />
+                </button>
+              )}
               <button type="button" onClick={() => void remove(record)} title="删除记忆"
                 className="rounded-md border border-[var(--border-hairline)] p-2 text-[var(--danger)]">
                 <Trash2 className="h-3.5 w-3.5" />

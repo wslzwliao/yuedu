@@ -130,6 +130,7 @@ const SECTION_TABS: Array<{ id: ConfigSection; label: string }> = [
   { id: 'visual-lexicon', label: '视觉词库' },
   { id: 'audit', label: '审核过滤' },
   { id: 'local-ai', label: '本地 AI 插件' },
+  { id: 'twintail', label: '双马尾接入' },
   { id: 'system', label: '系统更新' },
 ];
 
@@ -2580,6 +2581,83 @@ export function ConfigView(props: ConfigViewProps) {
       )}
       {section === 'audit' && <AuditFilterPanel />}
       {section === 'local-ai' && <LocalAiPluginPanel />}
+
+      {section === 'twintail' && (
+        <div className="space-y-6 pt-6">
+          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3">
+            <h2 className="text-base font-semibold">TwinTail / 双马尾原生适配</h2>
+            <p className="text-sm text-[var(--text-secondary)] leading-6">
+              已内置适配双马尾的柏宝绘（BaiBai-Image）多分镜协议，直接运行原生适配代码，不执行第三方油猴脚本，无需安装 Tampermonkey 或打开其他网页。
+            </p>
+          </section>
+
+          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold">内置分镜预设</h3>
+                <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                  {presets.some((preset) => preset.id === 'preset-twintail-storyboard')
+                    ? '预设已安装，可直接用于阅读配图。'
+                    : '当前配置尚未加载内置预设，请刷新页面完成配置迁移。'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingPresetId('preset-twintail-storyboard');
+                  onSetActivePresetId('preset-twintail-storyboard');
+                }}
+                disabled={!presets.some((preset) => preset.id === 'preset-twintail-storyboard')}
+                className="h-9 px-3 rounded-lg bg-[var(--accent)] text-white text-xs font-medium disabled:opacity-40"
+              >
+                {activePresetId === 'preset-twintail-storyboard' ? '当前已启用' : '启用 TwinTail 预设'}
+              </button>
+            </div>
+            <p className="text-xs text-[var(--text-secondary)]">
+              启用后，从阅读页面生成插图时会按该预设规划 1–4 个分镜；每帧独立进入生图队列，按 P1、P2 等编号显示。
+            </p>
+          </section>
+
+          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
+            <div>
+              <h3 className="text-sm font-semibold">工具传输增强</h3>
+              <p className="text-xs text-[var(--text-secondary)] mt-1">
+                仅对识别到的柏宝绘请求生效。启用后会向云端模型提供 submit_story_output 工具接收完整分镜 JSON；关闭时仍可直接解析 JSON 文本。
+              </p>
+            </div>
+            <label className="flex items-start gap-3 rounded-xl border border-[var(--border-hairline)] p-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={openaiConfig.twinTailToolTransportEnabled === true}
+                onChange={(e) =>
+                  onSetOpenaiConfig({
+                    ...openaiConfig,
+                    twinTailToolTransportEnabled: e.target.checked,
+                  })
+                }
+                className="mt-1 accent-[var(--accent)]"
+              />
+              <span className="min-w-0">
+                <span className="block text-sm font-medium text-[var(--text-primary)]">
+                  启用 submit_story_output 工具传输
+                </span>
+                <span className="block text-xs text-[var(--text-secondary)] mt-1">
+                  仅影响云端模型请求；支持 Function Calling 时可开启，默认关闭。
+                </span>
+              </span>
+            </label>
+          </section>
+
+          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-2">
+            <h3 className="text-sm font-semibold">兼容与安全说明</h3>
+            <ul className="list-disc pl-5 space-y-1.5 text-sm text-[var(--text-secondary)]">
+              <li>分镜 changes.characters[] 会保留在图片详情中，须逐条审核确认后才会写入角色卡与连续性记忆，并支持事务性撤销。</li>
+              <li>每帧的 char_captions 与 center 坐标需要 NovelAI 兼容端点和 NAI 4/4.5/5 模型；不支持的端点会明确报错，不会静默丢弃角色槽位。</li>
+              <li>为保持安全边界，本应用未内嵌第三方 5.2 MB 油猴脚本运行时及破限开关。</li>
+            </ul>
+          </section>
+        </div>
+      )}
 
       {/* 7. Local Manual Git Update */}
       {section === 'system' && <SystemUpdatePanel />}
