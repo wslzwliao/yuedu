@@ -4,7 +4,7 @@ import {
   prepareReaderRequest,
   registerReaderRequestHook,
 } from '../src/lib/readerRequestAdapter';
-import { twinTailIllustrationRequestHook, parseTwinTailStoryboardOutput, extractTwinTailStoryboardToolOutput, prepareTwinTailIllustrationMessages } from '../src/lib/twintailIllustrationAdapter';
+import { twinTailIllustrationRequestHook, parseTwinTailStoryboardOutput, extractTwinTailStoryboardToolOutput, prepareTwinTailIllustrationMessages, validateTwinTailStoryboard } from '../src/lib/twintailIllustrationAdapter';
 import { parseLlmPromptOutput } from '../src/lib/promptBuilder';
 import { buildProviderRequest } from '../src/lib/providerProtocols';
 import { buildTwinTailStoryboardTool, prepareTwinTailToolTransportMessages } from '../src/lib/twintailIllustrationAdapter';
@@ -131,6 +131,9 @@ assert.equal(storyboard?.thinking, 'two scene checks');
 // The queue layer rejects batches above four frames instead of silently creating a partial batch.
 const fiveFrameStoryboard = parseTwinTailStoryboardOutput(JSON.stringify({ images: Array.from({ length: 5 }, (_, index) => ({ position: `P${index + 1}`, positive_prompt: `frame ${index + 1}` })) }));
 assert.equal(fiveFrameStoryboard?.frames.length, 5);
+assert.match(validateTwinTailStoryboard(fiveFrameStoryboard) || '', /最多生成 4 帧/);
+assert.match(validateTwinTailStoryboard(null) || '', /无法解析/);
+assert.equal(validateTwinTailStoryboard(storyboard), null);
 
 const pageMap = parseTwinTailStoryboardOutput(JSON.stringify({
   pages: { P3: { tag: '1girl, reading', negative: 'text' } },
