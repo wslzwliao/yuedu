@@ -70,10 +70,23 @@ export function prepareTwinTailClientBody(
   });
   const host = typeof window !== 'undefined' ? window.__TWINTAIL_EMBEDDED_HOST__ : undefined;
   if (!host) return { endpoint: provider.endpoint };
+  const diagnostic = (outcome: string, reason?: string) => {
+    try {
+      host.onDiagnostic?.({
+        source: 'yuedu-request-adapter',
+        outcome,
+        protocol: input.protocol,
+        model: input.model,
+        caller: input.caller || 'yuedu-reader',
+        ...(reason ? { reason: reason.slice(0, 120) } : {}),
+      });
+    } catch { /* Diagnostics must never affect request delivery. */ }
+  };
   let api: ReturnType<typeof getTwinTailApi>;
   try {
     api = getTwinTailApi();
   } catch {
+    diagnostic('api-unavailable');
     return { endpoint: provider.endpoint };
   }
 
@@ -108,18 +121,23 @@ export function prepareTwinTailClientBody(
       requestMeta,
     ) as Record<string, unknown> | undefined;
     if (!result || result.kind !== 'prepared' || typeof result.body !== 'string') {
+      const reason = typeof result?.reason === 'string' ? result.reason : undefined;
+      diagnostic(typeof result?.kind === 'string' ? result.kind : 'invalid-result', reason);
       return { endpoint: provider.endpoint, result };
     }
     try {
       const body = JSON.parse(result.body);
       if (body && typeof body === 'object' && !Array.isArray(body)) {
+        diagnostic('prepared');
         return { endpoint: provider.endpoint, body: body as Record<string, unknown>, result };
       }
     } catch (error) {
+      diagnostic('invalid-prepared-body');
       console.warn('[twintail-client] TwinTail returned invalid request JSON; using server-built body', error);
     }
     return { endpoint: provider.endpoint, result };
   } catch (error) {
+    diagnostic('prepare-error', error instanceof Error ? error.message : 'unknown-error');
     console.warn('[twintail-client] TwinTail prepareRequest failed; using server-built body', error);
     return { endpoint: provider.endpoint };
   } finally {
