@@ -8,7 +8,7 @@ import { twinTailIllustrationRequestHook, parseTwinTailStoryboardOutput, extract
 import { parseLlmPromptOutput } from '../src/lib/promptBuilder';
 import { buildProviderRequest } from '../src/lib/providerProtocols';
 import { buildTwinTailStoryboardTool, prepareTwinTailToolTransportMessages } from '../src/lib/twintailIllustrationAdapter';
-import { buildTwinTailCharacterChangeReview } from '../src/lib/characterExtractor';
+import { buildTwinTailCharacterChangeReview } from '../src/lib/twinTailCharacterChanges';
 import { EMPTY_CHARACTER_MEMORY, upsertCharacterMemory, undoLatestCharacterMemoryRevision, setCharacterMemoryLocked } from '../src/lib/characterMemory';
 
 const messages = [
