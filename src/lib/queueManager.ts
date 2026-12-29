@@ -475,7 +475,7 @@ class ImageQueueManager {
         rawOutput = localResult.text;
         parsed = parseLlmPromptOutput(rawOutput, stripTags, promptMode === 'natural');
         if (parsed.rejectedReason) throw new Error(parsed.rejectedReason);
-        if (!parsed.positive && !(twinTailStoryboardEnabled && parseTwinTailStoryboardOutput(rawOutput))) throw new Error('本地模型没有生成有效的英文绘图提示词');
+        if (!parsed.positive && !(twinTailStoryboardEnabled && parseTwinTailStoryboardOutput(rawOutput, promptMode === 'natural'))) throw new Error('本地模型没有生成有效的英文绘图提示词');
       } else {
         if (!preset) throw new Error('请先在配置中设置提示词预设');
         const compiledBase = compilePresetMessages({
@@ -579,7 +579,7 @@ class ImageQueueManager {
           throw new Error(parsed.rejectedReason);
         }
 
-        if (!parsed.positive && !(twinTailStoryboardEnabled && parseTwinTailStoryboardOutput(rawOutput))) {
+        if (!parsed.positive && !(twinTailStoryboardEnabled && parseTwinTailStoryboardOutput(rawOutput, promptMode === 'natural'))) {
           const modeHint =
             promptMode === 'tags'
               ? '只写英文 Danbooru 标签（逗号分隔，不要写自然语言句子）'
@@ -620,7 +620,7 @@ class ImageQueueManager {
           throw new Error(parsed.rejectedReason);
         }
 
-        if (!parsed.positive && !(twinTailStoryboardEnabled && parseTwinTailStoryboardOutput(rawOutput))) {
+        if (!parsed.positive && !(twinTailStoryboardEnabled && parseTwinTailStoryboardOutput(rawOutput, promptMode === 'natural'))) {
           throw new Error(
             firstErrMessage
               ? `模型多次返回空内容（首次原因：${firstErrMessage}）`
@@ -669,7 +669,7 @@ class ImageQueueManager {
       );
 
       // Only TwinTail BaiBai-Image requests may fan out into multiple image jobs.
-      const storyboard = twinTailStoryboardEnabled ? parseTwinTailStoryboardOutput(rawOutput) : null;
+      const storyboard = twinTailStoryboardEnabled ? parseTwinTailStoryboardOutput(rawOutput, promptMode === 'natural') : null;
       if (storyboard && storyboard.frames.length > 0) {
         const batchId = `storyboard-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
         const frameTasks: QueueTask[] = storyboard.frames.map((frame, frameIndex) => {
