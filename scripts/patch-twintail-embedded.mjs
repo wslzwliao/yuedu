@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const input = process.argv[2];
-const output = process.argv[3] || 'vendor/twintail/twintail-v5.6.31.embedded.js';
+const output = process.argv[3] || 'public/vendor/twintail/twintail-v5.6.31.embedded.js';
 if (!input) {
   console.error('Usage: node scripts/patch-twintail-embedded.mjs <twin-tail-plugin.json> [output.js]');
   process.exit(2);
@@ -74,11 +74,11 @@ const patches = [
         if (!host.storage || typeof host.storage.getItem !== 'function' || typeof host.storage.setItem !== 'function') {
             throw new Error('TwinTail embedded storage must implement getItem/setItem');
         }
+        runtime.embeddedMode = true;
         loadSettings();
         loadPaddingLibrary();
         try { loadRunHistory(); } catch (err) { console.warn(\`[\${SCRIPT_NAME}] 读取请求日志失败\`, err); }
         exposeApi();
-        runtime.embeddedMode = true;
         return true;
     }
 
