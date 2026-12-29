@@ -6,10 +6,12 @@ const host = {
   mode: 'embedded' as const,
   storage: { getItem: () => null, setItem: () => undefined },
   getChatMessages: () => [{ role: 'user', mes: 'old context' }],
+  onDiagnostic: (event: Record<string, unknown>) => diagnostics.push(event),
 };
 let capturedChat: Record<string, unknown>[] = [];
 let capturedUrl = '';
 let capturedBody: Record<string, unknown> = {};
+const diagnostics: Record<string, unknown>[] = [];
 Object.defineProperty(globalThis, 'window', {
   configurable: true,
   value: {
@@ -79,6 +81,7 @@ try {
     assert.ok(item.expectedShape in capturedBody, `${item.protocol} provider body shape`);
     assert.equal(capturedChat.at(-1)?.mes, 'chapter excerpt');
     assert.equal(host.getChatMessages, originalGetter);
+    assert.equal(diagnostics.at(-1)?.outcome, 'prepared');
     if (item.protocol !== 'gemini') assert.equal(capturedBody.model, 'test-model');
   }
   console.log('TwinTail browser request protocol fixtures passed');
