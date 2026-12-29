@@ -30,7 +30,7 @@ let lastResult: Record<string, unknown> | null = null;
   prepareRequest(raw: string, url = '', meta: Record<string, unknown> | null = null) {
     seenRaw = raw;
     seenUrl = url;
-    seenMeta = meta;
+    seenMeta = meta ?? {};
     return lastResult;
   },
 };
