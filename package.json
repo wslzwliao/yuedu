@@ -22,7 +22,10 @@
     "patch:twintail:embedded": "node scripts/patch-twintail-embedded.mjs",
     "test:twintail-provider-hook": "tsx scripts/test-twintail-provider-hook.ts",
     "assemble:twintail:embedded": "node scripts/assemble-twintail-embedded.mjs",
-    "check:twintail:embedded": "npm run assemble:twintail:embedded && node --check vendor/twintail/twintail-v5.6.31.embedded.js"
+    "check:twintail:embedded": "npm run assemble:twintail:embedded && node --check vendor/twintail/twintail-v5.6.31.embedded.js",
+    "predev": "npm run assemble:twintail:embedded",
+    "prebuild": "npm run assemble:twintail:embedded",
+    "prestart": "npm run assemble:twintail:embedded"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
