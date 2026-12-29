@@ -498,6 +498,7 @@ export default function App() {
       const batchIllustrations = ill.recipe.storyboardBatchId
         ? illustrations.filter((item) => item.bookId === ill.bookId && item.recipe.storyboardBatchId === ill.recipe.storyboardBatchId)
         : [ill];
+      if (!batchIllustrations.some((item) => item.id === ill.id)) batchIllustrations.push(ill);
       const updatedIllustrations = batchIllustrations.map((item) => ({
         ...item,
         recipe: { ...item.recipe, twinTailCharacterChangeUndo: result.undoToken },
@@ -543,6 +544,7 @@ export default function App() {
       const batchIllustrations = token.storyboardBatchId
         ? illustrations.filter((item) => item.bookId === ill.bookId && item.recipe.storyboardBatchId === token.storyboardBatchId)
         : [ill];
+      if (!batchIllustrations.some((item) => item.id === ill.id)) batchIllustrations.push(ill);
       const updatedIllustrations = batchIllustrations.map((item) => ({
         ...item,
         recipe: { ...item.recipe, twinTailCharacterChangeUndo: undefined },
