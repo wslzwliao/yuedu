@@ -38,17 +38,17 @@
 
 ## 当前重点与未完成
 1. 检查常规角色提取与 TwinTail 应用是否存在重复写入/字段覆盖，确保两条路径边界清晰。
-2. 进入本地端到端联调：启动 yuedu，验证用户实际模型、function tool（如启用）、1–4 帧规划、逐帧队列和图像生成端点。
+2. 进入本地端到端联调：按 package.json 的 `npm run dev`（或 `bun run dev`）启动 yuedu，验证用户实际模型、function tool（如启用）、1–4 帧规划、逐帧队列和图像生成端点。
 3. 记录联调中出现的真实协议/提示词/队列问题，再按实测修复；不要凭空增加其他生图插件支持。
 4. 联调后再整理设置入口与剩余重复 UI；不要为了整洁提前重写稳定模块。
 
 ## 当前 Git 状态
 - 仓库：`wslzwliao/yuedu`
 - 工作分支：`feature/twintail-reader-adapter`
-- 工作分支：<https://github.com/wslzwliao/yuedu/tree/feature/twintail-reader-adapter>（最新交接提交：`1904671134358b227c8c3f6a0d5617d54e63a1d0`；最近一次代码验证提交：`fa8cda018cbb0c6c3d2434930997ab1a1d05d373`）
+- 工作分支：<https://github.com/wslzwliao/yuedu/tree/feature/twintail-reader-adapter>（最新交接提交：`12c060c59aa57d5740dd938500758e769146e1a2`；最近一次代码验证提交：`12c060c59aa57d5740dd938500758e769146e1a2`）
 - PR #7：<https://github.com/wslzwliao/yuedu/pull/7>，保持 Draft/open；未合并。
 - PR base 曾落后 main；同步前需重新比较并谨慎处理 diverged 状态。未经用户明确授权，不合并 PR、不修改 main。
-- 角色事务、并发锁定/编辑保护及锁定状态加载 UI CI：<https://github.com/wslzwliao/yuedu/actions/runs/52564707277>（success；TypeScript、Reader adapter tests、生产构建通过）。删除最后撤销入口的确认保护 CI：<https://github.com/wslzwliao/yuedu/actions/runs/52564982015>（success）。TwinTail 绕过通用自动角色同步的最新提交 CI：<https://github.com/wslzwliao/yuedu/actions/runs/52565084629>（运行中）。
+- 角色事务、并发锁定/编辑保护及锁定状态加载 UI CI：<https://github.com/wslzwliao/yuedu/actions/runs/52564707277>（success；TypeScript、Reader adapter tests、生产构建通过）。删除最后撤销入口的确认保护 CI：<https://github.com/wslzwliao/yuedu/actions/runs/52564982015>（success）。TwinTail 绕过通用自动角色同步的 CI：<https://github.com/wslzwliao/yuedu/actions/runs/52565084629>（success）。分镜端点继承、1–4 帧校验、无效 JSON 不降级及 reader adapter 测试的最新 CI：<https://github.com/wslzwliao/yuedu/actions/runs/52565902459>（success；TypeScript、核心/集成/安全测试、Reader adapter tests、生产构建全部通过）。
 - 用户本机未启动项目；本地真实模型/生图服务联调尚未完成。
 
 ## 重要约束
