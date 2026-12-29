@@ -25,6 +25,7 @@ import type {
   ReplaceRule,
 } from '../types';
 import { applyOutputReplaceRules, stripCustomXmlTags, transformNovelText } from '../lib/textEngine';
+import { cleanPromptTextCopy } from '../lib/textCleaner';
 import { DEFAULT_STRIP_TAGS, isNaturalLanguageModel } from '../defaults';
 import { loadAuditFilterConfig, prepareReaderPromptMessages } from '../lib/auditFilterReaderAdapter';
 import {
@@ -333,22 +334,37 @@ export function PromptActionSheet({
     return formatChapterCastHint(memoryRecords, target.chapter.index);
   }, [memoryRecords, target]);
 
+  const protectedCharTerms = useMemo(
+    () => availableCharacters.flatMap((c) => [c.name, ...(c.aliases || [])]),
+    [availableCharacters]
+  );
+
+  const cleanedSelection = useMemo(
+    () => cleanPromptTextCopy(rawSelection, protectedCharTerms) || rawSelection,
+    [rawSelection, protectedCharTerms]
+  );
+
+  const cleanedContext = useMemo(
+    () => cleanPromptTextCopy(contextSnippet, protectedCharTerms),
+    [contextSnippet, protectedCharTerms]
+  );
+
   const compiledMessages = useMemo(() => {
     if (!activePreset || !activeScheme || !target) return [];
     const base = ensureSelectionInMessages(
       compilePresetMessages({
         preset: activePreset,
         promptMode,
-        selection: rawSelection,
-        context: contextSnippet,
+        selection: cleanedSelection,
+        context: cleanedContext,
         matchedCharacters: chosenCharacters,
         contextCandidates: contextCandidateCharacters,
         chapterCastHint,
         scheme: activeScheme,
       }),
-      rawSelection,
+      cleanedSelection,
       {
-        contextSnippet,
+        contextSnippet: cleanedContext,
         userWish,
         matchedCharacters: chosenCharacters,
         contextCandidates: contextCandidateCharacters,
@@ -379,7 +395,7 @@ export function PromptActionSheet({
         ].join('\n'),
       },
     ];
-  }, [activePreset, activeScheme, target, promptMode, rawSelection, contextSnippet, chosenCharacters, contextCandidateCharacters, chapterCastHint, availableCharacters, memoryRecords, userWish]);
+  }, [activePreset, activeScheme, target, promptMode, cleanedSelection, cleanedContext, chosenCharacters, contextCandidateCharacters, chapterCastHint, availableCharacters, memoryRecords, userWish]);
 
   const enqueueNow = useCallback(
     (
@@ -539,16 +555,16 @@ export function PromptActionSheet({
                 compilePresetMessages({
                   preset: activePreset,
                   promptMode,
-                  selection: rawSelection,
-                  context: contextSnippet,
+                  selection: cleanedSelection,
+                  context: cleanedContext,
                   matchedCharacters: chosenCharacters,
                   contextCandidates: contextCandidateCharacters,
                   chapterCastHint,
                   scheme: activeScheme,
                 }),
-                rawSelection,
+                cleanedSelection,
                 {
-                  contextSnippet,
+                  contextSnippet: cleanedContext,
                   userWish,
                   matchedCharacters: chosenCharacters,
                   contextCandidates: contextCandidateCharacters,
@@ -580,8 +596,8 @@ export function PromptActionSheet({
             : []),
         ].join('\n');
         const localResult = await localAiPlugin.generatePrompt(localAiSettings, {
-          selection: rawSelection,
-          context: contextSnippet,
+          selection: cleanedSelection,
+          context: cleanedContext,
           characters: localCharLines,
           style: activeScheme?.name || '',
           userWish: userWish.trim(),

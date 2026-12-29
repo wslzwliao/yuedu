@@ -38,6 +38,7 @@ import {
   STRICT_SCENE_BOUNDARY_INSTRUCTION,
 } from './promptBuilder';
 import { applyOutputReplaceRules, stripCustomXmlTags, transformNovelText } from './textEngine';
+import { cleanPromptTextCopy } from './textCleaner';
 import { prepareReaderPromptMessages } from './auditFilterReaderAdapter';
 import { buildDirectRawPrompt } from './directRawPrompt';
 import { translateRawTextForPrompt } from './translator';
@@ -388,6 +389,9 @@ class ImageQueueManager {
       const memoryStore = await loadCharacterMemory();
       const bookMemoryRecords = memoryStore.records.filter((r) => r.bookId === book.id);
       const chapterCastHint = formatChapterCastHint(bookMemoryRecords, chapter.index);
+      const protectedCharTerms = scopedCharacters.flatMap((c) => [c.name, ...(c.aliases || [])]);
+      const cleanedSelection = cleanPromptTextCopy(rawSelection, protectedCharTerms) || rawSelection;
+      const cleanedContext = cleanPromptTextCopy(contextSnippet, protectedCharTerms);
       const memoryContext = renderCharacterMemoryContext(
         recallCharacterMemories(memoryStore, book.id, chapter.index, 20)
       );
@@ -407,16 +411,16 @@ class ImageQueueManager {
                 compilePresetMessages({
                   preset,
                   promptMode,
-                  selection: rawSelection,
-                  context: contextSnippet,
+                  selection: cleanedSelection,
+                  context: cleanedContext,
                   matchedCharacters: matchedChars,
                   contextCandidates,
                   chapterCastHint,
                   scheme,
                 }),
-                rawSelection,
+                cleanedSelection,
                 {
-                  contextSnippet,
+                  contextSnippet: cleanedContext,
                   userWish: userWishText,
                   matchedCharacters: matchedChars,
                   contextCandidates,
@@ -454,8 +458,8 @@ class ImageQueueManager {
             : []),
         ].join('\n');
         const localResult = await localAiPlugin.generatePrompt(localAiSettings, {
-          selection: rawSelection,
-          context: [contextSnippet, memoryContext ? `【角色连续性记忆】\n${memoryContext}` : ''].filter(Boolean).join('\n'),
+          selection: cleanedSelection,
+          context: [cleanedContext, memoryContext ? `【角色连续性记忆】\n${memoryContext}` : ''].filter(Boolean).join('\n'),
           characters: localCharLines,
           style: scheme.name,
           userWish: userWishText,
@@ -471,8 +475,8 @@ class ImageQueueManager {
         const compiledBase = compilePresetMessages({
           preset,
           promptMode,
-          selection: rawSelection,
-          context: contextSnippet,
+          selection: cleanedSelection,
+          context: cleanedContext,
           matchedCharacters: matchedChars,
           contextCandidates,
           chapterCastHint,
@@ -483,8 +487,8 @@ class ImageQueueManager {
           throw new Error('当前提示词预设没有启用的内容块');
         }
 
-        const compiledMessages = ensureSelectionInMessages(compiledBase, rawSelection, {
-          contextSnippet,
+        const compiledMessages = ensureSelectionInMessages(compiledBase, cleanedSelection, {
+          contextSnippet: cleanedContext,
           userWish: userWishText,
           matchedCharacters: matchedChars,
           contextCandidates,

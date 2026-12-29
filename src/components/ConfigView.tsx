@@ -52,6 +52,7 @@ import {
 } from '../lib/textEngine';
 import { AuditFilterPanel } from './AuditFilterPanel';
 import { VisualSceneLexiconPanel } from './VisualSceneLexiconPanel';
+import { TextCleaningPanel } from './TextCleaningPanel';
 import { SystemUpdatePanel } from './SystemUpdatePanel';
 import { LocalAiPluginPanel } from './LocalAiPluginPanel';
 import { prepareReaderPromptMessages } from '../lib/auditFilterReaderAdapter';
@@ -125,6 +126,7 @@ const SECTION_TABS: Array<{ id: ConfigSection; label: string }> = [
   { id: 'schemes', label: '画风方案' },
   { id: 'characters', label: '角色卡' },
   { id: 'rules', label: '替换净化' },
+  { id: 'cleaning', label: '原文清洗' },
   { id: 'visual-lexicon', label: '视觉词库' },
   { id: 'audit', label: '审核过滤' },
   { id: 'local-ai', label: '本地 AI 插件' },
@@ -2560,7 +2562,10 @@ export function ConfigView(props: ConfigViewProps) {
         </div>
       )}
 
-      {/* 6. Prompt Audit & Privacy Filter */}
+      {/* 6. Raw-text Cleaning & Prompt Audit */}
+      {section === 'cleaning' && (
+        <TextCleaningPanel characters={characters} activeBookId={activeBookId || undefined} />
+      )}
       {section === 'visual-lexicon' && (
         <VisualSceneLexiconPanel
           books={books}
