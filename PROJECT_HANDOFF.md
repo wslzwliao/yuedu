@@ -799,3 +799,36 @@ CI 证据：
   - TwinTail embedded adapter checks：run `52592664647`，success。
   - Validate prompt security PR：run `52592664644`，success。
 - 以上 CI 验证覆盖类型检查、构建及现有自动化测试；仍不等同真实浏览器或真实模型端到端联调。
+
+
+## 17. 请求诊断与启动失败隔离（2026-12-30）
+
+### 本轮完成
+- 阅读器 React 根组件先渲染，TwinTail runtime 在后台异步加载；加载过程不再阻塞阅读。
+- 脚本加载设置 10 秒超时；成功/失败时清理事件监听和计时器；失败恢复 embedded host adapter。
+- 请求适配器通过 Host Adapter 的 `onDiagnostic` 回调报告有限诊断事件：
+  - `prepared`
+  - 原版返回的 `bypass` / `lrl-skip` 等 kind
+  - `api-unavailable`
+  - `invalid-result` / `invalid-prepared-body`
+  - `prepare-error`
+- 诊断字段只包含来源、结果类别、协议、模型名、调用来源和可选的短原因；不记录 API key、完整请求 body 或小说正文。
+- 增加 client request fixture，验证 prepared 请求会发出 `prepared` 诊断，同时继续验证 host chat callback 在调用结束后恢复。
+
+### 代码提交
+- `b57c65d`：阅读器不再等待 TwinTail 启动。
+- `465cbcbbefb7795fe238e31cf911d80ec0b3ebfc`：修正脚本节点空值收窄。
+- `8e0d0c41fb68923dd725ba92646581140a0f3aee`：加入请求诊断事件。
+- `6420ad25bf15a8b0ce55a3c80f4dbce58b31ed5b`：接入 console 诊断输出。
+- `7f2919431358963952d443064a475a98515609b5`：增加诊断 fixture 断言。
+
+### 最新 CI
+- TwinTail embedded adapter checks：run `52592889393`，success。
+- Validate prompt security PR：run `52592889409`，success。
+- 两条 workflow 均针对提交 `7f291943`；此前中间提交出现的 TypeScript 错误已在 `465cbcbb` 修正，最新完整 CI 通过。
+
+### 尚未完成
+- 没有在真实浏览器中运行 smoke test；CI 不等于本地浏览器运行。
+- 没有连接真实模型服务商进行端到端联调。
+- 当前 `prepareTwinTailClientBody()` 实际调用仍位于云端插图提示词生成路径；通用章节续写模型请求链尚未接入。
+- 下一步应补充浏览器 smoke harness，并确认真实运行时日志中能看到 `TwinTail runtime ready` 和 `prepared/bypass` 诊断，再验证 provider 传输。
