@@ -1,4 +1,5 @@
-abel class="ufi-choice"><input type="radio" name="ufi-plugin-input-mode" value="zhuyin"><span>二 · 注音</span></label>',
+-input-mode" value="json_escape"><span>一 · 输入整包转义</span></label>',
+            '<label class="ufi-choice"><input type="radio" name="ufi-plugin-input-mode" value="zhuyin"><span>二 · 注音</span></label>',
             '<label class="ufi-choice"><input type="radio" name="ufi-plugin-input-mode" value="hybrid_image"><span>三 · 输入转图片<span class="ufi-choice-sub">（会改变提示词中世界书的位置）</span></span></label>',
             '<label class="ufi-choice"><input type="radio" name="ufi-plugin-input-mode" value="compact"><span>四 · 输入码点转义</span></label>',
             '<label class="ufi-choice active" style="grid-column:1/-1;"><input type="radio" name="ufi-plugin-input-mode" value="b64" checked><span>五 · 输入 B64 转义</span></label>',
@@ -1960,7 +1961,7 @@ abel class="ufi-choice"><input type="radio" name="ufi-plugin-input-mode" value="
     const scanClicheRadarPreviewBridge = m => callTaCoreCliche('scanClicheRadarPreview', [m], () => ({ hits: [], scannedFloors: 0 }));
 
     function exposeApi() {
-        const host = rootWindow();
+        const host = embeddedHost() ? window : rootWindow();
         const api = {
             instanceId: INSTANCE_ID,
             version: VERSION,
@@ -3916,14 +3917,14 @@ abel class="ufi-choice"><input type="radio" name="ufi-plugin-input-mode" value="
     function initEmbedded() {
         const host = embeddedHost();
         if (!host) throw new Error('TwinTail embedded host adapter is missing');
-        if (host.storage && (typeof host.storage.getItem !== 'function' || typeof host.storage.setItem !== 'function')) {
+        if (!host.storage || typeof host.storage.getItem !== 'function' || typeof host.storage.setItem !== 'function') {
             throw new Error('TwinTail embedded storage must implement getItem/setItem');
         }
+        runtime.embeddedMode = true;
         loadSettings();
         loadPaddingLibrary();
         try { loadRunHistory(); } catch (err) { console.warn(`[${SCRIPT_NAME}] 读取请求日志失败`, err); }
         exposeApi();
-        runtime.embeddedMode = true;
         return true;
     }
 
