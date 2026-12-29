@@ -466,3 +466,26 @@ prepareRequest
 4. 之后再实现并运行 TypeScript 检查与 fixture 测试；未实际执行前不得宣称测试通过。
 
 约束继续有效：只改 `feature/twintail-reader-adapter`，不改 main、不合并 PR #7；保留原版大接口优先，不先做大规模拆分；不新增/强化绕过模型服务商安全防护功能。
+
+
+
+## 16. 2026-12-30：完整 provider request hook 已落地
+
+本轮在 `feature/twintail-reader-adapter` 完成了第一处可运行的宿主接入代码（仍未接入原版 TwinTail 核心）：
+
+- `readerRequestAdapter.ts` 新增 `ProviderRequestContext`、`ReaderHostContext`、`ProviderRequestHook`、`registerProviderRequestHook()` 与 `prepareProviderRequestBody()`。
+- 新 hook 位于原有 messages hook 之后、provider 请求真正发送之前。它拿到完整协议 body、最终 endpoint、protocol/model、attempt、taskKind、stream 和 caller；保留 OpenAI Chat Completions、Responses、Gemini、Anthropic 各自原始 body 结构。
+- `server.ts` 已在 `buildProviderRequest()` 后、`safeFetch()` 前调用新 hook，并发送 hook 返回的 body。现有 BaiBai illustration messages hook 保持原样。
+- 增加 `scripts/test-provider-request-hooks.ts` 和 npm script `test:provider-request-hooks`，覆盖 body 字段保留、可修改、上下文传递、异常隔离和注销行为。
+- 明确暂未提供 ReaderHostContext：目前不伪造 TwinTail 所需的当前用户楼层/聊天 tail。后续需从 yuedu 实际阅读会话中注入真实 context。
+
+### 验证状态
+
+代码已提交 GitHub；本执行环境未运行项目 npm install、`npm run lint` 或 fixture 脚本，因此测试状态为“待本地执行”，不能称为通过。新 hook 目前没有注册 TwinTail 核心处理器，故不会改变当前模型请求行为。
+
+### 下一步
+
+1. 检查本轮新增接口的类型兼容性并补齐 ReaderHostContext 的 yuedu 数据来源。
+2. 继续追踪原版 v5.6.31 设置、文本库、run history 的存储 helper，确定最小 headless storage/runtime 注入点。
+3. 从原版源文件构建可审计的 vendored runtime（保留原版 API 对象），增加显式 headless 启动方式；不能让原版文件末尾的自动 `init()` 在 yuedu 中触发。
+4. 最后注册 TwinTail 的 `prepareRequest` 适配器，逐项验证 prepared/bypass/lrl-skip 等返回分支。
