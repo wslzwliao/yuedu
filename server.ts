@@ -10,6 +10,7 @@ import net from 'net';
 import os from 'os';
 import path from 'path';
 import { extractProviderResponse } from './src/lib/requestPipeline.ts';
+import { validateNativeCharacterSlotCompatibility } from './src/lib/imageEndpointCompatibility.ts';
 import { buildProviderRequest, type ProviderProtocol } from './src/lib/providerProtocols.ts';
 import { prepareReaderRequest, finalizeReaderResponse, registerReaderRequestHook } from './src/lib/readerRequestAdapter.ts';
 import { buildTwinTailStoryboardTool, extractTwinTailStoryboardToolOutput, isTwinTailBaiBaiImageRequest, prepareTwinTailToolTransportMessages, twinTailIllustrationRequestHook } from './src/lib/twintailIllustrationAdapter.ts';
@@ -1971,6 +1972,16 @@ app.post('/api/proxy/image', async (req: Request, res: Response) => {
       customExtraFields,
       charCaptions,
     } = req.body ?? {};
+
+    const slotCompatibilityError = validateNativeCharacterSlotCompatibility(
+      String(payloadFormat),
+      String(model),
+      charCaptions,
+    );
+    if (slotCompatibilityError) {
+      res.status(400).json({ error: slotCompatibilityError });
+      return;
+    }
 
     if (typeof endpointUrl !== 'string' || !endpointUrl.trim()) {
       recordApiLog({
