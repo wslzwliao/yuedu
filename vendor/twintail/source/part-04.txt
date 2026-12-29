@@ -1,3 +1,7 @@
+&& !lead.startsWith('<'))
+                    ? (this.prefillPrefix + combined)
+                    : combined;
+            }
             if (this.chatu8Sanitizer.enabled) {
                 contentTail = this.chatu8Sanitizer.feed(contentTail || '') + this.chatu8Sanitizer.flush();
             }
@@ -11134,5 +11138,4 @@
 #${PANEL_ID} .ufi-hulu-c.tl{top:7px;left:7px;border-top-width:1.5px;border-left-width:1.5px;border-top-left-radius:4px;}
 #${PANEL_ID} .ufi-hulu-c.tr{top:7px;right:7px;border-top-width:1.5px;border-right-width:1.5px;border-top-right-radius:4px;}
 #${PANEL_ID} .ufi-hulu-c.bl{bottom:6px;left:7px;border-bottom-width:1.5px;border-left-width:1.5px;border-bottom-left-radius:4px;}
-#${PANEL_ID} .ufi-hulu-c.br{bottom:6px;right:7px;border-bottom-width:1.5px;border-right-width:1.5px;border-bottom-right-radius:4px;}
-#${PANEL_ID} .ufi-hulu-c.tr::after,#${PANEL_ID} .ufi-hulu-c.bl::after{content:"";position:absolute;width:4px;height:
+#${PANEL_ID} .ufi-hulu-c.br{bottom:6px;right:7px;border-bottom-width:1.5px;border-right-width:1.5px;border-bottom-right-rad
