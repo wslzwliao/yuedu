@@ -607,25 +607,27 @@ prepareRequest
 - embedded 初始化分支当前加载原版设置、文本库和请求历史，再调用原版 `exposeApi()`；普通 userscript `init()` 路径保留。
 - embedded host 分支已接入自定义 storage、聊天消息 provider、可选 context；并对酒馆 backend/Script.data 同步作了跳过处理。
 
-### 11.2 浏览器启动链已经存在，模型请求链尚未接通
+### 11.2 浏览器启动与云端插图提示词请求链均已接通（静态代码确认）
 
-本轮检查 `src/main.tsx`，确认此前遗漏了已有的 bootstrap：
+本轮检查发现上一版本交接文档遗漏了 `queueManager.ts` 中已经存在的实际调用，因此纠正“模型请求链尚未接通”的判断。
 
-1. 应用入口已在 React 渲染前调用 `installTwinTailEmbeddedHost()`。
-2. 宿主 storage 使用 `yuedu:twintail:` 前缀隔离 TwinTail 的 localStorage key。
-3. 随后动态加载 `/vendor/twintail/twintail-v5.6.31.embedded.js`，等待原版 IIFE 的下一轮任务执行，再检查 `window.__twintailPlugin__.prepareRequest` 是否出现。
-4. vendor 运行时加载失败不会阻止 yuedu 阅读，当前以 console warning 降级。
+1. `src/main.tsx` 已在 React 渲染前安装 embedded host，再加载 vendor classic script，并检查 `window.__twintailPlugin__.prepareRequest`。
+2. `src/lib/queueManager.ts` 已导入 `prepareTwinTailClientBody()`。在云端插图提示词生成的 `callProxy()` 内，先执行 `prepareReaderPromptMessages()`，再调用原版 TwinTail 核心。
+3. 传给原版的消息就是当前提示词生成请求的完整消息：系统/预设提示、选区正文、前后文、角色信息和其他 prompt blocks；同时传入 protocol、model、book/chapter/preset 标识及 caller。
+4. `prepareTwinTailClientBody()` 在浏览器侧构造 provider-specific body，并调用 `api.prepareRequest(JSON.stringify(provider.body), provider.endpoint, requestMeta)`。它临时把 yuedu 当前请求消息提供给 TwinTail 的 chat history resolver。
+5. 仅当原版明确返回 `kind === 'prepared'` 且 body 是合法 JSON object 时，才把 body 放进 `twinTailPreparedBody`。旁路、跳过、API 不可用或返回无效时，属性为 undefined，服务端继续使用自己的原始 provider body。
+6. `server.ts` 的 `/api/proxy/openai` 已读取 `twinTailPreparedBody`，并在发送前用该 body 替换 provider body；空回/截断重试时只调整 token budget，保留原版预处理结果。
+7. 当前工具传输模式会跳过浏览器端 TwinTail body preparation，继续使用服务端已有专用 tool transport 流程。这是显式分支，不应误认为 TwinTail 全功能都覆盖工具传输。
 
-所以**浏览器启动接线已经写入，但尚未由成功的 CI 或本地运行证明**。
+**因此，云端插图提示词生成的正常请求链已经在代码层接通原版 `prepareRequest()`。** 但这仍然只是静态接线确认；尚未通过 CI、真实浏览器启动和真实 provider 请求验证。它也不代表 yuedu 阅读正文生成（当前产品没有通用章节续写模型调用）已接入。
 
-剩余的核心缺口是实际模型请求调用：
+### 11.3 自动化验证状态
 
-- `src/lib/twintailClientRequest.ts` 已提供 `prepareTwinTailClientBody()`：构造 provider body、临时提供当前聊天记录、调用原版 `prepareRequest()` 并解析 prepared body。
-- `src/main.tsx` 目前只引用该模块的 `getCurrentTwinTailChatMessages()` 作为宿主回调，没有引用 `prepareTwinTailClientBody()`。
-- `src/components/ReaderView.tsx` 未发现对 `prepareTwinTailClientBody()` 的调用。
-- 服务端 `/api/proxy/openai` 已接受可选 `twinTailPreparedBody`，在重试时保留 TwinTail 的预处理指令，并在发送前重新应用本地 provider hook；这为浏览器预处理后交由服务端发送预留了传输接口。
-- `src/lib/twintailProviderHook.ts` 依赖浏览器全局 `window`，不能直接作为 Node server hook 使用；服务端 `server.ts` 当前也没有注册 TwinTail handler。
-- 因此目前不能确认任何真实阅读请求经过原版 TwinTail。下一步应定位 yuedu 实际发起模型文本生成的 UI/服务入口，将 `prepareTwinTailClientBody()` 的 prepared body 放入 `twinTailPreparedBody` 交给现有服务端代理；不要在 Node 中假造 window 或重复安装 fetch 拦截。
+- `scripts/test-twintail-client-request.ts` 验证 browser request builder 调用 prepareRequest、传入当前 chat、prepared body 解析和 host callback 恢复。
+- `scripts/test-twintail-provider-hook.ts` 验证 provider hook 的 prepared/bypass/lrl-skip/invalid JSON 分支。
+- 原 workflow 在此前因仓库没有 lockfile，却配置了 `setup-node cache: npm` 与 `npm ci`，在 Node setup 阶段失败；这不是源码测试失败。
+- 本轮已修正 `.github/workflows/twintail-adapter-check.yml`：移除依赖 lockfile 的 npm cache 配置，并改为 `npm install --no-audit --no-fund`。新 run `52589249324` 已排队，尚无通过结果。
+- 尚未在本地运行 Node assemble、`node --check`、`npm run lint` 或两个 TwinTail fixture。
 
 ### 11.3 自动化验证状态
 
