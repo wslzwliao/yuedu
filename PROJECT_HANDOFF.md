@@ -76,3 +76,15 @@
 - 当前代码状态：parser 已能读取 `positive_prompt` / `negative_prompt`，但尚未把 `char_captions[]`、`center` 和 `aspect` 完整映射到 QueueTask/API；changes 仅保留原始 JSON，尚无角色审核写入 UI。
 - 最新分支比较：`feature/twintail-reader-adapter` 相对 `main` ahead 75、behind 1，状态 diverged。不要直接合并；先处理 main 的 1 个新提交并复查冲突。
 - 当前工作分支仍为 `feature/twintail-reader-adapter`，PR #7 保持 Draft/open，未合并；本次更新后继续以真实预设 schema 为开发基准。
+
+
+## 2026-12-29 补充：真实预设字段适配与验证
+
+- `parseTwinTailStoryboardOutput(raw, allowNl)` 新增模式参数；标签模式不再把可选 `nl` 自然语言误拼入 Danbooru tags，自然语言模式才合并 `nl`。
+- 队列生成、空输出判断和本地模型路径均按当前 `promptMode` 传递该参数。
+- 已确认每帧原始对象会交给现有 `parseLlmPromptOutput`；该解析器原本就支持 `char_captions`、角色 `center: {x,y}`（归一化并限制在 0–1）和 `aspect`，队列随后将坐标传入生图请求，服务端 NovelAI v4+ 逻辑会生成 `centers` / `use_coords`。
+- 测试 fixture 已改为真实预设字段：`positive_prompt`、`negative_prompt`、`char_captions[]`、`nl`、`center`、`aspect`；新增 tags-only 模式断言，确认 `nl` 不会污染标签，同时确认中心坐标与比例保留。
+- 最新代码提交：`89dbae76a0cac8baf1e2c826eb8033aad70f80ac`。
+- GitHub Actions run [#52556617386](https://github.com/wslzwliao/yuedu/actions/runs/52556617386) 已通过：TypeScript check、核心测试、审计测试、提示词安全测试、现有 audit filter 测试、reader adapter 测试、生产构建。
+- PR #7 描述已更新为真实预设 schema 和当前实现边界；仍为 Draft/open，未合并。
+- 当前剩余重点：设计 `changes.characters[]` 的可审核角色卡预览/确认流程；不要直接写入角色卡。之后再做用户本机模型与图像端点端到端联调。
