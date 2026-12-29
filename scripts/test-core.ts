@@ -58,6 +58,19 @@ const rules: ReplaceRule[] = [
 assert.equal(applyReplaceRules('正文【广告】花费100元', rules, 'book-1', 'reader'), '正文花费金额');
 assert.equal(applyOutputReplaceRules('1girl, bad_tag, smile', rules, 'book-1'), '1girl, smile');
 assert.equal(transformNovelText('繁體【广告】', rules, 't2s', 'book-1', true), '繁体');
+
+// Single-pass guarantee: replacement output must NOT trigger subsequent rules
+const singlePassRules: ReplaceRule[] = [
+  { id: 'sp1', name: 'A转B', pattern: '旧词A', replacement: '新词B', isRegex: false, enabled: true, applyToReader: true, applyToPrompt: true },
+  { id: 'sp2', name: 'B转C', pattern: '新词B', replacement: '异常C', isRegex: false, enabled: true, applyToReader: true, applyToPrompt: true },
+  { id: 'sp3', name: '短词', pattern: '青衣', replacement: '蓝衣', isRegex: false, enabled: true, applyToReader: true, applyToPrompt: true },
+  { id: 'sp4', name: '长词', pattern: '青衣女侠', replacement: '玄青女侠', isRegex: false, enabled: true, applyToReader: true, applyToPrompt: true },
+  { id: 'sp5', name: '捕获组', pattern: '/(\\d+)两银子/g', replacement: '$1两', isRegex: true, enabled: true, applyToReader: true, applyToPrompt: true },
+];
+assert.equal(
+  applyReplaceRules('旧词A与新词B，青衣女侠花10两银子。', singlePassRules, 'book-1', 'reader'),
+  '新词B与异常C，玄青女侠花10两。'
+);
 assert.equal(stripCustomXmlTags('<thinking>draft</thinking>\n正文内容', 'thinking'), '正文内容');
 assert.equal(
   stripCustomXmlTags('结果<thinking>未闭合', 'thinking', { stripUnclosed: true }),

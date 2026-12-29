@@ -43,12 +43,49 @@ function compileRuleRegex(pattern: string): RegExp {
   return new RegExp(pattern, 'g');
 }
 
+function renderRuleReplacement(
+  template: string,
+  match: RegExpExecArray,
+  source: string
+): string {
+  if (!template.includes('$')) return template;
+  return template.replace(/\$([&`$']|\d{1,2})/g, (full, token: string) => {
+    if (token === '$') return '$';
+    if (token === '&') return match[0];
+    if (token === '`') return source.slice(0, match.index);
+    if (token === "'") return source.slice(match.index + match[0].length);
+    const idx = Number(token);
+    if (Number.isInteger(idx) && idx >= 1 && idx < match.length) {
+      return match[idx] ?? '';
+    }
+    return full;
+  });
+}
+
+interface ReplaceCandidateSpan {
+  start: number;
+  end: number;
+  replacement: string;
+  ruleIndex: number;
+}
+
+/**
+ * True single-pass replacement against an immutable snapshot of `text`:
+ * 1. Original text backup (`const source = text`)
+ * 2. Every enabled rule matches strictly against `source`
+ * 3. Collect all hit spans with rule order
+ * 4. Sort by longest match first, then earlier rule order, then earlier start
+ * 5. Drop any overlapping lower-priority span
+ * 6. Splice replacement output in one forward pass (new text never re-enters matching)
+ */
 export function applyReplaceRules(
   text: string,
   rules: ReplaceRule[],
   bookId: string,
   forPromptOrScope: boolean | ReplaceRuleScope = false
 ): string {
+  if (!text || rules.length === 0) return text;
+
   const scope: ReplaceRuleScope =
     typeof forPromptOrScope === 'boolean'
       ? forPromptOrScope
@@ -56,26 +93,82 @@ export function applyReplaceRules(
         : 'reader'
       : forPromptOrScope;
 
-  let out = text;
-  for (const rule of rules) {
-    if (!rule.enabled) continue;
-    if (rule.bookId && rule.bookId !== bookId) continue;
-    if (scope === 'reader' && rule.applyToReader === false) continue;
-    if (scope === 'promptInput' && !rule.applyToPrompt) continue;
-    if (scope === 'promptOutput' && !rule.applyToOutput) continue;
-    if (!rule.pattern) continue;
+  const source = text;
+  const candidates: ReplaceCandidateSpan[] = [];
+
+  rules.forEach((rule, ruleIndex) => {
+    if (!rule.enabled) return;
+    if (rule.bookId && rule.bookId !== bookId) return;
+    if (scope === 'reader' && rule.applyToReader === false) return;
+    if (scope === 'promptInput' && !rule.applyToPrompt) return;
+    if (scope === 'promptOutput' && !rule.applyToOutput) return;
+    if (!rule.pattern) return;
 
     if (rule.isRegex) {
       try {
         const regex = compileRuleRegex(rule.pattern);
-        out = out.replace(regex, rule.replacement);
+        regex.lastIndex = 0;
+        let match: RegExpExecArray | null;
+        let guard = 0;
+        while ((match = regex.exec(source)) !== null) {
+          guard += 1;
+          if (guard > 5000) break;
+          if (match[0].length === 0) {
+            regex.lastIndex += 1;
+            continue;
+          }
+          candidates.push({
+            start: match.index,
+            end: match.index + match[0].length,
+            replacement: renderRuleReplacement(rule.replacement, match, source),
+            ruleIndex,
+          });
+        }
       } catch {
         // Ignore invalid user regex safely
       }
     } else {
-      out = out.split(rule.pattern).join(rule.replacement);
+      const pat = rule.pattern;
+      let idx = 0;
+      while ((idx = source.indexOf(pat, idx)) !== -1) {
+        candidates.push({
+          start: idx,
+          end: idx + pat.length,
+          replacement: rule.replacement,
+          ruleIndex,
+        });
+        idx += Math.max(1, pat.length);
+      }
     }
+  });
+
+  if (candidates.length === 0) return source;
+
+  // Priority: longer match first → earlier rule order → earlier start offset
+  candidates.sort((a, b) => {
+    const lenDiff = b.end - b.start - (a.end - a.start);
+    if (lenDiff !== 0) return lenDiff;
+    if (a.ruleIndex !== b.ruleIndex) return a.ruleIndex - b.ruleIndex;
+    return a.start - b.start;
+  });
+
+  // Conflict resolution: reject overlapping lower-priority spans
+  const accepted: ReplaceCandidateSpan[] = [];
+  for (const span of candidates) {
+    const overlaps = accepted.some((a) => span.start < a.end && a.start < span.end);
+    if (!overlaps) accepted.push(span);
   }
+
+  // Single-pass unified splice from immutable source
+  accepted.sort((a, b) => a.start - b.start);
+  let out = '';
+  let cursor = 0;
+  for (const span of accepted) {
+    out += source.slice(cursor, span.start);
+    out += span.replacement;
+    cursor = span.end;
+  }
+  out += source.slice(cursor);
   return out;
 }
 
