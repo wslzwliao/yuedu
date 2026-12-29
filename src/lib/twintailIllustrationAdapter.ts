@@ -40,8 +40,9 @@ export function isTwinTailBaiBaiImageRequest(messages: PipelineMessage[]): boole
   const hasBaiBaiRole = /你是严谨的剧情画面规划与生图提示词编写员|你是严谨的漫画分镜师与生图提示词编写员/.test(text);
   const hasReadonlyBundle = /<readonly_story_source>[\s\S]*?【角色固定外貌库】[\s\S]*?---\s*目标正文[｜|]/.test(text);
   const hasBaiBaiImageTool = /输出配套的视觉分镜与生图 JSON|positive_prompt|char_captions/i.test(text);
-  return (hasCompanionHeader && (hasBaiBaiRole || hasReadonlyBundle)) ||
-    (hasReadonlyBundle && (hasBaiBaiRole || hasBaiBaiImageTool));
+  // Match TwinTail's own classifier: the dedicated BaiBai-Image role prompt is sufficient.
+  return hasBaiBaiRole || (hasCompanionHeader && hasReadonlyBundle) ||
+    (hasReadonlyBundle && hasBaiBaiImageTool);
 }
 export function buildTwinTailIllustrationCompatibilityMessage(): string {
   return [
