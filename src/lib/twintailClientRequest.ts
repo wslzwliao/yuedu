@@ -6,6 +6,7 @@ import type { PipelineMessage } from './requestPipeline';
 import { prepareReaderRequest, registerReaderRequestHook } from './readerRequestAdapter';
 import { twinTailIllustrationRequestHook } from './twintailIllustrationAdapter';
 import { getTwinTailApi } from './twintailEmbeddedHost';
+import { recordPluginLog } from './pluginLogs';
 
 registerReaderRequestHook(twinTailIllustrationRequestHook);
 
@@ -41,6 +42,7 @@ export interface TwinTailClientRequestInput {
   chapterIndex?: number;
   presetId?: string;
   caller?: string;
+  requestId?: string;
 }
 
 /**
@@ -69,24 +71,44 @@ export function prepareTwinTailClientBody(
     jsonMode: input.jsonMode,
   });
   const host = typeof window !== 'undefined' ? window.__TWINTAIL_EMBEDDED_HOST__ : undefined;
-  if (!host) return { endpoint: provider.endpoint };
+  const requestId = input.requestId || `tt-${Date.now().toString(36)}`;
   const diagnostic = (outcome: string, reason?: string, extra?: Record<string, unknown>) => {
+    const event = {
+      source: 'yuedu-request-adapter',
+      outcome,
+      requestId,
+      protocol: input.protocol,
+      endpoint: provider.endpoint,
+      model: input.model,
+      caller: input.caller || 'yuedu-reader',
+      messageCount: input.messages.length,
+      ...(input.presetId ? { presetId: input.presetId } : {}),
+      ...(input.bookId ? { bookId: input.bookId } : {}),
+      ...(typeof input.chapterIndex === 'number' ? { chapterIndex: input.chapterIndex } : {}),
+      ...(reason ? { reason: reason.slice(0, 500) } : {}),
+      ...(extra || {}),
+    };
     try {
-      host.onDiagnostic?.({
-        source: 'yuedu-request-adapter',
-        outcome,
-        protocol: input.protocol,
-        endpoint: provider.endpoint,
-        model: input.model,
-        caller: input.caller || 'yuedu-reader',
-        ...(input.presetId ? { presetId: input.presetId } : {}),
-        ...(input.bookId ? { bookId: input.bookId } : {}),
-        ...(typeof input.chapterIndex === 'number' ? { chapterIndex: input.chapterIndex } : {}),
-        ...(reason ? { reason: reason.slice(0, 500) } : {}),
-        ...(extra || {}),
-      });
+      if (host?.onDiagnostic) {
+        host.onDiagnostic(event);
+      } else {
+        recordPluginLog({
+          action: 'prepare',
+          outcome: outcome === 'prepared' ? 'success' : outcome === 'prepare-error' || outcome === 'api-unavailable' ? 'error' : 'empty',
+          source: input.caller || 'TwinTail',
+          target: provider.endpoint,
+          model: input.model,
+          summary: `TwinTail 诊断: ${outcome}${reason ? `（${reason.slice(0, 180)}）` : ''}`,
+          detail: `requestId=${requestId} · protocol=${input.protocol} · messages=${input.messages.length}`,
+          preview: JSON.stringify(event),
+        });
+      }
     } catch { /* Diagnostics must never affect request delivery. */ }
   };
+  if (!host) {
+    diagnostic('host-unavailable', 'TwinTail embedded host 未安装');
+    return { endpoint: provider.endpoint };
+  }
   let api: ReturnType<typeof getTwinTailApi>;
   try {
     api = getTwinTailApi();
