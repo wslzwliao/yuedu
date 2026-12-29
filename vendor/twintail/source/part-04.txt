@@ -8949,6 +8949,7 @@
         const preset = getUiThemePreset(themeId);
         const prev = runtime.settings.uiTheme;
         const res = applySchemaSetting('uiTheme', preset.id, { ...options, updateFab: true, notice: `界面主题已切换为「${preset.name}」` });
+        if (embeddedHost()) return res;
         stopAllUiThemeFx();
         if (options.playEffect !== false && (prev !== preset.id || options.replay === true)) {
             const adapter = getUiThemeAdapter(preset.id);
@@ -8960,6 +8961,7 @@
 
     const setUiIntroAnimEnabled = makeBoolSetter('uiIntroAnimEnabled', v => (v ? '进入 UI 入场动画已开启' : '进入 UI 入场动画已关闭'), {
         before: v => {
+            if (embeddedHost()) return;
             if (!v) {
                 stopAllUiThemeFx();
                 runtime.burstPendingOnOpen = false;
