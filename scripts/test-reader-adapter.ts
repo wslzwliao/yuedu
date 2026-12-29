@@ -128,6 +128,9 @@ assert.equal(storyboard?.frames[0].negative, 'blurry');
 assert.equal(storyboard?.frames[1].index, 4);
 assert.deepEqual(storyboard?.changes, { characters: [] });
 assert.equal(storyboard?.thinking, 'two scene checks');
+// The queue layer rejects batches above four frames instead of silently creating a partial batch.
+const fiveFrameStoryboard = parseTwinTailStoryboardOutput(JSON.stringify({ images: Array.from({ length: 5 }, (_, index) => ({ position: `P${index + 1}`, positive_prompt: `frame ${index + 1}` })) }));
+assert.equal(fiveFrameStoryboard?.frames.length, 5);
 
 const pageMap = parseTwinTailStoryboardOutput(JSON.stringify({
   pages: { P3: { tag: '1girl, reading', negative: 'text' } },
