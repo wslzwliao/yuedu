@@ -1,5 +1,5 @@
 export type AppTab = 'shelf' | 'gallery' | 'logs' | 'config';
-export type ConfigSection = 'endpoints' | 'presets' | 'schemes' | 'characters' | 'rules' | 'cleaning' | 'visual-lexicon' | 'audit' | 'local-ai' | 'system';
+export type ConfigSection = 'endpoints' | 'presets' | 'schemes' | 'characters' | 'rules' | 'cleaning' | 'visual-lexicon' | 'audit' | 'local-ai' | 'twintail' | 'system';
 export type ReaderTheme =
   | 'paper'
   | 'parchment'
