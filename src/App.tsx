@@ -489,19 +489,27 @@ export default function App() {
         memoryStore,
         bookId: ill.bookId,
         illustrationId: ill.id,
+        storyboardBatchId: ill.recipe.storyboardBatchId,
       });
       if (!result.ok) {
         showNotice(result.error);
         return;
       }
-      const updatedIllustration: Illustration = {
-        ...ill,
-        recipe: { ...ill.recipe, twinTailCharacterChangeUndo: result.undoToken },
+      const batchIllustrations = ill.recipe.storyboardBatchId
+        ? illustrations.filter((item) => item.bookId === ill.bookId && item.recipe.storyboardBatchId === ill.recipe.storyboardBatchId)
+        : [ill];
+      const updatedIllustrations = batchIllustrations.map((item) => ({
+        ...item,
+        recipe: { ...item.recipe, twinTailCharacterChangeUndo: result.undoToken },
+      }));
+      const updatedIllustration = updatedIllustrations.find((item) => item.id === ill.id) || {
+        ...ill, recipe: { ...ill.recipe, twinTailCharacterChangeUndo: result.undoToken },
       };
-      await saveTwinTailCharacterTransaction(result.characters, result.memoryStore, updatedIllustration);
+      await saveTwinTailCharacterTransaction(result.characters, result.memoryStore, updatedIllustrations);
       charactersRef.current = result.characters;
       setCharacters(result.characters);
-      setIllustrations((previous) => previous.map((item) => item.id === ill.id ? updatedIllustration : item));
+      const updatedById = new Map(updatedIllustrations.map((item) => [item.id, item]));
+      setIllustrations((previous) => previous.map((item) => updatedById.get(item.id) || item));
       setLightboxIll(updatedIllustration);
       setLockedCharacterIds(result.memoryStore.records
         .filter((record) => record.bookId === ill.bookId && record.locked)
@@ -515,7 +523,10 @@ export default function App() {
   const handleUndoTwinTailCharacterChanges = async (ill: Illustration) => {
     try {
       const token = ill.recipe.twinTailCharacterChangeUndo as TwinTailCharacterChangeUndoToken | undefined;
-      if (!token || token.version !== 1 || token.bookId !== ill.bookId || token.illustrationId !== ill.id) {
+      if (!token || token.version !== 1 || token.bookId !== ill.bookId ||
+        (token.storyboardBatchId
+          ? token.storyboardBatchId !== ill.recipe.storyboardBatchId
+          : token.illustrationId !== ill.id)) {
         showNotice('没有找到有效的角色变更撤销记录');
         return;
       }
@@ -529,14 +540,21 @@ export default function App() {
         showNotice(result.error);
         return;
       }
-      const updatedIllustration: Illustration = {
-        ...ill,
-        recipe: { ...ill.recipe, twinTailCharacterChangeUndo: undefined },
+      const batchIllustrations = token.storyboardBatchId
+        ? illustrations.filter((item) => item.bookId === ill.bookId && item.recipe.storyboardBatchId === token.storyboardBatchId)
+        : [ill];
+      const updatedIllustrations = batchIllustrations.map((item) => ({
+        ...item,
+        recipe: { ...item.recipe, twinTailCharacterChangeUndo: undefined },
+      }));
+      const updatedIllustration = updatedIllustrations.find((item) => item.id === ill.id) || {
+        ...ill, recipe: { ...ill.recipe, twinTailCharacterChangeUndo: undefined },
       };
-      await saveTwinTailCharacterTransaction(result.characters, result.memoryStore, updatedIllustration);
+      await saveTwinTailCharacterTransaction(result.characters, result.memoryStore, updatedIllustrations);
       charactersRef.current = result.characters;
       setCharacters(result.characters);
-      setIllustrations((previous) => previous.map((item) => item.id === ill.id ? updatedIllustration : item));
+      const updatedById = new Map(updatedIllustrations.map((item) => [item.id, item]));
+      setIllustrations((previous) => previous.map((item) => updatedById.get(item.id) || item));
       setLightboxIll(updatedIllustration);
       setLockedCharacterIds(result.memoryStore.records
         .filter((record) => record.bookId === ill.bookId && record.locked)
