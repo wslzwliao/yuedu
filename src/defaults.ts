@@ -52,6 +52,7 @@ export const DEFAULT_OPENAI_CONFIG: OpenAiConfig = {
   customStripTags: DEFAULT_STRIP_TAGS,
   reasoningEffort: '',
   jsonMode: false,
+  twinTailToolTransportEnabled: false,
 };
 
 export const DEFAULT_ENDPOINTS: ImageEndpoint[] = [
