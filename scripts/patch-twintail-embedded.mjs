@@ -67,6 +67,16 @@ const patches = [
             normalizeModes();
             if (!embeddedHost()) syncStPostProcessingForToolTransport();
         }`],
+  ['    function syncFetchInstallation() {\n        if (runtime.disposed) return false;',
+   `    function syncFetchInstallation() {
+        // Embedded yuedu mode owns provider transport; never install the userscript fetch interceptor.
+        if (embeddedHost()) return false;
+        if (runtime.disposed) return false;`],
+  ['    function syncStPostProcessingForToolTransport() {\n        try {',
+   `    function syncStPostProcessingForToolTransport() {
+        // SillyTavern settings and DOM controls do not exist in the embedded yuedu host.
+        if (embeddedHost()) return false;
+        try {`],
   ['    function init() {\n        const host = rootWindow();',
    `    function initEmbedded() {
         const host = embeddedHost();
