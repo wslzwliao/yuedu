@@ -97,6 +97,13 @@ assert.equal(
 );
 assert.equal(
   prepareReaderRequest([
+    { role: 'system', content: '[COMPANION ILLUSTRATION METADATA MODE] 你是严谨的剧情画面规划与生图提示词编写员。请参考角色档案，输出 images 分镜 JSON。' },
+    { role: 'user', content: '<readonly_story_source>【角色固定外貌库】--- 目标正文｜她走进房间。</readonly_story_source>' },
+  ], { protocol: 'openai', model: 'test-model', attempt: 0 }).taskKind,
+  'illustration-prompt',
+);
+assert.equal(
+  prepareReaderRequest([
     { role: 'system', content: '你是严谨的剧情画面规划与生图提示词编写员' },
     { role: 'user', content: '请输出分镜 JSON' },
   ], { protocol: 'openai', model: 'test-model', attempt: 0 }).taskKind,
