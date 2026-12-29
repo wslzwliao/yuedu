@@ -4,7 +4,7 @@ import type { PromptPreset } from '../types';
 export const TWIN_TAIL_STORYBOARD_PRESET: PromptPreset = {
   "id": "preset-twintail-storyboard",
   "name": "柏宝绘多分镜三层清单预设（TwinTail）",
-  "description": "兼容 TwinTail / 柏宝绘多分镜协议（images/changes），参考三层导演清单编写，支持自然语言开关、角色卡与变更自动同步。",
+  "description": "兼容 TwinTail / 柏宝绘多分镜协议（images/changes），参考三层导演清单编写，支持自然语言开关与多分镜输出；角色变更由用户审核后应用。",
   "blocks": [
     {
       "id": "blk-tt-role",
