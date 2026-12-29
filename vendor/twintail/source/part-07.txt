@@ -900,6 +900,7 @@ w//wtLP6p1P2dtnPngTiNF/3GwXoavzD+krfw1H1nXFc3OinH4JwYxBImvCBVXJvaeUZnqJWhbWuFZli
     }
 
     function syncConfigPanel() {
+        if (embeddedHost()) return false;
         syncLauncherAppearance();
         const panel = runtime.panel;
         if (!panel) return;
