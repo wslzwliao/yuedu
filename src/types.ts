@@ -275,6 +275,11 @@ export interface QueueTask {
   createdAt: number;
   resultId?: string;
   attemptedEndpointIds?: string[];
+  /** TwinTail storyboard grouping; absent for ordinary single-image tasks. */
+  storyboardBatchId?: string;
+  storyboardFrameIndex?: number;
+  storyboardFrameCount?: number;
+  storyboardFrameLabel?: string;
 }
 
 export interface ExportPresetBundle {
