@@ -4,7 +4,12 @@ import {
 } from './providerProtocols';
 import type { PipelineMessage } from './requestPipeline';
 import { prepareReaderRequest, registerReaderRequestHook } from './readerRequestAdapter';
-import { twinTailIllustrationRequestHook } from './twintailIllustrationAdapter';
+import {
+  buildTwinTailStoryboardTool,
+  isTwinTailBaiBaiImageRequest,
+  prepareTwinTailToolTransportMessages,
+  twinTailIllustrationRequestHook,
+} from './twintailIllustrationAdapter';
 import { getTwinTailApi } from './twintailEmbeddedHost';
 import { recordPluginLog } from './pluginLogs';
 import {
@@ -267,12 +272,71 @@ export function prepareTwinTailClientBody(
             else if (body.tool_choice === 'none') delete body.tool_choice;
           }
         }
+        if (storyboardToolTransport && Array.isArray(provider.body.tools)) {
+          const currentTools = Array.isArray(body.tools) ? [...body.tools] : [];
+          for (const providerTool of provider.body.tools) {
+            if (!providerTool || typeof providerTool !== 'object') continue;
+            const candidate = providerTool as Record<string, unknown>;
+            const candidateFn = candidate.function as Record<string, unknown> | undefined;
+            const candidateName = typeof candidate.name === 'string'
+              ? candidate.name
+              : typeof candidateFn?.name === 'string' ? candidateFn.name : '';
+            if (Array.isArray(candidate.functionDeclarations)) {
+              const existing = currentTools.find((item) =>
+                Boolean(item) && typeof item === 'object' &&
+                Array.isArray((item as Record<string, unknown>).functionDeclarations)
+              ) as Record<string, unknown> | undefined;
+              if (existing) {
+                const declarations = existing.functionDeclarations as unknown[];
+                const known = new Set(declarations.flatMap((item) =>
+                  item && typeof item === 'object' && typeof (item as Record<string, unknown>).name === 'string'
+                    ? [(item as Record<string, unknown>).name as string] : []
+                ));
+                existing.functionDeclarations = [
+                  ...declarations,
+                  ...(candidate.functionDeclarations as unknown[]).filter((item) =>
+                    item && typeof item === 'object' &&
+                    typeof (item as Record<string, unknown>).name === 'string' &&
+                    !known.has((item as Record<string, unknown>).name as string)
+                  ),
+                ];
+              } else {
+                currentTools.push(candidate);
+              }
+              continue;
+            }
+            const alreadyPresent = candidateName && currentTools.some((item) => {
+              if (!item || typeof item !== 'object') return false;
+              const record = item as Record<string, unknown>;
+              const fn = record.function as Record<string, unknown> | undefined;
+              return record.name === candidateName || fn?.name === candidateName;
+            });
+            if (!alreadyPresent) currentTools.push(candidate);
+          }
+          if (currentTools.length > 0) body.tools = currentTools;
+          if (input.protocol === 'openai' || input.protocol === 'responses') {
+            if (body.tool_choice === undefined) body.tool_choice = 'auto';
+          } else if (input.protocol === 'anthropic') {
+            if (body.tool_choice === undefined) body.tool_choice = { type: 'auto' };
+          } else if (input.protocol === 'gemini' && body.toolConfig === undefined) {
+            body.toolConfig = { functionCallingConfig: { mode: 'AUTO' } };
+          }
+        }
         const toolNames = Array.isArray(body.tools)
-          ? body.tools.map((t) => {
-              if (!t || typeof t !== 'object') return String(t);
+          ? body.tools.flatMap((t) => {
+              if (!t || typeof t !== 'object') return [String(t)];
               const item = t as Record<string, unknown>;
               const fn = item.function as Record<string, unknown> | undefined;
-              return String(fn?.name ?? item.name ?? 'unknown');
+              if (typeof fn?.name === 'string') return [fn.name];
+              if (typeof item.name === 'string') return [item.name];
+              if (Array.isArray(item.functionDeclarations)) {
+                return item.functionDeclarations.flatMap((declaration) =>
+                  declaration && typeof declaration === 'object' &&
+                  typeof (declaration as Record<string, unknown>).name === 'string'
+                    ? [(declaration as Record<string, unknown>).name as string] : []
+                );
+              }
+              return [];
             })
           : [];
         const detailParts = [
