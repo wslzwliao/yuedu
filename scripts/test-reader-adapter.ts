@@ -126,6 +126,20 @@ const pageMap = parseTwinTailStoryboardOutput(JSON.stringify({
 }));
 assert.equal(pageMap?.frames[0].position, 'P3');
 assert.equal(pageMap?.frames[0].positive, '1girl, reading');
+const baiBaiFields = parseTwinTailStoryboardOutput(JSON.stringify({
+  images: [{
+    position: 'P4',
+    tag: '1girl, long hair, sitting',
+    nl: 'warm afternoon light through the window',
+    negative: 'blurry',
+    aspect: 'landscape',
+    characters: [{ name: 'Lina', caption: '1girl, long hair' }],
+  }],
+  changes: { characters: [{ name: 'Lina', status: 'at home' }] },
+}));
+assert.equal(baiBaiFields?.frames[0].positive, '1girl, long hair, sitting, warm afternoon light through the window');
+assert.equal(parseLlmPromptOutput(JSON.stringify(baiBaiFields?.frames[0].raw)).charCaptions?.[0]?.name, 'Lina');
+assert.equal(parseLlmPromptOutput(JSON.stringify(baiBaiFields?.frames[0].raw)).aspect, 'landscape');
 assert.equal(parseTwinTailStoryboardOutput('not json'), null);
 const thinkingWrapped = parseTwinTailStoryboardOutput('<thinking>check</thinking>\n' + JSON.stringify({
   images: [{ position: 'P1', positive_prompt: 'one frame' }, { position: 'P2', positive_prompt: 'second frame' }],
