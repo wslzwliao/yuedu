@@ -15,7 +15,7 @@
 - 上传文件 `-_v5.6.31.json` 是 SillyTavern 酒馆脚本配置对象，含约 5.2 MB JavaScript 脚本内容。
 - 它依赖酒馆宿主环境（上下文、扩展设置、脚本按钮/面板等），不是可直接安装到 yuedu 的通用插件 API。
 - 文件中的 BaiBai-Image 分支规定输出包含 `images/pages` 与 `changes` 的 JSON，并可通过 `submit_story_output` 合成工具交付。
-- 上传文件本身没有包含完整 BaiBai-Image 提示词预设，也没有定义 `changes` 字段的具体 schema；不能擅自推断 changes 的字段含义。
+- 后续用户补充上传 `inkframe-presets (1).json`，其中 `preset-twintail-storyboard` 是真实的柏宝绘分镜预设，已补齐分镜字段和 `changes.characters[]` schema；早期“changes schema 未知”的结论已过时。
 - 它不是图像生成引擎，也没有可直接由 yuedu 执行的 ComfyUI workflow。yuedu 仍需使用自己的模型配置、提示词预设和图像端点。
 
 ## 已完成
@@ -33,8 +33,8 @@
 
 ## 当前未完成 / 风险
 
-1. `changes` 的真实 schema 未在上传脚本中定义。当前安全做法是原样保留、可查看，不自动写入角色卡。
-2. yuedu 已有角色卡合并能力（`src/lib/characterExtractor.ts`）和角色连续性记忆（`src/lib/characterMemory.ts`），但需要拿到真实 BaiBai-Image preset 的 changes 示例，才能设计确定性的映射和冲突策略。
+1. 新预设 schema 已知，但当前 parser 尚未完整映射 `char_captions[]`、`center` 和 `aspect`；不能误称新 schema 已适配完成。
+2. `changes.characters[]` 的字段 schema 已知，仍需设计角色卡预览/审核/确认流程；目前只原样保存，不自动写入角色卡。
 3. 仍需用用户实际配置的模型服务验证 Function Calling 和 tool response 端到端链路。
 4. 仍需用用户实际图像服务验证多帧生成、队列执行、图片保存和 recipe 恢复。
 5. 目前不移植酒馆其他脚本功能，也不执行外部 ComfyUI workflow。
@@ -50,11 +50,11 @@
 
 ## 下一步（按顺序）
 
-1. 检查 `d6570c9` 后的 GitHub Actions，修复可能的类型/构建问题。
-2. 检查图片详情 UI 与 recipe 持久化是否完整；补测试确认 `changes` 跨队列到图片详情无损。
-3. 查找/请用户提供实际使用的 BaiBai-Image 提示词预设（不是当前上传的酒馆脚本 JSON），取得真实 `changes` 样例。
-4. 根据真实 schema 设计安全映射：匹配角色（name/aliases/id）、字段白名单、锁定记忆优先、变更审阅/撤销；禁止模型输出直接覆盖用户锁定资料。
-5. 在 yuedu 本地启动后，以用户配置的模型和图像端点进行端到端联调。先测普通 JSON，再测 function tool，再测两帧分镜。
+1. 以 `preset-twintail-storyboard` 的真实字段扩展 parser：`positive_prompt`、`negative_prompt`、`char_captions[]`、`center`、`aspect`，保持 `images/pages` 与旧字段兼容。
+2. 将 `aspect` 映射到队列尺寸；确认 `center` 能从预设一路传到实际图像端点 payload。
+3. 为 `changes.characters[]` 建立待审核预览：仅精确匹配 name/aliases；新角色只生成候选；限制字段白名单；任何写入都必须由用户确认，不能自动覆盖锁定资料。
+4. 为真实预设增加测试 fixture（`nl` 开启/关闭两种输出），覆盖字段解析、队列映射和 changes 保真。
+5. 在 yuedu 本地启动后，以用户配置的模型和图像端点做端到端联调。先测普通 JSON，再测 function tool，再测两帧分镜。
 6. 更新本文件与 PR 描述；经用户确认后再考虑同步 main 或合并 PR。
 
 ## 对用户的阶段性说明
@@ -62,3 +62,17 @@
 - 用户不需要安装 Tampermonkey 或打开其他模型网页。
 - 当前开发在 GitHub 分支上进行；没有在用户本机实际启动 yuedu，也没有完成其本机服务联调。
 - 用户希望每隔几个对话收到一次简洁的进度检查点，并确认目标、现状、后续计划。
+
+
+## 2026-12-29 补充：真实柏宝绘预设已收到
+
+- 用户补充上传 `inkframe-presets (1).json`，顶层 `version: 1`、共 7 套预设；本项目仅采用 `preset-twintail-storyboard`，不导入其他预设。
+- 分镜位于 `images[]`（兼容 `pages[]`）。单帧字段：`position`、`caption`、`aspect`、`positive_prompt`、可选 `nl`、`negative_prompt`、`char_captions[]`。
+- `char_captions[]` 元素：`name`、`caption`、可选 `nl`、`center: {x, y}`。
+- 角色变化位于 `changes.characters[]`，字段包括 `name`、`aliases[]`、`appearanceTags`、`gender`、`personality`、`history`、`status`、`note`。
+- 预设要求通常 1–4 帧；单一可见瞬间保持 1 帧，只有明显镜头/动作阶段/空间转换才拆分。正文是画面唯一事实来源；角色档案只用于消歧和持续状态。
+- `positive_prompt` 是英文 Danbooru 标签；`nl` 只在自然语言模式启用时输出。`aspect` 取 `portrait` / `landscape` / `square`，缺省按 portrait。
+- `changes.characters[]` 只用于新角色或永久外貌/专属称呼变化，不应把临时表情、动作写成永久角色信息。
+- 当前代码状态：parser 已能读取 `positive_prompt` / `negative_prompt`，但尚未把 `char_captions[]`、`center` 和 `aspect` 完整映射到 QueueTask/API；changes 仅保留原始 JSON，尚无角色审核写入 UI。
+- 最新分支比较：`feature/twintail-reader-adapter` 相对 `main` ahead 75、behind 1，状态 diverged。不要直接合并；先处理 main 的 1 个新提交并复查冲突。
+- 当前工作分支仍为 `feature/twintail-reader-adapter`，PR #7 保持 Draft/open，未合并；本次更新后继续以真实预设 schema 为开发基准。
