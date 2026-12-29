@@ -591,3 +591,43 @@ prepareRequest
 - 新增 `scripts/test-twintail-client-request.ts`，检查原版 API 调用、provider endpoint、prepared body、当前聊天上下文和 callback 恢复；CI workflow 已包含该测试。
 - 当前明确限制：开启 BaiBai tool transport 的请求暂时跳过浏览器侧 TwinTail prepared body，继续使用现有 server tool-transport 路径；之后需要把工具 schema/body 构造也统一到 client preparation。
 - 当前仍没有 CI 运行记录；容器网络无法解析 GitHub，无法在此环境 clone 仓库并执行 npm。不得宣称 lint、syntax check 或测试通过。
+
+
+## 11. embedded runtime 与请求接入现状复核（2026-12-30 02:40）
+
+本轮重新检查了开发分支当前实际内容，纠正上一轮对“原版运行时代码尚未放入分支”的判断：**原版代码分块已经提交在仓库中**，不是缺失。
+
+### 11.1 已存在的运行时源码与构建链
+
+- 原版 embedded 源码已分成 8 个连续文本分块：`vendor/twintail/source/part-01.txt` 至 `part-08.txt`。
+- 分块首部已含 yuedu embedded build 标识；第 1 块包含 `hostWindows()` 的 embedded 限定，第 8 块包含 `initEmbedded()`。
+- `scripts/assemble-twintail-embedded.mjs` 会按固定顺序拼接 8 块，校验 embedded 标识、`initEmbedded()` 和 `prepareRequest()`，生成 `public/vendor/twintail/twintail-v5.6.31.embedded.js`。
+- `package.json` 已配置 `assemble:twintail:embedded`、`check:twintail:embedded`，并在 `predev`、`prebuild`、`prestart` 自动执行 assemble。因此本地启动/构建前会生成运行时文件；生成文件本身不需要作为源码重复提交。
+- embedded 初始化分支当前加载原版设置、文本库和请求历史，再调用原版 `exposeApi()`；普通 userscript `init()` 路径保留。
+- embedded host 分支已接入自定义 storage、聊天消息 provider、可选 context；并对酒馆 backend/Script.data 同步作了跳过处理。
+
+### 11.2 当前真正的阻塞点
+
+运行时源码和构建脚本已在仓库，但**浏览器启动链与实际模型请求链仍未接通**：
+
+1. `src/lib/twintailEmbeddedHost.ts` 只有宿主安装/API 读取接口；目前没有发现应用入口在加载 vendor script 前调用 `installTwinTailEmbeddedHost()`。
+2. `public/vendor/twintail/twintail-v5.6.31.embedded.js` 是构建时生成的文件；目前没有发现 React 应用入口动态加载该脚本的代码。
+3. `src/lib/twintailClientRequest.ts` 已提供浏览器侧请求准备函数：构造 provider body、临时提供当前聊天记录、调用原版 `prepareRequest()` 并解析 prepared body；但当前未发现 `ReaderView` 或其他实际请求入口调用它。
+4. `src/lib/twintailProviderHook.ts` 依赖浏览器全局 `window`，不能直接作为 Node server hook 使用；服务端 `server.ts` 目前没有注册该 TwinTail handler。应采用“浏览器调用原版核心 → 把处理后的 body 交给 yuedu 服务端代理发送”的明确链路，避免在 Node 中假造 window 或重复安装 fetch 拦截。
+5. `twintailClientRequest.ts` 当前只在 prepared 返回时提供 body；旁路/跳过返回 endpoint 和 result，调用方必须继续使用 server 原始构造的 body，不能把 undefined 当成请求体。
+
+### 11.3 自动化验证状态
+
+- 仓库已有 `.github/workflows/twintail-adapter-check.yml`，设计上会执行 vendor assemble + `node --check`、TypeScript 检查及两组 bridge fixture。
+- 最新分支提交 `521097ff8e33e7aaef3ee2a408e52d201a2e4756` 对应的 workflow run `52587831387` 失败；失败发生在 `actions/setup-node@v4`，后续 `npm ci`、assemble/syntax check、type-check 和 fixture 步骤全部被跳过。故当前没有 CI 测试通过证据，也不能把失败归因于源码。
+- 本轮已静态确认 8 个分块均存在、长度合计约 5.1 MB；并确认 assembler 所需的关键标记分布存在。尚未在本地实际运行 Node assemble、`node --check` 或 npm 测试。
+
+### 11.4 下一步实施顺序
+
+1. 修复/查明 CI 的 Node setup 失败原因，重新跑 assemble、语法检查、lint 和 fixture。
+2. 在 React 应用启动入口建立 bootstrap：先安装 yuedu storage/chat host，再加载生成的 classic script，等待 `window.__twintailPlugin__` 可用；提供失败状态与 dispose 清理。
+3. 将实际阅读生成请求入口改为调用 `prepareTwinTailClientBody()`，把 prepared body 连同 endpoint 交给现有服务端代理；旁路分支继续沿用原始 body。必须确认阅读预设、章节正文和必要上下文实际进入原版 `prepareRequest()`。
+4. 对照 OpenAI Chat Completions、Responses、Anthropic、Gemini 的 provider body，逐一验证原版返回契约；不支持的原生协议应显式旁路，不可错误地把一个协议的 body 发到另一个 endpoint。
+5. 完成浏览器端到服务端的真实联调后，再把完整设置/快捷预设 UI 接到 yuedu 设置界面。
+
+**边界声明：** 当前已有的是原版源码分块、embedded 启动分支、构建器和桥接函数；尚未证明浏览器加载成功、原版 API 在应用中可用、真实阅读请求经过 TwinTail，或模型请求已由 TwinTail 改写。
