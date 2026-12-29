@@ -482,13 +482,13 @@ export async function hasChapterGeneratedImage(bookId: string, chapterId: string
 export async function saveTwinTailCharacterTransaction(
   characters: CharacterCard[],
   memory: CharacterMemoryStore,
-  illustration: Illustration
+  illustrations: Illustration[]
 ): Promise<void> {
   const db = await getDb();
   const tx = db.transaction(['kv', 'illustrations'], 'readwrite');
   await tx.objectStore('kv').put(characters, 'characters');
   await tx.objectStore('kv').put(memory, CHARACTER_MEMORY_KEY);
-  await tx.objectStore('illustrations').put(illustration);
+  for (const illustration of illustrations) await tx.objectStore('illustrations').put(illustration);
   await tx.done;
   writeLocalBackup(CHARACTER_MEMORY_KEY, memory);
 }
