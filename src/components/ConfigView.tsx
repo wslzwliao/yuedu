@@ -2607,7 +2607,10 @@ export function ConfigView(props: ConfigViewProps) {
               </div>
               <button
                 type="button"
-                onClick={() => onSetActivePresetId('preset-twintail-storyboard')}
+                onClick={() => {
+                  setEditingPresetId('preset-twintail-storyboard');
+                  onSetActivePresetId('preset-twintail-storyboard');
+                }}
                 disabled={!presets.some((preset) => preset.id === 'preset-twintail-storyboard')}
                 className="h-9 px-3 rounded-lg bg-[var(--accent)] text-white text-xs font-medium disabled:opacity-40"
               >
