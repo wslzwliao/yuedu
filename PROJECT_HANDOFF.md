@@ -537,3 +537,29 @@ prepareRequest
 - 新增 `scripts/test-twintail-provider-hook.ts` 和 npm 命令 `test:twintail-provider-hook`，覆盖 prepared body 替换、bypass/lrl-skip 透传、无效 prepared JSON 透传、URL/requestMeta 传递。**仅新增 fixture，尚未执行。**
 - 已修正 `scripts/patch-twintail-embedded.mjs` 的换行匹配，当前脚本按 CRLF 归一化后匹配唯一锚点；仍需真实原版 JSON 运行验证。
 - 本轮未运行 npm install、lint 或任何 fixture；没有本地运行时联调证据。
+
+
+## 9. 2026-12-30：TwinTail 原版运行时代码已入开发分支（待 CI 验证）
+
+本轮解决了大文件上传限制：将基于原版 v5.6.31 JSON 的 embedded 版本分成 8 个 UTF-8 源码片段提交到 `vendor/twintail/source/part-01.txt` 至 `part-08.txt`，总计 5,134,854 字符。新增 `scripts/assemble-twintail-embedded.mjs` 将其无缝拼接为 `vendor/twintail/twintail-v5.6.31.embedded.js`。因此原版运行时代码现在已经在开发分支中，不再只是补丁脚本。
+
+本轮对 embedded 分支又加固了几处：
+- `hostWindows()` 在 embedded host 注入时只返回当前 window，不再遍历 parent/top；避免误探测其他页面的 SillyTavern 环境。
+- `readBackendStore()`、`readScriptDataStore()` 在 embedded 模式直接返回 null；设置加载不再读取酒馆 extensionSettings 或 Script.data。
+- `exposeApi()` 在 embedded 模式明确把原版完整 API 暴露到当前 window，而非 rootWindow。
+- embedded 初始化强制要求 storage adapter，先设置 `runtime.embeddedMode`，再加载原版设置、文本库和历史。
+- provider hook 现在在同步调用原版 `prepareRequest` 前临时注入当前请求的聊天记录，并在 `finally` 中恢复原 callback，避免跨请求污染。
+
+新增 CI workflow：`.github/workflows/twintail-adapter-check.yml`，会在开发分支 push 时安装依赖、组装并 `node --check` 原版 runtime、运行 TypeScript 检查及 provider bridge fixture。
+
+### 当前验证结果
+- 已通过 GitHub 文件读取重新拼接 8 个源码片段并做结构核验：总长度 5,134,854 字符；host window 隔离、远端 store 禁用、storage 必需、当前 window API 暴露、embedded init 和原版 prepareRequest 均存在且命中次数符合预期。
+- **尚未获得 Node 语法检查、TypeScript 检查或 fixture 的实际执行结果。** CI workflow 刚加入开发分支，需等 push 触发并读取运行结果。
+- vendor JS 是由片段组装生成，仓库当前未单独提交展开后的 5.1MB JS 文件。运行 `npm run assemble:twintail:embedded` 可生成它；`npm run check:twintail:embedded` 会生成并做语法检查。
+- 尚未在 yuedu 浏览器启动流程加载 vendor runtime，也未在 server provider path 注册 hook；真实请求仍未调用 TwinTail。
+
+### 下一步
+1. 读取 CI 运行结果，修复 assembler、语法、TS 或 fixture 问题。
+2. 增加 browser bootstrap：在加载 vendor classic script 前安装 `installTwinTailEmbeddedHost()`，再加载组装后的 JS；确认 API 在当前 window 出现。
+3. 在服务端 provider request pipeline 注册 `registerTwinTailProviderHook()`，映射当前书籍/章节/阅读预设上下文。
+4. 做隔离 smoke test，之后再进行真实模型联调。
