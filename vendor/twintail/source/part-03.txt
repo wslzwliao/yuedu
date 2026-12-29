@@ -1,4 +1,7 @@
-eBadge', taLang],
+ap = [
+            ['inputLrlCacheBadge', storyLang],
+            ['pluginLrlCacheBadge', pluginLang],
+            ['taLrlCacheBadge', taLang],
             ['huluLrlCacheBadge', huluLang],
         ];
         for (const [role, lang] of map) {
@@ -12537,7 +12540,4 @@ eBadge', taLang],
                 const combined = this.prefillProbe + contentTail;
                 this.prefillProbe = '';
                 const lead = combined.trimStart();
-                contentTail = (lead && !lead.startsWith(this.prefillAnchor) && !lead.startsWith('<'))
-                    ? (this.prefillPrefix + combined)
-                    : combined;
-            }
+                contentTail = (lead && !lead.startsWith(this.prefillAnchor) 
