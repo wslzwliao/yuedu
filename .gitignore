@@ -8,3 +8,5 @@ coverage/
 !.env.example
 package-lock.json
 
+# Generated TwinTail runtime bundle (assembled from vendor/twintail/source)
+/public/vendor/twintail/twintail-v5.6.31.embedded.js
