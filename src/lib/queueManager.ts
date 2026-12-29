@@ -586,6 +586,7 @@ class ImageQueueManager {
                 reasoningEffort: cloudConfig.reasoningEffort || '',
                 jsonMode: allowJsonMode && Boolean(cloudConfig.jsonMode),
                 twinTailPreparedBody: twinTailPrepared?.body,
+                twinTailRequestId: twinTailPrepared.requestId,
                 twinTailToolTransportEnabled: twinTailStoryboardEnabled && cloudConfig.twinTailToolTransportEnabled === true,
                 twinTailStoryboardRequest: isTwinTailBaiBaiImageRequest(msgs),
               }),
