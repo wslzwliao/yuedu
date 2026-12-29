@@ -1120,6 +1120,10 @@ class ImageQueueManager {
           ...(task.fallbackReason ? { fallbackReason: task.fallbackReason } : {}),
           ...(task.userWish ? { userWish: task.userWish } : {}),
           ...(task.storyboardChanges !== undefined ? { storyboardChanges: task.storyboardChanges } : {}),
+          ...(task.storyboardBatchId ? { storyboardBatchId: task.storyboardBatchId } : {}),
+          ...(task.storyboardFrameIndex !== undefined ? { storyboardFrameIndex: task.storyboardFrameIndex } : {}),
+          ...(task.storyboardFrameCount !== undefined ? { storyboardFrameCount: task.storyboardFrameCount } : {}),
+          ...(task.storyboardFrameLabel ? { storyboardFrameLabel: task.storyboardFrameLabel } : {}),
         },
       };
 
