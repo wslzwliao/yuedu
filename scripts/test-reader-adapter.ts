@@ -137,5 +137,10 @@ const pageMap = parseTwinTailStoryboardOutput(JSON.stringify({
 assert.equal(pageMap?.frames[0].position, 'P3');
 assert.equal(pageMap?.frames[0].positive, '1girl, reading');
 assert.equal(parseTwinTailStoryboardOutput('not json'), null);
+const thinkingWrapped = parseTwinTailStoryboardOutput('<thinking>check</thinking>\n' + JSON.stringify({
+  images: [{ position: 'P1', positive_prompt: 'one frame' }, { position: 'P2', positive_prompt: 'second frame' }],
+}));
+assert.equal(thinkingWrapped?.frames.length, 2);
+assert.equal(thinkingWrapped?.thinking, 'check');
 
 console.log('reader request adapter tests passed');
