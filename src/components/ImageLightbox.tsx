@@ -716,7 +716,7 @@ export function ImageLightbox({
                             {applyingTwinTailChanges ? '正在应用…' : '应用已确认的角色变更'}
                           </button>
                         )}
-                        {characterChangeUndoToken && onUndoTwinTailChanges && (
+                        {Boolean(characterChangeUndoToken) && onUndoTwinTailChanges && (
                           <button
                             type="button"
                             disabled={applyingTwinTailChanges}
