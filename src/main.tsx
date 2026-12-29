@@ -22,6 +22,7 @@ async function loadTwinTailRuntime(): Promise<void> {
         removeItem: (key) => window.localStorage.removeItem(`yuedu:twintail:${key}`),
       },
       getChatMessages: getCurrentTwinTailChatMessages,
+      onDiagnostic: (event) => console.info('[yuedu][TwinTail diagnostic]', event),
     });
 
     const existing = document.getElementById(TWIN_TAIL_SCRIPT_ID);
