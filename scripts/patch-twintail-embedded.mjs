@@ -28,6 +28,12 @@ const patches = [
         if (embedded?.storage && typeof embedded.storage.getItem === 'function'
             && typeof embedded.storage.setItem === 'function') return embedded.storage;
         try {`],
+  ['    function readBackendStore() {\n        const pair = resolveBackendContext();',
+   '    function readBackendStore() {\n        if (embeddedHost()) return null;\n        const pair = resolveBackendContext();'],
+  ['    function readScriptDataStore() {\n        const api = resolveScriptVariableApi();',
+   '    function readScriptDataStore() {\n        if (embeddedHost()) return null;\n        const api = resolveScriptVariableApi();'],
+  ['    function exposeApi() {\n        const host = rootWindow();',
+   '    function exposeApi() {\n        const host = embeddedHost() ? window : rootWindow();'],
   ['    function readLiveChatMessages() {\n        const pools = [];',
    `    function readLiveChatMessages() {
         const embedded = embeddedHost();
@@ -59,7 +65,7 @@ const patches = [
    `    function initEmbedded() {
         const host = embeddedHost();
         if (!host) throw new Error('TwinTail embedded host adapter is missing');
-        if (host.storage && (typeof host.storage.getItem !== 'function' || typeof host.storage.setItem !== 'function')) {
+        if (!host.storage || typeof host.storage.getItem !== 'function' || typeof host.storage.setItem !== 'function') {
             throw new Error('TwinTail embedded storage must implement getItem/setItem');
         }
         loadSettings();
