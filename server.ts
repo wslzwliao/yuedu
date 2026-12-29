@@ -12,6 +12,7 @@ import path from 'path';
 import { extractProviderResponse } from './src/lib/requestPipeline.ts';
 import { buildProviderRequest, type ProviderProtocol } from './src/lib/providerProtocols.ts';
 import { recoverReaderOutput } from './src/lib/responseRecovery.ts';
+import { twintailAfterResponse, twintailBeforeRequest } from './src/lib/twintailPluginClient.ts';
 import { fileURLToPath } from 'url';
 
 dotenv.config();
@@ -1243,6 +1244,9 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       return;
     }
 
+    const pluginMessages = await twintailBeforeRequest(safeMessages);
+    safeMessages.splice(0, safeMessages.length, ...pluginMessages);
+
     const baseMaxTokens = Number.isFinite(Number(maxTokens))
       ? Math.min(Math.max(64, Number(maxTokens)), 8192)
       : 1600;
@@ -1448,6 +1452,10 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
 
     const recoveredOutput = recoverReaderOutput(finalContent);
     if (recoveredOutput.changed) finalContent = recoveredOutput.text;
+
+    const pluginResponse = await twintailAfterResponse({ content: finalContent, finishReason: lastFinishReason, toolCalls: lastToolCalls });
+    finalContent = pluginResponse.content;
+    lastToolCalls = pluginResponse.toolCalls;
 
     const totalTokens =
       finalUsage && typeof finalUsage.total_tokens === 'number'
