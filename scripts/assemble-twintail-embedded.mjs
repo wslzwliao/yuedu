@@ -16,7 +16,9 @@ const chunks = partNames.map((name) => {
 const source = chunks.join('');
 if (!source.startsWith('/* TwinTail v5.6.31 yuedu embedded build')
   || !source.includes('function initEmbedded()')
-  || !source.includes('function prepareRequest(')) {
+  || !source.includes('function prepareRequest(')
+  || !source.includes('function syncFetchInstallation() {\n        // Embedded yuedu mode owns provider transport; never install the userscript fetch interceptor.')
+  || !source.includes('function syncStPostProcessingForToolTransport() {\n        // SillyTavern settings and DOM controls do not exist in the embedded yuedu host.')) {
   throw new Error('Assembled TwinTail source failed integrity checks');
 }
 fs.mkdirSync(path.dirname(output), { recursive: true });
