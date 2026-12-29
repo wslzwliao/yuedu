@@ -506,7 +506,12 @@ export default function App() {
       const updatedIllustration = updatedIllustrations.find((item) => item.id === ill.id) || {
         ...ill, recipe: { ...ill.recipe, twinTailCharacterChangeUndo: result.undoToken },
       };
-      await saveTwinTailCharacterTransaction(result.characters, result.memoryStore, updatedIllustrations);
+      await saveTwinTailCharacterTransaction(result.characters, result.memoryStore, updatedIllustrations, {
+        characters: charactersRef.current,
+        memory: memoryStore,
+        characterIds: result.undoToken.entries.map((entry) => entry.characterId),
+        bookId: ill.bookId,
+      });
       charactersRef.current = result.characters;
       setCharacters(result.characters);
       const updatedById = new Map(updatedIllustrations.map((item) => [item.id, item]));
@@ -552,7 +557,12 @@ export default function App() {
       const updatedIllustration = updatedIllustrations.find((item) => item.id === ill.id) || {
         ...ill, recipe: { ...ill.recipe, twinTailCharacterChangeUndo: undefined },
       };
-      await saveTwinTailCharacterTransaction(result.characters, result.memoryStore, updatedIllustrations);
+      await saveTwinTailCharacterTransaction(result.characters, result.memoryStore, updatedIllustrations, {
+        characters: charactersRef.current,
+        memory: memoryStore,
+        characterIds: token.entries.map((entry) => entry.characterId),
+        bookId: ill.bookId,
+      });
       charactersRef.current = result.characters;
       setCharacters(result.characters);
       const updatedById = new Map(updatedIllustrations.map((item) => [item.id, item]));
