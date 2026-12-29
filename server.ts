@@ -1492,7 +1492,7 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       // unwrap tool calls for unrelated reader tasks or other plugins.
       const twinTailStoryboardOutput =
         preparedRequest.taskKind === 'illustration-prompt' &&
-        isTwinTailBaiBaiImageRequest(requestMessages as Parameters<typeof isTwinTailBaiBaiImageRequest>[0])
+        isTwinTailBaiBaiImageRequest(requestMessages as unknown as Parameters<typeof isTwinTailBaiBaiImageRequest>[0])
           ? extractTwinTailStoryboardToolOutput(lastToolCalls)
           : null;
       if (twinTailStoryboardOutput) {
