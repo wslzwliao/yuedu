@@ -9,6 +9,7 @@ import { parseLlmPromptOutput } from '../src/lib/promptBuilder';
 import { buildProviderRequest } from '../src/lib/providerProtocols';
 import { buildTwinTailStoryboardTool, prepareTwinTailToolTransportMessages } from '../src/lib/twintailIllustrationAdapter';
 import { buildTwinTailCharacterChangeReview } from '../src/lib/characterExtractor';
+import { EMPTY_CHARACTER_MEMORY, upsertCharacterMemory, undoLatestCharacterMemoryRevision, setCharacterMemoryLocked } from '../src/lib/characterMemory';
 
 const messages = [
   { role: 'user', content: '请根据角色档案提取角色' },
@@ -183,6 +184,34 @@ assert.equal(characterReview[3].matchStatus, 'new');
 assert.equal(characterReview[0].aliases.includes('Lin'), true);
 assert.equal(buildTwinTailCharacterChangeReview({ characters: [{ name: 'bad', aliases: 'not-array' }] }, [], 'book-a').length, 1);
 assert.equal(buildTwinTailCharacterChangeReview({ characters: [{ name: '', appearanceTags: 'x' }] }, [], 'book-a').length, 0);
+
+const memoryCharacter = { id: 'memory-test-char', name: 'Memory Test', aliases: [], appearanceTags: 'old appearance', bookId: 'book-memory' };
+const memoryBefore = upsertCharacterMemory(EMPTY_CHARACTER_MEMORY, {
+  bookId: 'book-memory', character: memoryCharacter, source: 'manual', changes: {
+    appearance: 'old appearance', personality: 'quiet', history: 'old history', status: 'safe', gender: 'female',
+  },
+});
+const memoryAfter = upsertCharacterMemory(memoryBefore, {
+  bookId: 'book-memory', character: memoryCharacter, source: 'reader', changes: {
+    appearance: 'new appearance', personality: 'brave',
+  },
+});
+assert.equal(memoryAfter.records[0].appearance, 'new appearance');
+assert.deepEqual(memoryAfter.records[0].revisions.at(-1)?.before, {
+  appearance: 'old appearance', personality: 'quiet', history: 'old history', status: 'safe', gender: 'female',
+});
+const undoneMemory = undoLatestCharacterMemoryRevision(memoryAfter, 'book-memory', memoryCharacter.id);
+assert.equal(undoneMemory.undone, true);
+assert.equal(undoneMemory.store.records[0].appearance, 'old appearance');
+assert.equal(undoneMemory.store.records[0].personality, 'quiet');
+assert.equal(undoneMemory.store.records[0].revisions.length, 1);
+const lockedMemory = setCharacterMemoryLocked(memoryAfter, 'book-memory', memoryCharacter.id, true);
+const blockedUndoWithoutSnapshot = undoLatestCharacterMemoryRevision({
+  version: 1,
+  records: [{ ...lockedMemory.records[0], revisions: [{ ...lockedMemory.records[0].revisions[0], before: undefined }] }],
+}, 'book-memory', memoryCharacter.id);
+assert.equal(blockedUndoWithoutSnapshot.undone, false);
+
 
 assert.equal(parseTwinTailStoryboardOutput('not json'), null);
 const thinkingWrapped = parseTwinTailStoryboardOutput('<thinking>check</thinking>\n' + JSON.stringify({
