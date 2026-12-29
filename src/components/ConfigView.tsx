@@ -130,6 +130,7 @@ const SECTION_TABS: Array<{ id: ConfigSection; label: string }> = [
   { id: 'visual-lexicon', label: '视觉词库' },
   { id: 'audit', label: '审核过滤' },
   { id: 'local-ai', label: '本地 AI 插件' },
+  { id: 'twintail', label: '双马尾接入' },
   { id: 'system', label: '系统更新' },
 ];
 
@@ -2582,6 +2583,55 @@ export function ConfigView(props: ConfigViewProps) {
       {section === 'local-ai' && <LocalAiPluginPanel />}
 
       {/* 7. Local Manual Git Update */}
+      {section === 'twintail' && (
+        <div className="space-y-6 pt-6">
+          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-semibold">TwinTail / 双马尾接入</h2>
+                <p className="text-xs text-[var(--text-secondary)] mt-1">适配范围：TwinTail v5.6.31 的柏宝绘（BaiBai-Image）多分镜输出。</p>
+              </div>
+              <span className="inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium bg-[var(--accent-soft)] text-[var(--accent)]">自动识别</span>
+            </div>
+            <p className="text-sm text-[var(--text-secondary)] leading-6">
+              yuedu 通过模型请求/响应适配器识别柏宝绘任务，不需要把双马尾脚本安装进 yuedu，也不需要修改第三方插件。识别到分镜结果后，会将 images/pages 中的每一帧拆成独立生图队列任务。
+            </p>
+          </section>
+
+          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
+            <h3 className="text-sm font-semibold">接入步骤</h3>
+            <ol className="list-decimal pl-5 space-y-3 text-sm text-[var(--text-secondary)]">
+              <li>
+                <span className="font-medium text-[var(--text-primary)]">在模型客户端启用双马尾 v5.6.31。</span>
+                <p className="mt-1">双马尾仍运行在发起模型请求的客户端侧；yuedu 不负责安装或启动用户脚本。</p>
+              </li>
+              <li>
+                <span className="font-medium text-[var(--text-primary)]">在 yuedu 配置 AI 接口与生图接口。</span>
+                <p className="mt-1">到「接口与队列」配置提示词模型；到生图接口/画风方案选择实际使用的 NovelAI 兼容端点、模型和参数。</p>
+              </li>
+              <li>
+                <span className="font-medium text-[var(--text-primary)]">启用柏宝绘分镜预设并发起插图任务。</span>
+                <p className="mt-1">预设应输出包含 images 或 pages 的 JSON 对象；TwinTail v5.6.31 的 submit_story_output 工具响应也会被识别。</p>
+              </li>
+              <li>
+                <span className="font-medium text-[var(--text-primary)]">在阅读界面查看分镜队列。</span>
+                <p className="mt-1">成功解析后会显示 P1、P2 等分镜编号，每帧分别排队、生成和重试。</p>
+              </li>
+            </ol>
+          </section>
+
+          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-2">
+            <h3 className="text-sm font-semibold">当前接入边界</h3>
+            <ul className="list-disc pl-5 space-y-1.5 text-sm text-[var(--text-secondary)]">
+              <li>仅针对 TwinTail 柏宝绘多分镜协议，不兼容其他生图插件协议。</li>
+              <li>不替代模型客户端中的双马尾脚本，也不会自动安装或配置第三方脚本。</li>
+              <li>适配器按请求内容自动识别，目前没有单独的启用开关。</li>
+              <li>生图目标模型由 yuedu 当前选中的画风方案和生图端点决定；双马尾负责规划分镜，不负责替 yuedu 选择实际生图服务。</li>
+            </ul>
+          </section>
+        </div>
+      )}
+
       {section === 'system' && <SystemUpdatePanel />}
 
       {/* SillyTavern Preset Import Preview Modal */}
