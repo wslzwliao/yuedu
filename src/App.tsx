@@ -43,9 +43,12 @@ import {
   hydrateDatabase,
   saveBookWithChapters,
   saveKV,
+  loadCharacterMemory,
+  saveTwinTailCharacterTransaction,
   updateBook,
 } from './lib/db';
 import { imageQueue } from './lib/queueManager';
+import { applyTwinTailCharacterChanges, undoTwinTailCharacterChanges, type TwinTailCharacterChangeSelection, type TwinTailCharacterChangeUndoToken } from './lib/twinTailCharacterChanges';
 import { loadRunHistory, saveRunHistory } from './lib/runHistory';
 import type {
   AppTab,
@@ -92,6 +95,7 @@ export default function App() {
   const [queueTasks, setQueueTasks] = useState<QueueTask[]>([]);
   const [importOpen, setImportOpen] = useState(false);
   const [lightboxIll, setLightboxIll] = useState<Illustration | null>(null);
+  const [lockedCharacterIds, setLockedCharacterIds] = useState<string[]>([]);
   const [focusParagraphIndex, setFocusParagraphIndex] = useState<number | null>(null);
 
   // Quick replace rule dialog from reading view
@@ -102,6 +106,24 @@ export default function App() {
   } | null>(null);
   const [notice, setNotice] = useState('');
   const noticeTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    let active = true;
+    if (!lightboxIll) {
+      setLockedCharacterIds([]);
+      return () => { active = false; };
+    }
+    void loadCharacterMemory().then((store) => {
+      if (active) {
+        setLockedCharacterIds(store.records
+          .filter((record) => record.bookId === lightboxIll.bookId && record.locked)
+          .map((record) => record.characterId));
+      }
+    }).catch(() => {
+      if (active) setLockedCharacterIds([]);
+    });
+    return () => { active = false; };
+  }, [lightboxIll?.id, lightboxIll?.bookId]);
+
 
   const showNotice = useCallback((message: string) => {
     setNotice(message);
@@ -449,6 +471,82 @@ export default function App() {
     await openBook(book, ill.chapterIndex, ill.paragraphIndex);
   };
 
+
+  const handleApplyTwinTailCharacterChanges = async (
+    ill: Illustration,
+    selections: TwinTailCharacterChangeSelection[]
+  ) => {
+    try {
+      const memoryStore = await loadCharacterMemory();
+      const result = applyTwinTailCharacterChanges({
+        items: (await import('./lib/twinTailCharacterChanges')).buildTwinTailCharacterChangeReview(
+          ill.recipe.storyboardChanges,
+          charactersRef.current,
+          ill.bookId
+        ),
+        selections,
+        existingCharacters: charactersRef.current,
+        memoryStore,
+        bookId: ill.bookId,
+        illustrationId: ill.id,
+      });
+      if (!result.ok) {
+        showNotice(result.error);
+        return;
+      }
+      const updatedIllustration: Illustration = {
+        ...ill,
+        recipe: { ...ill.recipe, twinTailCharacterChangeUndo: result.undoToken },
+      };
+      await saveTwinTailCharacterTransaction(result.characters, result.memoryStore, updatedIllustration);
+      charactersRef.current = result.characters;
+      setCharacters(result.characters);
+      setIllustrations((previous) => previous.map((item) => item.id === ill.id ? updatedIllustration : item));
+      setLightboxIll(updatedIllustration);
+      setLockedCharacterIds(result.memoryStore.records
+        .filter((record) => record.bookId === ill.bookId && record.locked)
+        .map((record) => record.characterId));
+      showNotice(`已应用 ${result.appliedCount} 条角色变更，可在图片详情中撤销`);
+    } catch (error) {
+      showNotice(`角色变更保存失败：${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
+  const handleUndoTwinTailCharacterChanges = async (ill: Illustration) => {
+    try {
+      const token = ill.recipe.twinTailCharacterChangeUndo as TwinTailCharacterChangeUndoToken | undefined;
+      if (!token || token.version !== 1 || token.bookId !== ill.bookId || token.illustrationId !== ill.id) {
+        showNotice('没有找到有效的角色变更撤销记录');
+        return;
+      }
+      const memoryStore = await loadCharacterMemory();
+      const result = undoTwinTailCharacterChanges({
+        token,
+        characters: charactersRef.current,
+        memoryStore,
+      });
+      if (!result.ok) {
+        showNotice(result.error);
+        return;
+      }
+      const updatedIllustration: Illustration = {
+        ...ill,
+        recipe: { ...ill.recipe, twinTailCharacterChangeUndo: undefined },
+      };
+      await saveTwinTailCharacterTransaction(result.characters, result.memoryStore, updatedIllustration);
+      charactersRef.current = result.characters;
+      setCharacters(result.characters);
+      setIllustrations((previous) => previous.map((item) => item.id === ill.id ? updatedIllustration : item));
+      setLightboxIll(updatedIllustration);
+      setLockedCharacterIds(result.memoryStore.records
+        .filter((record) => record.bookId === ill.bookId && record.locked)
+        .map((record) => record.characterId));
+      showNotice('已完整撤销角色卡与连续性记忆变更');
+    } catch (error) {
+      showNotice(`撤销失败：${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
   const handleDeleteIllustration = async (id: string) => {
     await deleteIllustration(id);
     setIllustrations((prev) => prev.filter((i) => i.id !== id));
@@ -728,6 +826,9 @@ export default function App() {
             onJumpToParagraph={(ill) => void handleJumpFromLightbox(ill)}
             onSetAsCover={(ill) => handleUpdateBook(ill.bookId, { coverDataUrl: ill.imageDataUrl })}
             onDelete={(id) => void handleDeleteIllustration(id)}
+            lockedCharacterIds={lockedCharacterIds}
+            onApplyTwinTailChanges={handleApplyTwinTailCharacterChanges}
+            onUndoTwinTailChanges={handleUndoTwinTailCharacterChanges}
           />
         )}
       </Suspense>
