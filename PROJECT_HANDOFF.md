@@ -710,3 +710,24 @@ prepareRequest
 5. 最后接入 yuedu 设置 UI，让用户可配置原版设置、快捷预设、插件策略和请求历史。
 
 当前验证边界：CI 已全绿；四种协议的 yuedu 请求体构造 fixture 已通过。但尚未在真实浏览器启动 TwinTail 原版并验证其实际策略，也没有真实 provider 端到端请求证据。
+## 14. 2026-12-30：embedded 设置 API 的宿主副作用隔离
+
+继续审计原版公开设置 API 时发现：虽然 initEmbedded() 绕过了原版 fetch/UI/酒馆生命周期，但部分公开 setter（例如 setExternalPlugin、setPluginEnabled 及相关配置更新）仍会调用 syncFetchInstallation() 和 syncStPostProcessingForToolTransport()。如果以后 yuedu 设置 UI 直接调用这些原版 setter，可能重新触发原版全局 fetch 接管或尝试改写 SillyTavern 设置。
+
+已在原版源码的两个中心副作用函数入口增加 embeddedHost() guard：
+- vendor/twintail/source/part-01.txt：syncFetchInstallation() 在 embedded 模式直接返回 false，不安装/卸载/接管宿主 fetch。
+- vendor/twintail/source/part-04.txt：syncStPostProcessingForToolTransport() 在 embedded 模式直接返回 false，不访问 SillyTavern 设置或 DOM 控件。
+- scripts/patch-twintail-embedded.mjs 同步加入同样补丁，确保未来从原版 JSON 重新生成 embedded 版本时不会丢失保护。
+- scripts/assemble-twintail-embedded.mjs 增加完整性断言，检查两个 guard 必须存在于组装产物。
+
+验证：
+- commit 3d48d8e：assembler 完整性断言和 embedded guard 通过 TwinTail workflow run 52590876848；项目 validate run 52590876882 也通过。
+- commit 170e152：同步 patcher 补丁后，TwinTail workflow run 52590921354 全部通过（assemble、node --check、TypeScript、两个 bridge fixtures）；项目 validate run 52590921389 全部通过（含 production build）。
+
+### 当前继续审计项
+1. 原版 API 的其他 setter 可能还会调用 launcher、panel、通知、Tavern regex 等 UI/宿主函数。继续检查这些调用在 embedded 模式是否安全；不能只因 initEmbedded() 不创建 UI 就假设所有 setter 都 headless-safe。
+2. 检查 main.tsx 对 embedded host 安装回调的生命周期管理，以及 runtime dispose 的清理顺序。
+3. Responses API 当前明确 bypass；如果要支持，需实现并测试双向消息协议转换，不得伪装成已支持。
+4. 浏览器实际加载和真实 provider 请求仍未验证。当前 CI 通过只证明静态构建、类型和 fixture。
+
+当前分支最新已验证代码提交：170e152ef54b165f1aff786564301cb3b29bd95f。仍在 feature/twintail-reader-adapter，不修改 main，不合并 PR #7。
