@@ -23,6 +23,7 @@ function geminiSchema(value: unknown): unknown {
   const source = value as Record<string, unknown>;
   const result: Record<string, unknown> = {};
   for (const [key, item] of Object.entries(source)) {
+    if (key === 'additionalProperties') continue;
     result[key] = key === 'type' && typeof item === 'string' ? item.toUpperCase() : geminiSchema(item);
   }
   return result;
