@@ -236,10 +236,12 @@ const transactionApplied = applyTwinTailCharacterChanges({
   memoryStore: EMPTY_CHARACTER_MEMORY,
   bookId: 'tx-book',
   illustrationId: 'tx-illustration',
+  storyboardBatchId: 'tx-batch',
 });
 assert.equal(transactionApplied.ok, true);
 if (transactionApplied.ok) {
   assert.equal(transactionApplied.appliedCount, 3);
+  assert.equal(transactionApplied.undoToken.storyboardBatchId, 'tx-batch');
   assert.equal(transactionApplied.characters.find((c) => c.id === 'tx-lina')?.appearanceTags, 'silver hair');
   assert.equal(transactionApplied.characters.find((c) => c.id === 'tx-lina')?.note, 'new note');
   assert.equal(transactionApplied.characters.find((c) => c.id === 'tx-amb-b')?.appearanceTags, 'long hair');
