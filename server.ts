@@ -12,7 +12,7 @@ import path from 'path';
 import { extractProviderResponse } from './src/lib/requestPipeline.ts';
 import { buildProviderRequest, type ProviderProtocol } from './src/lib/providerProtocols.ts';
 import { prepareReaderRequest, finalizeReaderResponse, registerReaderRequestHook } from './src/lib/readerRequestAdapter.ts';
-import { twinTailIllustrationRequestHook } from './src/lib/twintailIllustrationAdapter.ts';
+import { extractTwinTailStoryboardToolOutput, isTwinTailBaiBaiImageRequest, twinTailIllustrationRequestHook } from './src/lib/twintailIllustrationAdapter.ts';
 import { fileURLToPath } from 'url';
 
 dotenv.config();
@@ -1486,6 +1486,18 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
     const baseDetail = `消息数: ${safeMessages.length} · 模型: ${logModel} · 尝试: ${lastAttempts} 次${totalTokens}${finishNote}${extraParamNote}`;
 
     if (lastToolCalls.length > 0) {
+      // TwinTail v5.6.31's BaiBai-Image preset may wrap the complete JSON
+      // response in submit_story_output({ response: "..." }). Expose that
+      // payload as content for yuedu's existing storyboard queue; never
+      // unwrap tool calls for unrelated reader tasks or other plugins.
+      const twinTailStoryboardOutput =
+        preparedRequest.taskKind === 'illustration-prompt' &&
+        isTwinTailBaiBaiImageRequest(requestMessages)
+          ? extractTwinTailStoryboardToolOutput(lastToolCalls)
+          : null;
+      if (twinTailStoryboardOutput) {
+        finalContent = twinTailStoryboardOutput;
+      }
       finishApiLog(pendingLog, {
         status: finalStatus,
         durationMs: Date.now() - startedAt,
