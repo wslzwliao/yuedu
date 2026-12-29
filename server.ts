@@ -1368,7 +1368,7 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
         temperature: reqTemperature,
         maxTokens: attemptMaxTokens,
         reasoningEffort: normalizedEffort,
-        jsonMode: jsonMode === true,
+        jsonMode: jsonMode === true && !twinTailTools,
         ...(twinTailTools ? { tools: twinTailTools, toolChoice: 'auto' } : {}),
       });
       endpoint = providerRequest.endpoint;
