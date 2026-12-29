@@ -112,4 +112,30 @@ assert.equal(parsedTwinTailOutput.positive, '1girl, blue eyes, standing');
 assert.equal(parsedTwinTailOutput.negative, 'blurry, low quality');
 assert.equal(parsedTwinTailOutput.charCaptions?.[0]?.name, 'Lina');
 
+
+import { parseTwinTailStoryboardOutput } from '../src/lib/twintailIllustrationAdapter';
+
+const storyboard = parseTwinTailStoryboardOutput(`<thinking>two scene checks</thinking>
+${JSON.stringify({
+  images: [
+    { position: 'P1', positive_prompt: '1girl, entering room', negative_prompt: 'blurry', caption: 'Doorway' },
+    { position: 'P2', prompt: '1girl, sitting by window', negative: 'low quality', index: 4 },
+  ],
+  changes: { characters: [] },
+})}`);
+assert.equal(storyboard?.frames.length, 2);
+assert.equal(storyboard?.frames[0].position, 'P1');
+assert.equal(storyboard?.frames[0].positive, '1girl, entering room');
+assert.equal(storyboard?.frames[0].negative, 'blurry');
+assert.equal(storyboard?.frames[1].index, 4);
+assert.deepEqual(storyboard?.changes, { characters: [] });
+assert.equal(storyboard?.thinking, 'two scene checks');
+
+const pageMap = parseTwinTailStoryboardOutput(JSON.stringify({
+  pages: { P3: { tag: '1girl, reading', negative: 'text' } },
+}));
+assert.equal(pageMap?.frames[0].position, 'P3');
+assert.equal(pageMap?.frames[0].positive, '1girl, reading');
+assert.equal(parseTwinTailStoryboardOutput('not json'), null);
+
 console.log('reader request adapter tests passed');
