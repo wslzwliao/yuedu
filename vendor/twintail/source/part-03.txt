@@ -1,4 +1,7 @@
-for (const [role, lang] of map) {
+eBadge', taLang],
+            ['huluLrlCacheBadge', huluLang],
+        ];
+        for (const [role, lang] of map) {
             const el = panel.querySelector(`[data-role="${role}"]`);
             if (el) el.textContent = fmtBadge(lang);
         }
@@ -12538,5 +12541,3 @@ for (const [role, lang] of map) {
                     ? (this.prefillPrefix + combined)
                     : combined;
             }
-            if (this.chatu8Sanitizer.enabled) {
-                contentTail = this
