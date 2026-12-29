@@ -556,7 +556,7 @@ class ImageQueueManager {
                   baseUrl: cloudConfig.baseUrl,
                   apiKey: cloudConfig.apiKey,
                   model: cloudConfig.model,
-                  messages: filtered.messages,
+                  messages: filtered.messages as unknown as Record<string, unknown>[],
                   temperature: cloudConfig.temperature,
                   maxTokens: requestTokens,
                   reasoningEffort: cloudConfig.reasoningEffort || '',
