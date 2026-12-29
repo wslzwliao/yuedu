@@ -169,7 +169,7 @@ const characterReview = buildTwinTailCharacterChangeReview({
 }, [
   { id: 'lina-id', name: 'Lina', aliases: ['Lin'], appearanceTags: '1girl, black hair', bookId: 'book-a' },
   { id: 'mira-a', name: 'Mira', aliases: ['MiraTwin'], appearanceTags: 'blue eyes', bookId: 'book-a' },
-  { id: 'mira-b', name: 'Mira Alt', aliases: ['M'], appearanceTags: 'green eyes', bookId: 'book-a' },
+  { id: 'mira-b', name: 'Mira Alt', aliases: ['MiraTwin'], appearanceTags: 'green eyes', bookId: 'book-a' },
   { id: 'foreign', name: 'Other Book Character', aliases: [], appearanceTags: '1boy', bookId: 'book-b' },
 ], 'book-a');
 assert.equal(characterReview.length, 4);
