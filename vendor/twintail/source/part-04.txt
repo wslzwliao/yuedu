@@ -7352,6 +7352,7 @@
 
 
     function syncLauncherAppearance() {
+        if (embeddedHost()) return false;
         const btn = runtime.launcher;
         if (btn) {
             const active = runtime.settings.pluginEnabled !== false;
