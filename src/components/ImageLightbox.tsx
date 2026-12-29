@@ -127,6 +127,9 @@ export function ImageLightbox({
   if (!illustration) return null;
 
   const { recipe } = illustration;
+  const storyboardChangesText = recipe.storyboardChanges === undefined
+    ? ''
+    : JSON.stringify(recipe.storyboardChanges, null, 2) || String(recipe.storyboardChanges);
   const charNames = illustration.characterIds
     .map((id) => characters.find((c) => c.id === id)?.name)
     .filter(Boolean);
@@ -572,6 +575,31 @@ export function ImageLightbox({
                 <p className="text-[11px] text-[var(--accent)] leading-relaxed">{inlineNotice}</p>
               )}
             </div>
+
+            {recipe.storyboardBatchId && (
+              <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-3 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[var(--text-secondary)]">双马尾分镜</span>
+                  <span className="text-xs font-mono-tabular text-[var(--accent)]">
+                    {recipe.storyboardFrameLabel || `P${(recipe.storyboardFrameIndex ?? 0) + 1}`}
+                    {typeof recipe.storyboardFrameCount === 'number' ? ` / ${recipe.storyboardFrameCount}` : ''}
+                  </span>
+                </div>
+                {storyboardChangesText && (
+                  <details className="pt-1">
+                    <summary className="cursor-pointer text-xs text-[var(--text-secondary)]">
+                      查看本组 changes 原始数据
+                    </summary>
+                    <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-muted)]">
+                      原样保留，尚未自动应用到角色卡。确认原预设的 changes 字段结构后再启用自动同步。
+                    </p>
+                    <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-md bg-[var(--bg-canvas)] p-2 text-[10px] leading-relaxed">
+                      {storyboardChangesText}
+                    </pre>
+                  </details>
+                )}
+              </div>
+            )}
 
             <div className="pt-3 border-t border-[var(--border-hairline)] grid grid-cols-2 gap-x-4 gap-y-2 text-xs tabular-nums">
               <div>
