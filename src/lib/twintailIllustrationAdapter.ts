@@ -157,14 +157,16 @@ export function parseTwinTailStoryboardOutput(raw: string): TwinTailStoryboardRe
     const prompts = item.prompts && typeof item.prompts === 'object'
       ? item.prompts as Record<string, unknown>
       : {};
-    const positiveValue =
+    const tagValue =
       item.positive_prompt ?? item.positive ?? item.prompt ?? item.tag ??
-      item.danbooru ?? prompts.positive_prompt ?? prompts.positive ?? prompts.prompt ??
-      item.nl ?? prompts.nl;
+      item.danbooru ?? prompts.positive_prompt ?? prompts.positive ?? prompts.prompt;
+    const nlValue = item.nl ?? prompts.nl;
+    const tag = typeof tagValue === 'string' ? tagValue.trim() : '';
+    const nl = typeof nlValue === 'string' ? nlValue.trim() : '';
+    const positive = tag && nl && !tag.includes(nl) ? `${tag}, ${nl}` : tag || nl;
     const negativeValue =
       item.negative_prompt ?? item.negative ?? item.uc ??
       prompts.negative_prompt ?? prompts.negative ?? prompts.uc;
-    const positive = typeof positiveValue === 'string' ? positiveValue.trim() : '';
     if (!positive) return null;
 
     const positionValue = item.position ?? item.page ?? item.id ?? item.paragraph;
