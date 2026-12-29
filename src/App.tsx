@@ -96,6 +96,7 @@ export default function App() {
   const [importOpen, setImportOpen] = useState(false);
   const [lightboxIll, setLightboxIll] = useState<Illustration | null>(null);
   const [lockedCharacterIds, setLockedCharacterIds] = useState<string[]>([]);
+  const [characterLocksReady, setCharacterLocksReady] = useState(false);
   const [focusParagraphIndex, setFocusParagraphIndex] = useState<number | null>(null);
 
   // Quick replace rule dialog from reading view
@@ -110,16 +111,22 @@ export default function App() {
     let active = true;
     if (!lightboxIll) {
       setLockedCharacterIds([]);
+      setCharacterLocksReady(true);
       return () => { active = false; };
     }
+    setCharacterLocksReady(false);
     void loadCharacterMemory().then((store) => {
       if (active) {
         setLockedCharacterIds(store.records
           .filter((record) => record.bookId === lightboxIll.bookId && record.locked)
           .map((record) => record.characterId));
+        setCharacterLocksReady(true);
       }
     }).catch(() => {
-      if (active) setLockedCharacterIds([]);
+      if (active) {
+        setLockedCharacterIds([]);
+        setCharacterLocksReady(false);
+      }
     });
     return () => { active = false; };
   }, [lightboxIll?.id, lightboxIll?.bookId]);
@@ -857,6 +864,7 @@ export default function App() {
             onSetAsCover={(ill) => handleUpdateBook(ill.bookId, { coverDataUrl: ill.imageDataUrl })}
             onDelete={(id) => void handleDeleteIllustration(id)}
             lockedCharacterIds={lockedCharacterIds}
+            characterLocksReady={characterLocksReady}
             onApplyTwinTailChanges={handleApplyTwinTailCharacterChanges}
             onUndoTwinTailChanges={handleUndoTwinTailCharacterChanges}
           />
