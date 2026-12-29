@@ -48,7 +48,7 @@ import {
   updateBook,
 } from './lib/db';
 import { imageQueue } from './lib/queueManager';
-import { applyTwinTailCharacterChanges, undoTwinTailCharacterChanges, type TwinTailCharacterChangeSelection, type TwinTailCharacterChangeUndoToken } from './lib/twinTailCharacterChanges';
+import { applyTwinTailCharacterChanges, buildTwinTailCharacterChangeReview, undoTwinTailCharacterChanges, type TwinTailCharacterChangeSelection, type TwinTailCharacterChangeUndoToken } from './lib/twinTailCharacterChanges';
 import { loadRunHistory, saveRunHistory } from './lib/runHistory';
 import type {
   AppTab,
@@ -479,7 +479,7 @@ export default function App() {
     try {
       const memoryStore = await loadCharacterMemory();
       const result = applyTwinTailCharacterChanges({
-        items: (await import('./lib/twinTailCharacterChanges')).buildTwinTailCharacterChangeReview(
+        items: buildTwinTailCharacterChangeReview(
           ill.recipe.storyboardChanges,
           charactersRef.current,
           ill.bookId
