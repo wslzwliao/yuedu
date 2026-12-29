@@ -43,4 +43,38 @@ try {
 } finally {
   unregister();
 }
+// Recognize the structured illustration-prompt presets used by reader workflows.
+assert.equal(
+  prepareReaderRequest([
+    { role: 'system', content: '[COMPANION ILLUSTRATION METADATA MODE] 你是严谨的剧情画面规划与生图提示词编写员' },
+  ], { protocol: 'openai', model: 'test-model', attempt: 0 }).taskKind,
+  'illustration-prompt',
+);
+assert.equal(
+  prepareReaderRequest([
+    { role: 'user', content: [
+      { type: 'text', text: '请按 <images> 输出模板，并使用 regex: xxx 定位剧情原文' },
+    ] },
+  ], { protocol: 'openai', model: 'test-model', attempt: 0 }).taskKind,
+  'illustration-prompt',
+);
+// Tool descriptions and arguments are also part of the task signal.
+assert.equal(
+  prepareReaderRequest([
+    { role: 'assistant', content: '', tool_calls: [
+      { id: 'call-1', type: 'function', function: {
+        name: 'build_illustration_prompt',
+        arguments: '{"positive_prompt":"danbooru tags","char_captions":[]}',
+      } },
+    ] },
+  ], { protocol: 'openai', model: 'test-model', attempt: 0 }).taskKind,
+  'illustration-prompt',
+);
+assert.equal(
+  prepareReaderRequest([
+    { role: 'user', content: '请继续写章节正文' },
+  ], { protocol: 'openai', model: 'test-model', attempt: 0 }).taskKind,
+  'chapter-generation',
+);
+
 console.log('reader request adapter tests passed');
