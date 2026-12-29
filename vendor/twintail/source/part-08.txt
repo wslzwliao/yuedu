@@ -1,4 +1,6 @@
--input-mode" value="json_escape"><span>一 · 输入整包转义</span></label>',
+  '</div>',
+            '<div class="ufi-modes">',
+            '<label class="ufi-choice"><input type="radio" name="ufi-plugin-input-mode" value="json_escape"><span>一 · 输入整包转义</span></label>',
             '<label class="ufi-choice"><input type="radio" name="ufi-plugin-input-mode" value="zhuyin"><span>二 · 注音</span></label>',
             '<label class="ufi-choice"><input type="radio" name="ufi-plugin-input-mode" value="hybrid_image"><span>三 · 输入转图片<span class="ufi-choice-sub">（会改变提示词中世界书的位置）</span></span></label>',
             '<label class="ufi-choice"><input type="radio" name="ufi-plugin-input-mode" value="compact"><span>四 · 输入码点转义</span></label>',
