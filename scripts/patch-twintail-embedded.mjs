@@ -77,6 +77,18 @@ const patches = [
         // SillyTavern settings and DOM controls do not exist in the embedded yuedu host.
         if (embeddedHost()) return false;
         try {`],
+  ['    function autoEnsureCompanionTavernRegex() {\n        try {',
+   '    function autoEnsureCompanionTavernRegex() {\n        if (embeddedHost()) return false;\n        try {'],
+  ['    function syncLauncherAppearance() {\n        const btn = runtime.launcher;',
+   '    function syncLauncherAppearance() {\n        if (embeddedHost()) return false;\n        const btn = runtime.launcher;'],
+  ['    function updateFabStatus() {\n        const el = runtime.panel?.querySelector?.(\'[data-role="fabStatus"]\');',
+   '    function updateFabStatus() {\n        if (embeddedHost()) return false;\n        const el = runtime.panel?.querySelector?.(\'[data-role="fabStatus"]\');'],
+  ['    function syncLauncherEntries(options = {}) {\n        if (runtime.settings.entryFloatingEnabled !== false) {',
+   '    function syncLauncherEntries(options = {}) {\n        if (embeddedHost()) return false;\n        if (runtime.settings.entryFloatingEnabled !== false) {'],
+  ['    function syncConfigPanel() {\n        syncLauncherAppearance();',
+   '    function syncConfigPanel() {\n        if (embeddedHost()) return false;\n        syncLauncherAppearance();'],
+  ['    function openConfigPanel() {\n        if (!mountConfigPanel()) return false;',
+   '    function openConfigPanel() {\n        if (embeddedHost()) return false;\n        if (!mountConfigPanel()) return false;'],
   ['    function init() {\n        const host = rootWindow();',
    `    function initEmbedded() {
         const host = embeddedHost();
