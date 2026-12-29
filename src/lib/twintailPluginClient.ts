@@ -6,12 +6,12 @@ export interface TwintailProcessResult {
   changed?: boolean;
   changes?: string[];
 }
-const pluginBaseUrl = (process.env.TWINTAIL_PLUGIN_URL || "http://127.0.0.1:4318").replace(/\\/+$/, "");
+const pluginBaseUrl = (process.env.TWINTAIL_PLUGIN_URL || "http://127.0.0.1:4318").replace(/\/+$/, "");
 const pluginToken = (process.env.TWINTAIL_TOKEN || "").trim();
 
 async function callPlugin(path: string, body?: unknown): Promise<Record<string, unknown> | null> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 2500);
+  const timer = setTimeout(() => controller.abort(), 450);
   try {
     const response = await fetch(pluginBaseUrl + path, {
       method: body === undefined ? "GET" : "POST",
