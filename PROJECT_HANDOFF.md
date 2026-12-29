@@ -582,3 +582,12 @@ prepareRequest
 - server-side `ProviderRequestHook` 仍保留为通用接口，但 TwinTail 的实际运行位置是浏览器端；不要在 Node 进程注册依赖 window 的 TwinTail handler。
 - 目前聊天历史映射来自本次模型请求的 messages（映射为 `mes/is_user/role`），不是 ReaderView 内部完整阅读滚动位置；书籍/章节/预设元数据会随 requestMeta 传入。后续应补当前章节和阅读预设的更完整 host context。
 - 本轮尚未获得 CI 运行结果，未运行本地 npm scripts，也未做真实模型请求。
+
+
+### 2026-12-30 后续联调准备补充
+- 已在 `src/main.tsx` 接入浏览器启动：安装 namespaced localStorage/chat Host Adapter，加载组装后的 public vendor script，并检查原版 API。加载失败不会阻断 yuedu。
+- 已在 `src/lib/twintailClientRequest.ts` 实现浏览器侧完整协议 body 构造与原版 `prepareRequest` 调用；同时镜像注册 yuedu 的 TwinTail illustration compatibility request hook，避免 client/server 生成 body 时消息差异。
+- `src/lib/queueManager.ts` 的云端提示词请求在发送给本地 proxy 前调用原版请求核心；`server.ts` 接收可选 prepared body，但 endpoint、认证 headers、safeFetch 仍由服务端掌控。重试只更新现有 token budget 字段。
+- 新增 `scripts/test-twintail-client-request.ts`，检查原版 API 调用、provider endpoint、prepared body、当前聊天上下文和 callback 恢复；CI workflow 已包含该测试。
+- 当前明确限制：开启 BaiBai tool transport 的请求暂时跳过浏览器侧 TwinTail prepared body，继续使用现有 server tool-transport 路径；之后需要把工具 schema/body 构造也统一到 client preparation。
+- 当前仍没有 CI 运行记录；容器网络无法解析 GitHub，无法在此环境 clone 仓库并执行 npm。不得宣称 lint、syntax check 或测试通过。
