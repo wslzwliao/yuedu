@@ -1,4 +1,5 @@
 import { DEFAULT_PRESETS } from '../src/defaults';
+import { validateNativeCharacterSlotCompatibility } from '../src/lib/imageEndpointCompatibility';
 import assert from 'node:assert/strict';
 import {
   finalizeReaderResponse,
@@ -68,6 +69,14 @@ assert.equal(
   ], { protocol: 'openai', model: 'test-model', attempt: 0 }).taskKind,
   'chapter-generation',
 );
+
+// Native per-character slots must never be silently discarded by incompatible image endpoints.
+const sampleCharacterSlots = [{ caption: '1girl, long hair', center: { x: 0.4, y: 0.6 } }];
+assert.equal(validateNativeCharacterSlotCompatibility('novelai', 'nai-diffusion-4-5-full', sampleCharacterSlots), null);
+assert.match(validateNativeCharacterSlotCompatibility('latent', 'nai-diffusion-5-full', sampleCharacterSlots) || '', /端点格式不支持/);
+assert.match(validateNativeCharacterSlotCompatibility('simple', 'nai-diffusion-4-5-full', sampleCharacterSlots) || '', /端点格式不支持/);
+assert.match(validateNativeCharacterSlotCompatibility('novelai', 'nai-diffusion-3', sampleCharacterSlots) || '', /模型不支持/);
+assert.equal(validateNativeCharacterSlotCompatibility('simple', 'some-model', []), null);
 
 // The exact TwinTail preset from the supplied inkframe-presets bundle is built in.
 const bundledTwinTailPreset = DEFAULT_PRESETS.find((preset) => preset.id === 'preset-twintail-storyboard');
