@@ -48,6 +48,7 @@ interface ImageLightboxProps {
   onSetAsCover: (ill: Illustration) => void;
   onDelete: (id: string) => void;
   lockedCharacterIds?: string[];
+  characterLocksReady?: boolean;
   onApplyTwinTailChanges?: (ill: Illustration, selections: TwinTailCharacterChangeSelection[]) => Promise<void>;
   onUndoTwinTailChanges?: (ill: Illustration) => Promise<void>;
 }
@@ -65,6 +66,7 @@ export function ImageLightbox({
   onSetAsCover,
   onDelete,
   lockedCharacterIds = [],
+  characterLocksReady = true,
   onApplyTwinTailChanges,
   onUndoTwinTailChanges,
 }: ImageLightboxProps) {
@@ -680,6 +682,7 @@ export function ImageLightbox({
                                   <input
                                     type="checkbox"
                                     checked={selection.createNew}
+                                    disabled={!characterLocksReady}
                                     onChange={(event) => setTwinTailSelections((prev) => ({ ...prev, [index]: { ...selection, selected: event.target.checked, createNew: event.target.checked } }))}
                                   />
                                   明确确认新建这个角色
@@ -689,12 +692,13 @@ export function ImageLightbox({
                                   <input
                                     type="checkbox"
                                     checked={selection.selected}
-                                    disabled={locked || (item.matchStatus === 'ambiguous' && !selection.targetId)}
+                                    disabled={!characterLocksReady || locked || (item.matchStatus === 'ambiguous' && !selection.targetId)}
                                     onChange={(event) => setTwinTailSelections((prev) => ({ ...prev, [index]: { ...selection, selected: event.target.checked } }))}
                                   />
                                   确认将变更应用到此角色
                                 </label>
                               )}
+                              {!characterLocksReady && <p className="text-[11px] text-[var(--text-muted)]">正在读取角色记忆锁定状态，读取完成前不能应用变更。</p>}
                               {locked && <p className="text-[11px] text-amber-600">连续性记忆已锁定，请先到「配置 → 角色卡 → 当前小说 → 连续性记忆」解锁。</p>}
                               {item.aliases.length > 0 && <p className="text-[11px] text-[var(--text-secondary)]">别名：{item.aliases.join('、')}</p>}
                               {item.appearanceTags && <p className="text-[11px] break-words">外貌：{item.appearanceTags}</p>}
@@ -709,7 +713,7 @@ export function ImageLightbox({
                         {onApplyTwinTailChanges && !characterChangeUndoToken && (
                           <button
                             type="button"
-                            disabled={applyingTwinTailChanges}
+                            disabled={applyingTwinTailChanges || !characterLocksReady}
                             onClick={() => void handleApplyTwinTailChanges()}
                             className="w-full h-9 rounded-md bg-[var(--accent)] text-white text-xs font-medium disabled:opacity-50"
                           >
