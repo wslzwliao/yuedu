@@ -223,10 +223,15 @@ export function parseTwinTailStoryboardOutput(raw: string, allowNl = true): Twin
     return [];
   };
 
-  const candidates = toRecords(parsed.images).length > 0
-    ? toRecords(parsed.images)
-    : toRecords(parsed.pages);
-  const frames = candidates.map((item, arrayIndex): TwinTailStoryboardFrame | null => {
+  const imageCandidates = toRecords(parsed.images);
+  const candidates = imageCandidates.length > 0 ? imageCandidates : toRecords(parsed.pages);
+  const selectedSource = imageCandidates.length > 0 ? parsed.images : parsed.pages;
+  if (Array.isArray(selectedSource) && selectedSource.some((item) =>
+    !item || typeof item !== 'object' || Array.isArray(item)
+  )) {
+    return null;
+  }
+  const mappedFrames = candidates.map((item, arrayIndex): TwinTailStoryboardFrame | null => {
     const prompts = item.prompts && typeof item.prompts === 'object'
       ? item.prompts as Record<string, unknown>
       : {};
@@ -258,9 +263,10 @@ export function parseTwinTailStoryboardOutput(raw: string, allowNl = true): Twin
       index,
       raw: item,
     };
-  }).filter((frame): frame is TwinTailStoryboardFrame => frame !== null);
-
-  if (frames.length === 0) return null;
+  });
+  // Do not silently drop malformed frames and queue an incomplete storyboard.
+  if (mappedFrames.length === 0 || mappedFrames.some((frame) => frame === null)) return null;
+  const frames = mappedFrames as TwinTailStoryboardFrame[];
   return {
     frames,
     changes: parsed.changes,
