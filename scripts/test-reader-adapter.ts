@@ -6,6 +6,8 @@ import {
 } from '../src/lib/readerRequestAdapter';
 import { twinTailIllustrationRequestHook, parseTwinTailStoryboardOutput, extractTwinTailStoryboardToolOutput, prepareTwinTailIllustrationMessages } from '../src/lib/twintailIllustrationAdapter';
 import { parseLlmPromptOutput } from '../src/lib/promptBuilder';
+import { buildProviderRequest } from '../src/lib/providerProtocols';
+import { buildTwinTailStoryboardTool, prepareTwinTailToolTransportMessages } from '../src/lib/twintailIllustrationAdapter';
 
 const messages = [
   { role: 'user', content: '请根据角色档案提取角色' },
@@ -170,6 +172,51 @@ assert.equal(
     },
   }]),
   null,
+);
+
+
+const carrierTool = buildTwinTailStoryboardTool();
+assert.equal((carrierTool.function as Record<string, unknown>).name, 'submit_story_output');
+const toolPreparedMessages = prepareTwinTailToolTransportMessages(
+  twinTailMessages as unknown as import('../src/lib/requestPipeline').PipelineMessage[],
+);
+assert.ok(String(toolPreparedMessages[0].content).includes('submit_story_output'));
+assert.equal(
+  prepareTwinTailToolTransportMessages(toolPreparedMessages).length,
+  toolPreparedMessages.length,
+);
+
+const protocolToolRequests = [
+  buildProviderRequest({
+    protocol: 'openai', baseUrl: 'https://example.test/v1', apiKey: 'key', model: 'm',
+    messages: [], temperature: 0.2, maxTokens: 1000, tools: [carrierTool], toolChoice: 'auto',
+  }),
+  buildProviderRequest({
+    protocol: 'responses', baseUrl: 'https://example.test/v1', apiKey: 'key', model: 'm',
+    messages: [], temperature: 0.2, maxTokens: 1000, tools: [carrierTool], toolChoice: 'auto',
+  }),
+  buildProviderRequest({
+    protocol: 'anthropic', baseUrl: 'https://example.test', apiKey: 'key', model: 'm',
+    messages: [], temperature: 0.2, maxTokens: 1000, tools: [carrierTool], toolChoice: 'auto',
+  }),
+  buildProviderRequest({
+    protocol: 'gemini', baseUrl: 'https://example.test', apiKey: 'key', model: 'm',
+    messages: [], temperature: 0.2, maxTokens: 1000, tools: [carrierTool], toolChoice: 'auto',
+  }),
+];
+assert.equal((protocolToolRequests[0].body.tools as unknown[]).length, 1);
+assert.equal(protocolToolRequests[0].body.tool_choice, 'auto');
+assert.equal((protocolToolRequests[1].body.tools as Array<Record<string, unknown>>)[0].name, 'submit_story_output');
+assert.deepEqual(protocolToolRequests[1].body.tool_choice, 'auto');
+assert.equal((protocolToolRequests[2].body.tools as Array<Record<string, unknown>>)[0].name, 'submit_story_output');
+assert.deepEqual(protocolToolRequests[2].body.tool_choice, { type: 'auto' });
+const geminiTool = (protocolToolRequests[3].body.tools as Array<Record<string, unknown>>)[0];
+const geminiDeclaration = (geminiTool.functionDeclarations as Array<Record<string, unknown>>)[0];
+assert.equal(geminiDeclaration.name, 'submit_story_output');
+assert.deepEqual(protocolToolRequests[3].body.toolConfig, { functionCallingConfig: { mode: 'AUTO' } });
+assert.equal(
+  (((geminiDeclaration.parameters as Record<string, unknown>).properties as Record<string, Record<string, unknown>>).response).type,
+  'STRING',
 );
 
 console.log('reader request adapter tests passed');
