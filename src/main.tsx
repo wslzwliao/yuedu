@@ -5,9 +5,16 @@ import './index.css';
 import { installTwinTailEmbeddedHost } from './lib/twintailEmbeddedHost';
 import { getCurrentTwinTailChatMessages } from './lib/twintailClientRequest';
 
+const TWIN_TAIL_SCRIPT_ID = 'yuedu-twintail-v5631-runtime';
+const TWIN_TAIL_LOAD_TIMEOUT_MS = 10_000;
+
 async function loadTwinTailRuntime(): Promise<void> {
+  if (typeof window.__twintailPlugin__?.prepareRequest === 'function') return;
+
+  let restoreHost: (() => void) | undefined;
+  let script: HTMLScriptElement | null = null;
   try {
-    installTwinTailEmbeddedHost({
+    restoreHost = installTwinTailEmbeddedHost({
       mode: 'embedded',
       storage: {
         getItem: (key) => window.localStorage.getItem(`yuedu:twintail:${key}`),
@@ -17,30 +24,58 @@ async function loadTwinTailRuntime(): Promise<void> {
       getChatMessages: getCurrentTwinTailChatMessages,
     });
 
-    await new Promise<void>((resolve, reject) => {
-      const script = document.createElement('script');
+    const existing = document.getElementById(TWIN_TAIL_SCRIPT_ID);
+    script = existing instanceof HTMLScriptElement ? existing : document.createElement('script');
+    const shouldAppend = !existing;
+    if (shouldAppend) {
+      script.id = TWIN_TAIL_SCRIPT_ID;
       script.src = '/vendor/twintail/twintail-v5.6.31.embedded.js';
       script.async = false;
-      script.onload = () => resolve();
-      script.onerror = () => reject(new Error('TwinTail embedded runtime asset could not be loaded'));
-      document.head.appendChild(script);
+    }
+
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const finish = (error?: Error) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timeout);
+        script?.removeEventListener('load', onLoad);
+        script?.removeEventListener('error', onError);
+        if (error) reject(error);
+        else resolve();
+      };
+      const onLoad = () => finish();
+      const onError = () => finish(new Error('TwinTail embedded runtime asset could not be loaded'));
+      const timeout = window.setTimeout(
+        () => finish(new Error(`TwinTail runtime load timed out after ${TWIN_TAIL_LOAD_TIMEOUT_MS}ms`)),
+        TWIN_TAIL_LOAD_TIMEOUT_MS,
+      );
+      script?.addEventListener('load', onLoad, { once: true });
+      script?.addEventListener('error', onError, { once: true });
+      if (shouldAppend) document.head.appendChild(script);
+      // An existing script may already have completed before this bootstrap ran.
+      if (typeof window.__twintailPlugin__?.prepareRequest === 'function') finish();
     });
-    // The original userscript schedules init() on the next task.
+
+    // The original userscript schedules init() on the next task after evaluation.
     await new Promise((resolve) => window.setTimeout(resolve, 0));
     if (typeof window.__twintailPlugin__?.prepareRequest !== 'function') {
       throw new Error('TwinTail embedded API was not exposed after initialization');
     }
     console.info('[yuedu] TwinTail v5.6.31 embedded runtime ready');
   } catch (error) {
-    // TwinTail is an optional integration; a missing bundle must not block reading.
+    restoreHost?.();
+    if (script && !window.__twintailPlugin__?.prepareRequest) script.remove();
+    // TwinTail is optional: its failure must never block reading.
     console.warn('[yuedu] TwinTail runtime unavailable; continuing without plugin enhancement', error);
   }
 }
 
-void loadTwinTailRuntime().finally(() => {
-  createRoot(document.getElementById('root')!).render(
-    <ErrorBoundary>
-      <App />
-    </ErrorBoundary>
-  );
-});
+// Render the reader immediately. TwinTail loads independently and is only needed
+// when a cloud prompt-generation request is made.
+createRoot(document.getElementById('root')!).render(
+  <ErrorBoundary>
+    <App />
+  </ErrorBoundary>
+);
+void loadTwinTailRuntime();
