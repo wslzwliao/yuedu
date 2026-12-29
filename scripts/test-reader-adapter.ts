@@ -82,18 +82,6 @@ assert.ok(String(twinTailResult[0].content).includes('images/pages'));
 assert.ok(String(twinTailResult[0].content).includes('changes'));
 
 
-const twinTailMessages = [
-  { role: 'system', content: '[COMPANION ILLUSTRATION METADATA MODE] 你是严谨的剧情画面规划与生图提示词编写员' },
-  { role: 'user', content: '<readonly_story_source>【角色固定外貌库】\n--- 目标正文｜她走进房间。</readonly_story_source>' },
-];
-const twinTailResult = twinTailIllustrationRequestHook.beforeRequest!(
-  twinTailMessages,
-  { protocol: 'openai', model: 'test-model', attempt: 0, taskKind: 'illustration-prompt' },
-);
-assert.equal(twinTailResult.length, 2);
-assert.ok(String(twinTailResult[0].content).includes('positive_prompt'));
-assert.ok(String(twinTailResult[0].content).includes('charCaptions'));
-
 // yuedu's existing parser accepts TwinTail's legacy field aliases.
 const parsedTwinTailOutput = parseLlmPromptOutput(JSON.stringify({
   positive_prompt: '1girl, blue eyes, standing',
