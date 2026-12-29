@@ -197,3 +197,25 @@ The development branch now has a provider-level hook boundary in `src/lib/reader
 - A fixture script covers mutation, preservation, context propagation, exception isolation and unregister behavior. It has been added but not executed in this environment.
 
 No TwinTail runtime handler is registered yet, so this change only establishes the adapter boundary and should not alter current request behavior.
+
+
+
+### 16.1 原版持久化依赖的进一步确认
+
+原版核心状态并非只有一个 settings JSON。v5.6.31 至少有三类本地存储切片：
+
+- 设置：`twintail-plugin:settings:v1`，通过 `loadSettings()/saveSettings()` 读取和迁移，含 legacy key 迁移及默认值规范化。
+- 文本库：`twintail-plugin:padding-library:v1`，由 `loadPaddingLibrary()/savePaddingLibrary()` 管理；加载时还会一次性读取并清理旧版 TRANS-AM 文本库 key。
+- 请求历史：`twintail-plugin:run-history:v1`，由 `loadRunHistory()/saveRunHistoryNow()` 管理，最多保留 30 条并有容量保护。
+
+此外，设置/预设/白名单还有 SillyTavern `extensionSettings` 后端同步和酒馆助手 `Script.data` 同步层：`readBackendStore()`、`readScriptDataStore()`、`syncSliceToBackend()`、`scheduleBackendSyncLifecycle()` 会依赖酒馆 context、事件源、脚本变量 API 与 `saveSettingsDebounced()`。headless 模式不能启动这些同步生命周期；需要保留原版本地 schema/migration/save 逻辑，同时让持久化落到 yuedu 提供的 storage adapter，并显式关闭两种酒馆远端同步。
+
+源码中的浏览器全局引用分布并非只在初始化函数：静态文本计数约有 39 处 `window`、9 处 `document`、11 处 `localStorage`、42 处 `SillyTavern`、34 处 `parentWin` 和 81 处 `setTimeout`。因此 headless 方案必须做全局依赖盘点与运行时能力隔离，不能只给 `settingsStorage()` 加一个注入参数就认为可在 Node 直接运行。
+
+### 16.2 headless 模式的最小适配要求
+
+- 将 `settingsStorage()` 的后端改为可注入 Storage 兼容对象，保留原版 key、迁移与序列化行为。
+- 将 `readLiveChatMessages()` 改为优先读取显式 ReaderHostAdapter 提供的上下文；无上下文时返回空集合，并把 floor=-1 的降级状态纳入诊断。
+- 将 `resolveStContext()` 的角色/用户信息读取改为 Host Adapter 可选能力；缺失时返回 null，不创建伪 SillyTavern context。
+- 把自动启动 `setTimeout(init, 0)` 改为双模式：普通 userscript 保持原启动，embedded 模式必须由宿主显式调用；embedded init 不触发 UI、全局 fetch、CSRF、酒馆事件、更新和 Script.data/backend sync。
+- 原版公开 API 对象继续由 `exposeApi()` 构建；headless 模式只替换不适用的宿主能力，不裁剪原版设置/预设 API。UI 专属 API 若被调用，应返回明确的 unsupported 状态或 no-op，而不是悄悄伪造成功。
