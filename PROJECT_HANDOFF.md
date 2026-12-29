@@ -731,3 +731,36 @@ prepareRequest
 4. 浏览器实际加载和真实 provider 请求仍未验证。当前 CI 通过只证明静态构建、类型和 fixture。
 
 当前分支最新已验证代码提交：170e152ef54b165f1aff786564301cb3b29bd95f。仍在 feature/twintail-reader-adapter，不修改 main，不合并 PR #7。
+## 15. 2026-12-30：Headless UI / 酒馆正则副作用隔离完成
+
+继续审计原版公开 API 后，确认部分设置 setter 虽然不需要 UI，也会调用 UI/宿主集成函数。为保证 yuedu 能直接复用原版设置 API 而不伪造 SillyTavern，进一步在 embeddedHost() 分支增加中心化 no-op：
+
+- autoEnsureCompanionTavernRegex()：embedded 模式不查询或写入 Tavern regex API。
+- syncLauncherAppearance()、updateFabStatus()、syncLauncherEntries()：embedded 模式不更新或挂载原版 launcher、FAB、QR 和菜单。
+- syncConfigPanel()：embedded 模式不触碰配置面板，也不会间接同步 launcher。
+- openConfigPanel()：embedded 模式明确返回 false，不尝试挂载原版面板。
+- setUiTheme()：仍按原版逻辑保存主题设置，但 embedded 模式不运行 UI 主题 FX。
+- setUiIntroAnimEnabled()：仍保存设置，embedded 模式跳过 UI 动画清理逻辑。
+- 已将全部上述补丁同步到 scripts/patch-twintail-embedded.mjs；scripts/assemble-twintail-embedded.mjs 会检查 guard 存在，避免后续构建静默丢失。
+
+CI 证据：
+- 最新 TwinTail embedded workflow：run 52591747263，commit c1f240be86f2d1f9cd52e97bc4c2cffb92749b8a，成功。npm install、assemble + node syntax check、TypeScript、TwinTail bridge fixtures 全通过。
+- 最新项目 validate workflow：run 52591747290，commit c1f240be86f2d1f9cd52e97bc4c2cffb92749b8a，成功。TypeScript、core unit tests、audit integration tests、prompt security tests、audit filter tests、reader adapter tests、production build 全通过。
+
+### 当前 headless 运行时边界
+
+- initEmbedded() 只加载设置、填充库、请求历史并暴露原版 API；不会注册原版 UI bus、全局 fetch 拦截、酒馆事件或酒馆后端同步。
+- 设置 setter 可更新并持久化原版设置；依赖宿主 fetch/酒馆 DOM/正则/原版面板的副作用在 embedded 模式跳过。
+- notify() 在没有 toastr 时只写 console，不创建原版 UI。
+- yuedu 请求适配仍显式调用原版 prepareRequest()，而非安装原版全局 fetch 拦截。
+- 原版 API 中涉及真实酒馆聊天修复、升级导入 UI、依赖外部自愈服务等能力，不应仅凭公开 API 暴露就认为在 yuedu 中可用；需要逐项按功能调用审计后再决定 UI 是否开放。
+
+### 下一步：运行时验证
+
+1. 进行本地浏览器 smoke test：实际启动 yuedu，确认 classic script 成功加载、initEmbedded() 暴露 API、localStorage 前缀隔离、刷新后设置/填充库/请求历史持久化。
+2. 用 yuedu 设置 API 修改几个代表性设置（普通 schema setter、插件策略 setter、快捷预设），确认设置保存且不会创建 Tavern UI / regex / fetch wrapper。
+3. 用测试 provider 请求实际触发 prepareRequest()，记录返回 kind、summary、policy、协议及消息条数；确认请求后 host.getChatMessages 回调恢复，不泄漏临时章节上下文。
+4. 对 OpenAI Chat Completions、Anthropic、Gemini 分别做浏览器运行验证；Responses API 仍按原版 bypass 旁路，直到完成独立的双向协议转换。
+5. 真实 provider 端到端成功后，再开始做 yuedu 原生 TwinTail 设置 UI 与请求历史 UI。
+
+当前验证边界：本轮 CI 全绿，headless 副作用 guard 有静态完整性检查；尚未实际启动浏览器或连接真实 provider。最新代码提交 c1f240be86f2d1f9cd52e97bc4c2cffb92749b8a。
