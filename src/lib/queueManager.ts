@@ -43,6 +43,7 @@ import { prepareReaderPromptMessages } from './auditFilterReaderAdapter';
 import { buildDirectRawPrompt } from './directRawPrompt';
 import { translateRawTextForPrompt } from './translator';
 import { isTwinTailBaiBaiImageRequest, parseTwinTailStoryboardOutput, prepareTwinTailIllustrationMessages, validateTwinTailStoryboard } from './twintailIllustrationAdapter';
+import { prepareTwinTailClientBody } from './twintailClientRequest';
 
 type Listener = (tasks: QueueTask[], newIllustration?: Illustration) => void;
 
@@ -543,6 +544,30 @@ class ImageQueueManager {
           const filtered = prepareReaderPromptMessages(msgs);
           try {
             if (filtered.stats.changedMessages > 0) console.info('[audit-filter]', filtered.summary);
+            const requestProtocol = cloudConfig.protocol || 'openai';
+            const requestTokens = Math.max(cloudConfig.maxTokens || 1600, tokens);
+            // TwinTail is a browser userscript runtime, so its original request
+            // API must run here before the request crosses into the Node proxy.
+            // Tool-transport requests keep the server's existing dedicated path.
+            const twinTailPrepared = cloudConfig.twinTailToolTransportEnabled === true
+              ? undefined
+              : prepareTwinTailClientBody({
+                  protocol: requestProtocol,
+                  baseUrl: cloudConfig.baseUrl,
+                  apiKey: cloudConfig.apiKey,
+                  model: cloudConfig.model,
+                  messages: filtered.messages,
+                  temperature: cloudConfig.temperature,
+                  maxTokens: requestTokens,
+                  reasoningEffort: cloudConfig.reasoningEffort || '',
+                  jsonMode: allowJsonMode && Boolean(cloudConfig.jsonMode),
+                  bookId: book.id,
+                  bookTitle: book.title,
+                  chapterId: chapter.id,
+                  chapterIndex: chapter.index,
+                  presetId: preset?.id,
+                  caller: sourceLabel,
+                });
             const res = await fetch('/api/proxy/openai', {
               method: 'POST',
               headers: {
@@ -551,14 +576,15 @@ class ImageQueueManager {
               },
               body: JSON.stringify({
                 baseUrl: cloudConfig.baseUrl,
-            protocol: cloudConfig.protocol || 'openai',
+                protocol: requestProtocol,
                 apiKey: cloudConfig.apiKey,
                 model: cloudConfig.model,
                 messages: filtered.messages,
                 temperature: cloudConfig.temperature,
-                maxTokens: Math.max(cloudConfig.maxTokens || 1600, tokens),
+                maxTokens: requestTokens,
                 reasoningEffort: cloudConfig.reasoningEffort || '',
                 jsonMode: allowJsonMode && Boolean(cloudConfig.jsonMode),
+                twinTailPreparedBody: twinTailPrepared?.body,
                 twinTailToolTransportEnabled: twinTailStoryboardEnabled && cloudConfig.twinTailToolTransportEnabled === true,
                 twinTailStoryboardRequest: isTwinTailBaiBaiImageRequest(msgs),
               }),
