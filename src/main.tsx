@@ -25,12 +25,13 @@ async function loadTwinTailRuntime(): Promise<void> {
     });
 
     const existing = document.getElementById(TWIN_TAIL_SCRIPT_ID);
-    script = existing instanceof HTMLScriptElement ? existing : document.createElement('script');
+    const targetScript = existing instanceof HTMLScriptElement ? existing : document.createElement('script');
+    script = targetScript;
     const shouldAppend = !existing;
     if (shouldAppend) {
-      script.id = TWIN_TAIL_SCRIPT_ID;
-      script.src = '/vendor/twintail/twintail-v5.6.31.embedded.js';
-      script.async = false;
+      targetScript.id = TWIN_TAIL_SCRIPT_ID;
+      targetScript.src = '/vendor/twintail/twintail-v5.6.31.embedded.js';
+      targetScript.async = false;
     }
 
     await new Promise<void>((resolve, reject) => {
@@ -50,9 +51,9 @@ async function loadTwinTailRuntime(): Promise<void> {
         () => finish(new Error(`TwinTail runtime load timed out after ${TWIN_TAIL_LOAD_TIMEOUT_MS}ms`)),
         TWIN_TAIL_LOAD_TIMEOUT_MS,
       );
-      script?.addEventListener('load', onLoad, { once: true });
-      script?.addEventListener('error', onError, { once: true });
-      if (shouldAppend) document.head.appendChild(script);
+      targetScript.addEventListener('load', onLoad, { once: true });
+      targetScript.addEventListener('error', onError, { once: true });
+      if (shouldAppend) document.head.appendChild(targetScript);
       // An existing script may already have completed before this bootstrap ran.
       if (typeof window.__twintailPlugin__?.prepareRequest === 'function') finish();
     });
