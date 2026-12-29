@@ -550,7 +550,14 @@ class ImageQueueManager {
             // API must run here before the request crosses into the Node proxy.
             // Tool-transport requests keep the server's existing dedicated path.
             const twinTailPrepared = cloudConfig.twinTailToolTransportEnabled === true
-              ? undefined
+              ? (console.info('[yuedu][TwinTail diagnostic]', {
+                  source: 'yuedu-request-adapter',
+                  outcome: 'skipped',
+                  reason: 'tool-transport-enabled',
+                  protocol: requestProtocol,
+                  model: cloudConfig.model,
+                  caller: sourceLabel,
+                }), undefined)
               : prepareTwinTailClientBody({
                   protocol: requestProtocol,
                   baseUrl: cloudConfig.baseUrl,
