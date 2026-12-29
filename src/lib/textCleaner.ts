@@ -1,5 +1,26 @@
 export type CleaningFileFormat = 'json' | 'txt' | 'csv' | 'tsv';
 
+export interface SemanticCategoryMeta {
+  id: string;
+  label: string;
+  principle: string;
+  isSemantic?: boolean;
+}
+
+export const SEMANTIC_CLEANING_CATEGORIES: SemanticCategoryMeta[] = [
+  { id: '人物动作', label: '人物动作', principle: '保留动作主体和动作方向', isSemantic: true },
+  { id: '身体状态', label: '身体状态', principle: '只描述对应部位的状态', isSemantic: true },
+  { id: '人物神态', label: '人物神态', principle: '保留原有人物性格', isSemantic: true },
+  { id: '颜色', label: '颜色', principle: '只处理明确需要调整的颜色', isSemantic: true },
+  { id: '声音', label: '声音', principle: '不与身体状态混用', isSemantic: true },
+  { id: '空间与姿势', label: '空间与姿势', principle: '保留位置、朝向和相对关系', isSemantic: true },
+  { id: '生理反应', label: '生理反应', principle: '不重复叠加同义描述', isSemantic: true },
+  { id: '格式噪声', label: '格式噪声', principle: '清理分割线、多余空行与不可见字符' },
+  { id: '作者附言', label: '作者附言', principle: '清理求票、尾注与作者说明' },
+  { id: '术语标准化', label: '术语标准化', principle: '统一固定称呼与专有名词' },
+  { id: '自定义清洗', label: '自定义清洗', principle: '其他无害规范化规则' },
+];
+
 export interface TextCleaningRule {
   id: string;
   name: string;
@@ -9,6 +30,10 @@ export interface TextCleaningRule {
   flags?: string;
   enabled: boolean;
   category?: string;
+  priority?: number;
+  context?: string;
+  exclude?: string;
+  maxReplacements?: number;
   note?: string;
 }
 
@@ -27,16 +52,67 @@ export interface TextCleaningHit {
   id: string;
   name: string;
   count: number;
+  category?: string;
   builtin?: boolean;
 }
 
+export interface TextCleaningTrace {
+  ruleId: string;
+  ruleName: string;
+  category: string;
+  priority: number;
+  start: number;
+  end: number;
+  original: string;
+  replacement: string;
+}
+
+export interface TextCleaningConflict {
+  droppedRuleId: string;
+  droppedRuleName: string;
+  droppedMatch: string;
+  winnerRuleId: string;
+  winnerRuleName: string;
+  winnerMatch: string;
+  reason: 'overlap' | 'protected-term';
+}
+
+export interface TextCleaningChecks {
+  expansionWarning: string | null;
+  expandedReplacements: Array<{ ruleName: string; original: string; replacement: string }>;
+  residualMatches: Array<{ ruleId: string; ruleName: string; match: string; count: number }>;
+  duplicateWarnings: string[];
+  maxLimitHits: Array<{ ruleId: string; ruleName: string; limit: number }>;
+}
+
 export interface TextCleaningResult {
+  originalText: string;
   text: string;
   changed: boolean;
   originalLength: number;
   cleanedLength: number;
   hits: TextCleaningHit[];
+  traces: TextCleaningTrace[];
+  conflictsResolved: TextCleaningConflict[];
+  checks: TextCleaningChecks;
   errors: Array<{ id: string; name: string; error: string }>;
+}
+
+export type RuleIssueSeverity = 'error' | 'warning' | 'info';
+export type RuleIssueKind =
+  | 'invalid-regex'
+  | 'duplicate-pattern'
+  | 'cross-category'
+  | 'substring-overlap'
+  | 'retrigger-risk'
+  | 'length-expansion';
+
+export interface RuleAnalysisIssue {
+  id: string;
+  kind: RuleIssueKind;
+  severity: RuleIssueSeverity;
+  message: string;
+  ruleIds: string[];
 }
 
 export interface ParsedCleaningImport {
@@ -50,6 +126,7 @@ export interface ParsedCleaningImport {
 export const TEXT_CLEANING_STORAGE_KEY = 'inkframe_text_cleaning_v1';
 
 const VALID_FLAGS_RE = /[^dgimsuvy]/g;
+const CONTEXT_WINDOW_CHARS = 36;
 
 function makeRuleId(): string {
   return `clean-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -59,11 +136,12 @@ export const DEFAULT_TEXT_CLEANING_RULES: TextCleaningRule[] = [
   {
     id: 'builtin-separator-lines',
     name: '清理纯分割线',
-    pattern: '^[\\t ]*[-=_*~—─━·•·]{3,}[\\t ]*$',
+    pattern: '^[\\t ]*[-=_*~—─━·•]{3,}[\\t ]*$',
     replacement: '',
     isRegex: true,
     flags: 'gm',
     enabled: true,
+    priority: 100,
     category: '格式噪声',
     note: '删除整行只包含横线、星号、等号等分隔符的行',
   },
@@ -75,6 +153,7 @@ export const DEFAULT_TEXT_CLEANING_RULES: TextCleaningRule[] = [
     isRegex: true,
     flags: 'gm',
     enabled: true,
+    priority: 90,
     category: '作者附言',
     note: '整行删除常见求月票、求收藏、作者附言提示',
   },
@@ -86,6 +165,7 @@ export const DEFAULT_TEXT_CLEANING_RULES: TextCleaningRule[] = [
     isRegex: true,
     flags: 'g',
     enabled: true,
+    priority: 80,
     category: '作者附言',
     note: '移除“（未完待续）”“【本章完】”等尾注',
   },
@@ -97,6 +177,7 @@ export const DEFAULT_TEXT_CLEANING_RULES: TextCleaningRule[] = [
     isRegex: true,
     flags: 'gi',
     enabled: false,
+    priority: 70,
     category: '格式噪声',
     note: '默认关闭，如小说夹带网址水印可开启',
   },
@@ -108,6 +189,7 @@ export const DEFAULT_TEXT_CLEANING_RULES: TextCleaningRule[] = [
     isRegex: true,
     flags: 'g',
     enabled: false,
+    priority: 10,
     category: '自定义清洗',
     note: '示例规则（默认关闭），可根据需要编辑或停用',
   },
@@ -155,6 +237,15 @@ export function compileCleaningRegex(
   }
 }
 
+function parseOptionalInt(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return Math.trunc(value);
+  if (typeof value === 'string' && value.trim()) {
+    const n = Number(value.trim());
+    if (Number.isFinite(n)) return Math.trunc(n);
+  }
+  return undefined;
+}
+
 function normalizeRule(input: unknown, index = 0): TextCleaningRule | null {
   if (!input || typeof input !== 'object') return null;
   const raw = input as Partial<TextCleaningRule> & {
@@ -165,6 +256,8 @@ function normalizeRule(input: unknown, index = 0): TextCleaningRule | null {
     regex?: unknown;
     group?: unknown;
     comment?: unknown;
+    max_replacements?: unknown;
+    ctx?: unknown;
   };
   const pattern =
     typeof raw.pattern === 'string'
@@ -211,6 +304,20 @@ function normalizeRule(input: unknown, index = 0): TextCleaningRule | null {
     typeof raw.flags === 'string' && raw.flags.trim()
       ? sanitizeFlags(raw.flags.trim())
       : undefined;
+  const priority = parseOptionalInt(raw.priority);
+  const maxRaw = parseOptionalInt(raw.maxReplacements ?? raw.max_replacements);
+  const maxReplacements = maxRaw && maxRaw > 0 ? maxRaw : undefined;
+  const context =
+    typeof raw.context === 'string' && raw.context.trim()
+      ? raw.context.trim()
+      : typeof raw.ctx === 'string' && raw.ctx.trim()
+        ? raw.ctx.trim()
+        : undefined;
+  const exclude =
+    typeof raw.exclude === 'string' && raw.exclude.trim()
+      ? raw.exclude.trim()
+      : undefined;
+
   return {
     id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : makeRuleId(),
     name,
@@ -220,6 +327,10 @@ function normalizeRule(input: unknown, index = 0): TextCleaningRule | null {
     ...(flags ? { flags } : {}),
     enabled: typeof raw.enabled === 'boolean' ? raw.enabled : true,
     category,
+    ...(priority !== undefined ? { priority } : {}),
+    ...(context ? { context } : {}),
+    ...(exclude ? { exclude } : {}),
+    ...(maxReplacements !== undefined ? { maxReplacements } : {}),
     ...(note ? { note } : {}),
   };
 }
@@ -302,109 +413,401 @@ const CONTROL_CHARS_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\x00-\x0
 const COMMON_NOISE_LINE_RE =
   /^[ \t]*(?:(?:[-=_*~—─━·•]{3,})|(?:(?:请记住本书首发域名|手机版阅读网址|最新章节.*地址|最快更新.*无弹窗|笔趣阁.*最新章节|天才一秒记住.*)|第\s*[0-9零一二三四五六七八九十百千万]+\s*页))[ \t]*$/gm;
 
+function isAsciiWordChar(ch: string | undefined): boolean {
+  return Boolean(ch && /[A-Za-z0-9_]/.test(ch));
+}
+
+function matchesConditionExpr(expr: string, text: string): boolean {
+  const trimmed = expr.trim();
+  if (!trimmed) return false;
+  const literalMatch = trimmed.match(/^\/([\s\S]+)\/([dgimsuvy]*)$/);
+  if (literalMatch) {
+    try {
+      return new RegExp(literalMatch[1], literalMatch[2].replace(/g/g, '')).test(text);
+    } catch {
+      return false;
+    }
+  }
+  const tokens = trimmed
+    .split(/[,，|｜;；]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+  return tokens.some((token) => text.includes(token));
+}
+
+function getSentenceContext(source: string, start: number, end: number): string {
+  const leftBound = Math.max(0, start - CONTEXT_WINDOW_CHARS);
+  const rightBound = Math.min(source.length, end + CONTEXT_WINDOW_CHARS);
+  let s = leftBound;
+  let e = rightBound;
+  for (let i = start - 1; i >= leftBound; i -= 1) {
+    if (/[。！？\n]/.test(source[i])) {
+      s = i + 1;
+      break;
+    }
+  }
+  for (let i = end; i < rightBound; i += 1) {
+    if (/[。！？\n]/.test(source[i])) {
+      e = i + 1;
+      break;
+    }
+  }
+  return source.slice(s, e);
+}
+
+function renderRegexReplacement(
+  template: string,
+  match: RegExpExecArray,
+  source: string
+): string {
+  if (!template.includes('$')) return template;
+  return template.replace(/\$([&`$']|\d{1,2})/g, (full, token: string) => {
+    if (token === '$') return '$';
+    if (token === '&') return match[0];
+    if (token === '`') return source.slice(0, match.index);
+    if (token === "'") return source.slice(match.index + match[0].length);
+    const idx = Number(token);
+    if (Number.isInteger(idx) && idx >= 1 && idx < match.length) {
+      return match[idx] ?? '';
+    }
+    return full;
+  });
+}
+
+function rangesOverlap(aStart: number, aEnd: number, bStart: number, bEnd: number): boolean {
+  return aStart < bEnd && bStart < aEnd;
+}
+
+interface CandidateSpan {
+  ruleId: string;
+  ruleName: string;
+  category: string;
+  priority: number;
+  order: number;
+  builtin?: boolean;
+  maxReplacements?: number;
+  start: number;
+  end: number;
+  matchText: string;
+  replacement: string;
+}
+
+function collectRuleCandidates(
+  source: string,
+  rule: TextCleaningRule,
+  order: number
+): { candidates: CandidateSpan[]; error?: string } {
+  const candidates: CandidateSpan[] = [];
+  if (!rule.enabled || !rule.pattern) return { candidates };
+
+  const priority = rule.priority ?? 0;
+  const category = rule.category || '自定义清洗';
+
+  const passesContext = (start: number, end: number, matchText: string): boolean => {
+    if (!rule.context && !rule.exclude) return true;
+    const windowText = getSentenceContext(source, start, end);
+    if (rule.context && !matchesConditionExpr(rule.context, windowText)) return false;
+    if (rule.exclude && (matchesConditionExpr(rule.exclude, matchText) || matchesConditionExpr(rule.exclude, windowText))) {
+      return false;
+    }
+    return true;
+  };
+
+  if (rule.isRegex) {
+    const { regex, error } = compileCleaningRegex(rule.pattern, rule.flags);
+    if (!regex) return { candidates, error: error || '无效正则' };
+    regex.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    let guard = 0;
+    while ((m = regex.exec(source)) !== null) {
+      guard += 1;
+      if (guard > 5000) break;
+      const matchText = m[0];
+      if (matchText.length === 0) {
+        regex.lastIndex += 1;
+        continue;
+      }
+      const start = m.index;
+      const end = start + matchText.length;
+      if (passesContext(start, end, matchText)) {
+        candidates.push({
+          ruleId: rule.id,
+          ruleName: rule.name || rule.pattern,
+          category,
+          priority,
+          order,
+          maxReplacements: rule.maxReplacements,
+          start,
+          end,
+          matchText,
+          replacement: renderRegexReplacement(rule.replacement, m, source),
+        });
+      }
+    }
+  } else {
+    const pat = rule.pattern;
+    const enforceAsciiBoundary = /^[A-Za-z0-9_]+$/.test(pat);
+    let idx = 0;
+    while ((idx = source.indexOf(pat, idx)) !== -1) {
+      const start = idx;
+      const end = idx + pat.length;
+      const boundaryOk =
+        !enforceAsciiBoundary ||
+        (!isAsciiWordChar(source[start - 1]) && !isAsciiWordChar(source[end]));
+      if (boundaryOk && passesContext(start, end, pat)) {
+        candidates.push({
+          ruleId: rule.id,
+          ruleName: rule.name || pat,
+          category,
+          priority,
+          order,
+          maxReplacements: rule.maxReplacements,
+          start,
+          end,
+          matchText: pat,
+          replacement: rule.replacement,
+        });
+      }
+      idx += Math.max(1, pat.length);
+    }
+  }
+
+  return { candidates };
+}
+
+function findProtectedRanges(source: string, terms: string[]): Array<{ start: number; end: number; value: string }> {
+  const cleanTerms = Array.from(
+    new Set(terms.map((t) => t.trim()).filter((t) => t.length >= 2))
+  ).sort((a, b) => b.length - a.length);
+  if (cleanTerms.length === 0) return [];
+  const re = new RegExp(cleanTerms.map(escapeRegExp).join('|'), 'g');
+  const ranges: Array<{ start: number; end: number; value: string }> = [];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(source)) !== null) {
+    if (!m[0]) {
+      re.lastIndex += 1;
+      continue;
+    }
+    ranges.push({ start: m.index, end: m.index + m[0].length, value: m[0] });
+  }
+  return ranges;
+}
+
+function findNewAdjacentDuplicates(before: string, after: string): string[] {
+  const dupRe = /([\u4e00-\u9fa5A-Za-z]{2,8})\1/g;
+  const beforeSet = new Set<string>();
+  let bm: RegExpExecArray | null;
+  while ((bm = dupRe.exec(before)) !== null) beforeSet.add(bm[0]);
+
+  const warnings = new Set<string>();
+  dupRe.lastIndex = 0;
+  let am: RegExpExecArray | null;
+  while ((am = dupRe.exec(after)) !== null) {
+    if (!beforeSet.has(am[0])) warnings.add(am[0]);
+  }
+  return Array.from(warnings).slice(0, 6);
+}
+
+/**
+ * Deterministic single-pass cleaning pipeline:
+ * 原文 → 词语匹配 → 优先级判断 → 冲突消解 → 一次性替换 → 结果检查
+ *
+ * Replacement text is NEVER rescanned by subsequent rules.
+ */
 export function applyTextCleaning(
   input: string,
   config: TextCleaningConfig = loadTextCleaningConfig(),
   options?: { protectedTerms?: string[]; forceRun?: boolean }
 ): TextCleaningResult {
   const originalLength = input.length;
+  const emptyChecks: TextCleaningChecks = {
+    expansionWarning: null,
+    expandedReplacements: [],
+    residualMatches: [],
+    duplicateWarnings: [],
+    maxLimitHits: [],
+  };
   if (!input || (!config.enabled && !options?.forceRun)) {
     return {
+      originalText: input,
       text: input,
       changed: false,
       originalLength,
       cleanedLength: originalLength,
       hits: [],
+      traces: [],
+      conflictsResolved: [],
+      checks: emptyChecks,
       errors: [],
     };
   }
 
-  let out = input;
-  const hits: TextCleaningHit[] = [];
+  // Stage 1: Immutable snapshot & candidate matching (词语匹配)
+  const source = input;
   const errors: Array<{ id: string; name: string; error: string }> = [];
+  const candidates: CandidateSpan[] = [];
 
-  // 1. Strip invisible/zero-width/control characters
   if (config.stripControlChars) {
-    let count = 0;
-    out = out.replace(CONTROL_CHARS_RE, () => {
-      count += 1;
-      return '';
-    });
-    if (count > 0) hits.push({ id: 'builtin-ctrl', name: '零宽/控制字符', count, builtin: true });
-  }
-
-  // 2. Built-in common novel noise lines (site watermarks, separators, page markers)
-  if (config.stripCommonNoiseLines) {
-    let count = 0;
-    out = out.replace(COMMON_NOISE_LINE_RE, () => {
-      count += 1;
-      return '';
-    });
-    if (count > 0) hits.push({ id: 'builtin-noise', name: '常见噪声行/分割线', count, builtin: true });
-  }
-
-  // 3. Protect active character names & aliases while custom rules run
-  const placeholders: Array<{ token: string; value: string }> = [];
-  if (config.protectCharacterNames && options?.protectedTerms && options.protectedTerms.length > 0) {
-    const cleanTerms = Array.from(
-      new Set(
-        options.protectedTerms
-          .map((t) => t.trim())
-          .filter((t) => t.length >= 2)
-      )
-    ).sort((a, b) => b.length - a.length);
-
-    if (cleanTerms.length > 0) {
-      const shieldRe = new RegExp(cleanTerms.map(escapeRegExp).join('|'), 'g');
-      out = out.replace(shieldRe, (match) => {
-        const token = `\uE000C${placeholders.length}\uE001`;
-        placeholders.push({ token, value: match });
-        return token;
+    const re = new RegExp(CONTROL_CHARS_RE.source, 'g');
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(source)) !== null) {
+      candidates.push({
+        ruleId: 'builtin-ctrl',
+        ruleName: '零宽/控制字符',
+        category: '格式噪声',
+        priority: 10000,
+        order: -2,
+        builtin: true,
+        start: m.index,
+        end: m.index + m[0].length,
+        matchText: m[0],
+        replacement: '',
       });
     }
   }
 
-  // 4. Custom rules (executed in order)
-  for (const rule of config.rules) {
-    if (!rule.enabled || !rule.pattern) continue;
-    if (rule.isRegex) {
-      const { regex, error } = compileCleaningRegex(rule.pattern, rule.flags);
-      if (!regex) {
-        errors.push({ id: rule.id, name: rule.name, error: error || '无效正则' });
+  if (config.stripCommonNoiseLines) {
+    const re = new RegExp(COMMON_NOISE_LINE_RE.source, 'gm');
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(source)) !== null) {
+      if (!m[0]) {
+        re.lastIndex += 1;
         continue;
       }
-      let count = 0;
-      const before = out;
-      // Use a fresh RegExp replace callback only when needed so $1 backreferences still work.
-      const matchCount = Array.from(before.matchAll(new RegExp(regex.source, sanitizeFlags(regex.flags)))).length;
-      if (matchCount > 0) {
-        const next = before.replace(regex, rule.replacement);
-        if (next !== before) {
-          count = matchCount;
-          out = next;
-        }
-      }
-      if (count > 0) {
-        hits.push({ id: rule.id, name: rule.name || rule.pattern, count });
-      }
+      candidates.push({
+        ruleId: 'builtin-noise',
+        ruleName: '常见噪声行/分割线',
+        category: '格式噪声',
+        priority: 9999,
+        order: -1,
+        builtin: true,
+        start: m.index,
+        end: m.index + m[0].length,
+        matchText: m[0],
+        replacement: '',
+      });
+    }
+  }
+
+  config.rules.forEach((rule, index) => {
+    const { candidates: ruleSpans, error } = collectRuleCandidates(source, rule, index);
+    if (error) {
+      errors.push({ id: rule.id, name: rule.name, error });
     } else {
-      const parts = out.split(rule.pattern);
-      const count = parts.length - 1;
-      if (count > 0) {
-        out = parts.join(rule.replacement);
-        hits.push({ id: rule.id, name: rule.name || rule.pattern, count });
+      candidates.push(...ruleSpans);
+    }
+  });
+
+  const protectedRanges =
+    config.protectCharacterNames && options?.protectedTerms?.length
+      ? findProtectedRanges(source, options.protectedTerms)
+      : [];
+
+  // Stage 2: Priority judgment (优先级判断: priority desc → longer match desc → rule order asc → start asc)
+  candidates.sort((a, b) => {
+    if (b.priority !== a.priority) return b.priority - a.priority;
+    const lenDiff = b.end - b.start - (a.end - a.start);
+    if (lenDiff !== 0) return lenDiff;
+    if (a.order !== b.order) return a.order - b.order;
+    return a.start - b.start;
+  });
+
+  // Stage 3: Conflict resolution (冲突消解: protected terms + overlap elimination + max_replacements)
+  const accepted: CandidateSpan[] = [];
+  const conflictsResolved: TextCleaningConflict[] = [];
+  const usedCounts = new Map<string, number>();
+  const maxLimitSet = new Map<string, { ruleName: string; limit: number }>();
+
+  for (const span of candidates) {
+    // Skip no-op matches unless rule explicitly matched something
+    if (span.replacement === span.matchText) continue;
+
+    // Check protected character-name ranges (only protect user/custom rules, never invisible control chars)
+    if (!span.builtin && protectedRanges.length > 0) {
+      const hitProtected = protectedRanges.find((p) =>
+        rangesOverlap(span.start, span.end, p.start, p.end)
+      );
+      if (hitProtected) {
+        conflictsResolved.push({
+          droppedRuleId: span.ruleId,
+          droppedRuleName: span.ruleName,
+          droppedMatch: span.matchText,
+          winnerRuleId: 'protected-char',
+          winnerRuleName: '角色名保护',
+          winnerMatch: hitProtected.value,
+          reason: 'protected-term',
+        });
+        continue;
       }
     }
+
+    // Check overlap against already-accepted higher-priority spans
+    const conflict = accepted.find((a) => rangesOverlap(span.start, span.end, a.start, a.end));
+    if (conflict) {
+      conflictsResolved.push({
+        droppedRuleId: span.ruleId,
+        droppedRuleName: span.ruleName,
+        droppedMatch: span.matchText,
+        winnerRuleId: conflict.ruleId,
+        winnerRuleName: conflict.ruleName,
+        winnerMatch: conflict.matchText,
+        reason: 'overlap',
+      });
+      continue;
+    }
+
+    // Check max_replacements limit
+    const curCount = usedCounts.get(span.ruleId) ?? 0;
+    if (span.maxReplacements && curCount >= span.maxReplacements) {
+      maxLimitSet.set(span.ruleId, { ruleName: span.ruleName, limit: span.maxReplacements });
+      continue;
+    }
+
+    accepted.push(span);
+    usedCounts.set(span.ruleId, curCount + 1);
   }
 
-  // 5. Restore protected character names
-  if (placeholders.length > 0) {
-    for (let i = placeholders.length - 1; i >= 0; i -= 1) {
-      out = out.split(placeholders[i].token).join(placeholders[i].value);
+  // Stage 4: Single-pass unified replacement (一次性替换 — new text never enters matching)
+  accepted.sort((a, b) => a.start - b.start);
+  let out = '';
+  let cursor = 0;
+  const traces: TextCleaningTrace[] = [];
+  const hitMap = new Map<string, TextCleaningHit>();
+
+  for (const span of accepted) {
+    out += source.slice(cursor, span.start);
+    out += span.replacement;
+    cursor = span.end;
+
+    if (!span.builtin) {
+      traces.push({
+        ruleId: span.ruleId,
+        ruleName: span.ruleName,
+        category: span.category,
+        priority: span.priority,
+        start: span.start,
+        end: span.end,
+        original: span.matchText,
+        replacement: span.replacement,
+      });
+    }
+
+    const existing = hitMap.get(span.ruleId);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      hitMap.set(span.ruleId, {
+        id: span.ruleId,
+        name: span.ruleName,
+        count: 1,
+        category: span.category,
+        builtin: span.builtin,
+      });
     }
   }
+  out += source.slice(cursor);
 
-  // 6. Normalize horizontal whitespace
+  // Optional whitespace tidy (pure formatting, never modifies words)
   if (config.normalizeSpaces) {
     const before = out;
     out = out
@@ -412,13 +815,18 @@ export function applyTextCleaning(
       .replace(/\u3000+/g, ' ')
       .replace(/[ \t]{2,}/g, ' ')
       .replace(/[ \t]+$/gm, '')
-      .replace(/^[ \t]+/gm, (lead) => (lead.length > 0 ? '' : lead));
+      .replace(/^[ \t]+/gm, '');
     if (out !== before) {
-      hits.push({ id: 'builtin-spaces', name: '空白规整', count: 1, builtin: true });
+      hitMap.set('builtin-spaces', {
+        id: 'builtin-spaces',
+        name: '空白规整',
+        count: 1,
+        category: '格式噪声',
+        builtin: true,
+      });
     }
   }
 
-  // 7. Collapse extra blank lines
   if (config.collapseBlankLines) {
     let count = 0;
     out = out.replace(/\n{3,}/g, () => {
@@ -426,20 +834,193 @@ export function applyTextCleaning(
       return '\n\n';
     });
     if (count > 0) {
-      hits.push({ id: 'builtin-blank', name: '合并多余空行', count, builtin: true });
+      hitMap.set('builtin-blank', {
+        id: 'builtin-blank',
+        name: '合并多余空行',
+        count,
+        category: '格式噪声',
+        builtin: true,
+      });
     }
   }
 
   out = out.trim();
 
+  // Stage 5: Post-replacement result checks (结果检查)
+  const expandedReplacements = traces
+    .filter(
+      (t) =>
+        t.original.length > 0 &&
+        t.replacement.length >= 12 &&
+        t.replacement.length > t.original.length * 2.5
+    )
+    .map((t) => ({ ruleName: t.ruleName, original: t.original, replacement: t.replacement }));
+
+  const expansionWarning =
+    out.length > originalLength * 1.35 + 10
+      ? `清洗后文本明显变长（原 ${originalLength} 字 → 后 ${out.length} 字，增加 ${out.length - originalLength} 字），请检查是否存在扩写替换规则`
+      : null;
+
+  const duplicateWarnings = findNewAdjacentDuplicates(source, out);
+
+  // Check residual matches against final cleaned output (skip rules that intentionally hit max limit)
+  const residualMatches: TextCleaningChecks['residualMatches'] = [];
+  if (out) {
+    const protectedAfter =
+      config.protectCharacterNames && options?.protectedTerms?.length
+        ? findProtectedRanges(out, options.protectedTerms)
+        : [];
+    for (let i = 0; i < config.rules.length; i += 1) {
+      const rule = config.rules[i];
+      if (!rule.enabled || !rule.pattern || maxLimitSet.has(rule.id)) continue;
+      const { candidates: left } = collectRuleCandidates(out, rule, i);
+      const actionable = left.filter(
+        (span) =>
+          span.replacement !== span.matchText &&
+          !protectedAfter.some((p) => rangesOverlap(span.start, span.end, p.start, p.end))
+      );
+      if (actionable.length > 0) {
+        residualMatches.push({
+          ruleId: rule.id,
+          ruleName: rule.name || rule.pattern,
+          match: actionable[0].matchText,
+          count: actionable.length,
+        });
+      }
+    }
+  }
+
   return {
+    originalText: input,
     text: out,
     changed: out !== input,
     originalLength,
     cleanedLength: out.length,
-    hits,
+    hits: Array.from(hitMap.values()),
+    traces,
+    conflictsResolved,
+    checks: {
+      expansionWarning,
+      expandedReplacements,
+      residualMatches,
+      duplicateWarnings,
+      maxLimitHits: Array.from(maxLimitSet.entries()).map(([ruleId, meta]) => ({
+        ruleId,
+        ruleName: meta.ruleName,
+        limit: meta.limit,
+      })),
+    },
     errors,
   };
+}
+
+/**
+ * Static conflict & hygiene detector for the cleaning rule list.
+ */
+export function analyzeCleaningRules(rules: TextCleaningRule[]): RuleAnalysisIssue[] {
+  const issues: RuleAnalysisIssue[] = [];
+  const enabled = rules.filter((r) => r.enabled && r.pattern);
+
+  // 1. Invalid regex & overly long expansion checks
+  for (const r of enabled) {
+    if (r.isRegex) {
+      const check = compileCleaningRegex(r.pattern, r.flags);
+      if (!check.regex) {
+        issues.push({
+          id: `invalid-${r.id}`,
+          kind: 'invalid-regex',
+          severity: 'error',
+          message: `规则「${r.name}」正则语法有误：${check.error}`,
+          ruleIds: [r.id],
+        });
+      }
+    }
+    if (r.replacement) {
+      const baseLen = r.isRegex ? Math.max(2, r.pattern.length / 2) : Math.max(1, r.pattern.length);
+      const sentenceLike = /[。！？]/.test(r.replacement) || (r.replacement.match(/[，,]/g)?.length ?? 0) >= 2;
+      if (r.replacement.length >= 16 && (r.replacement.length > baseLen * 2.5 || sentenceLike)) {
+        issues.push({
+          id: `expand-${r.id}`,
+          kind: 'length-expansion',
+          severity: 'warning',
+          message: `规则「${r.name}」替换结果较长（${r.replacement.length} 字），可能把短词扩写成句子`,
+          ruleIds: [r.id],
+        });
+      }
+    }
+  }
+
+  // 2. Pairwise duplicate, cross-category, substring overlap, and retrigger checks
+  for (let i = 0; i < enabled.length; i += 1) {
+    const a = enabled[i];
+    for (let j = i + 1; j < enabled.length; j += 1) {
+      const b = enabled[j];
+      const catA = a.category || '自定义清洗';
+      const catB = b.category || '自定义清洗';
+
+      // Exact same pattern
+      if (a.pattern === b.pattern && a.isRegex === b.isRegex) {
+        const cross = catA !== catB;
+        issues.push({
+          id: `dup-${a.id}-${b.id}`,
+          kind: cross ? 'cross-category' : 'duplicate-pattern',
+          severity: cross ? 'warning' : 'warning',
+          message: cross
+            ? `跨类别冲突：「${a.name}」（${catA}）与「${b.name}」（${catB}）匹配完全相同，将按优先级决定`
+            : `重复匹配：「${a.name}」与「${b.name}」匹配词相同，将按优先级决定`,
+          ruleIds: [a.id, b.id],
+        });
+        continue;
+      }
+
+      // Plain-text substring overlap
+      if (!a.isRegex && !b.isRegex && a.pattern && b.pattern) {
+        if (a.pattern.includes(b.pattern) || b.pattern.includes(a.pattern)) {
+          const shortRule = a.pattern.length < b.pattern.length ? a : b;
+          const longRule = shortRule === a ? b : a;
+          const cross = catA !== catB;
+          issues.push({
+            id: `sub-${shortRule.id}-${longRule.id}`,
+            kind: cross ? 'cross-category' : 'substring-overlap',
+            severity: cross ? 'warning' : 'info',
+            message: cross
+              ? `短词被长词包含（跨类别）：「${shortRule.name}」（${shortRule.category || '未分类'}）⊂「${longRule.name}」（${longRule.category || '未分类'}），同优先级下长词优先`
+              : `短词被长词包含：「${shortRule.name}」⊂「${longRule.name}」，同优先级下长词优先`,
+            ruleIds: [shortRule.id, longRule.id],
+          });
+        }
+      }
+    }
+  }
+
+  // 3. Replacement re-triggering checks (even though single-pass prevents chaining, flag hygiene issues)
+  for (const src of enabled) {
+    if (!src.replacement) continue;
+    for (const target of enabled) {
+      if (src.id === target.id) continue;
+      let hit = false;
+      if (!target.isRegex) {
+        hit = src.replacement.includes(target.pattern);
+      } else {
+        const compiled = compileCleaningRegex(target.pattern, target.flags);
+        if (compiled.regex) {
+          compiled.regex.lastIndex = 0;
+          hit = compiled.regex.test(src.replacement);
+        }
+      }
+      if (hit) {
+        issues.push({
+          id: `retrigger-${src.id}-${target.id}`,
+          kind: 'retrigger-risk',
+          severity: 'warning',
+          message: `替换词重叠风险：「${src.name}」的替换结果包含「${target.name}」的匹配词（单遍替换已阻止二次命中，但建议调整规则）`,
+          ruleIds: [src.id, target.id],
+        });
+      }
+    }
+  }
+
+  return issues;
 }
 
 /**
@@ -448,12 +1029,14 @@ export function applyTextCleaning(
  */
 export function cleanPromptTextCopy(
   text: string,
-  protectedTerms?: string[]
+  protectedTerms?: string[],
+  options?: { forceEnabled?: boolean }
 ): string {
   if (!text) return text;
   const config = loadTextCleaningConfig();
-  if (!config.enabled) return text;
-  return applyTextCleaning(text, config, { protectedTerms }).text;
+  const enabled = options?.forceEnabled !== undefined ? options.forceEnabled : config.enabled;
+  if (!enabled) return text;
+  return applyTextCleaning(text, { ...config, enabled }, { protectedTerms }).text;
 }
 
 // ---------- Multi-format Import & Export ----------
@@ -544,6 +1127,7 @@ const HEADER_ALIASES: Record<string, string> = {
   group: 'category',
   分类: 'category',
   分组: 'category',
+  语义分类: 'category',
   enabled: 'enabled',
   enable: 'enabled',
   启用: 'enabled',
@@ -552,6 +1136,21 @@ const HEADER_ALIASES: Record<string, string> = {
   flag: 'flags',
   标记: 'flags',
   修饰符: 'flags',
+  priority: 'priority',
+  优先级: 'priority',
+  context: 'context',
+  ctx: 'context',
+  语境: 'context',
+  适用语境: 'context',
+  上下文: 'context',
+  exclude: 'exclude',
+  排除: 'exclude',
+  排除条件: 'exclude',
+  maxreplacements: 'maxReplacements',
+  max_replacements: 'maxReplacements',
+  max: 'maxReplacements',
+  最大次数: 'maxReplacements',
+  最大替换次数: 'maxReplacements',
   note: 'note',
   comment: 'note',
   desc: 'note',
@@ -581,7 +1180,11 @@ function parseCsvOrTsv(content: string, format: 'csv' | 'tsv'): ParsedCleaningIm
   const cIdx = colIndex('category', 4);
   const eIdx = colIndex('enabled', 5);
   const fIdx = colIndex('flags', 6);
-  const noteIdx = colIndex('note', 7);
+  const prIdx = colIndex('priority', 7);
+  const ctxIdx = colIndex('context', 8);
+  const exIdx = colIndex('exclude', 9);
+  const maxIdx = colIndex('maxReplacements', 10);
+  const noteIdx = colIndex('note', 11);
 
   const rules: TextCleaningRule[] = [];
   dataRows.forEach((cells, idx) => {
@@ -595,19 +1198,39 @@ function parseCsvOrTsv(content: string, format: 'csv' | 'tsv'): ParsedCleaningIm
     const isRegex = parseBoolCell(isRegexRaw, /^\/[\s\S]+\/[dgimsuvy]*$/.test(pattern));
     const flags = fIdx >= 0 && cells[fIdx]?.trim() ? sanitizeFlags(cells[fIdx].trim()) : undefined;
     const name = nIdx >= 0 && cells[nIdx]?.trim() ? cells[nIdx].trim() : `导入规则 ${rules.length + 1}`;
-    const category = cIdx >= 0 && cells[cIdx]?.trim() ? cells[cIdx].trim() : '导入规则';
+    const category = cIdx >= 0 && cells[cIdx]?.trim() ? cells[cIdx].trim() : '自定义清洗';
     const enabled = parseBoolCell(eIdx >= 0 ? cells[eIdx] : undefined, true);
+    const priority = prIdx >= 0 ? parseOptionalInt(cells[prIdx]) : undefined;
+    const context = ctxIdx >= 0 && cells[ctxIdx]?.trim() ? cells[ctxIdx].trim() : undefined;
+    const exclude = exIdx >= 0 && cells[exIdx]?.trim() ? cells[exIdx].trim() : undefined;
+    const maxRaw = maxIdx >= 0 ? parseOptionalInt(cells[maxIdx]) : undefined;
+    const maxReplacements = maxRaw && maxRaw > 0 ? maxRaw : undefined;
     const note = noteIdx >= 0 && cells[noteIdx]?.trim() ? cells[noteIdx].trim() : undefined;
+
+    const ruleObj: TextCleaningRule = {
+      id: makeRuleId(),
+      name,
+      pattern,
+      replacement,
+      isRegex,
+      ...(flags ? { flags } : {}),
+      enabled,
+      category,
+      ...(priority !== undefined ? { priority } : {}),
+      ...(context ? { context } : {}),
+      ...(exclude ? { exclude } : {}),
+      ...(maxReplacements !== undefined ? { maxReplacements } : {}),
+      ...(note ? { note } : {}),
+    };
 
     if (isRegex) {
       const check = compileCleaningRegex(pattern, flags);
       if (!check.regex) {
         warnings.push(`第 ${idx + (hasHeader ? 2 : 1)} 行正则有误（${check.error}），已保留为停用状态`);
-        rules.push({ id: makeRuleId(), name, pattern, replacement, isRegex, ...(flags ? { flags } : {}), enabled: false, category, ...(note ? { note } : {}) });
-        return;
+        ruleObj.enabled = false;
       }
     }
-    rules.push({ id: makeRuleId(), name, pattern, replacement, isRegex, ...(flags ? { flags } : {}), enabled, category, ...(note ? { note } : {}) });
+    rules.push(ruleObj);
   });
 
   return { format, rules, warnings, errors };
@@ -622,7 +1245,6 @@ function parseTxtRules(content: string): ParsedCleaningImport {
     const line = rawLine.trim();
     if (!line || line.startsWith('#') || line.startsWith('//')) return;
 
-    // @list: term1, term2, term3 (batch plain-text delete)
     if (line.toLowerCase().startsWith('@list:') || line.startsWith('词表:')) {
       const body = line.slice(line.indexOf(':') + 1);
       const terms = body
@@ -637,13 +1259,12 @@ function parseTxtRules(content: string): ParsedCleaningImport {
           replacement: '',
           isRegex: false,
           enabled: true,
-          category: '批量词表',
+          category: '自定义清洗',
         });
       });
       return;
     }
 
-    // Regex line: /pattern/flags => replacement   OR   /pattern/flags
     if (line.startsWith('/')) {
       const regexReplaceMatch = line.match(/^(\/(?:\\\/|[^/\n])+\/[dgimsuvy]*)\s*(?:=>|->|\t)\s*([\s\S]*)$/);
       if (regexReplaceMatch) {
@@ -660,7 +1281,7 @@ function parseTxtRules(content: string): ParsedCleaningImport {
           replacement,
           isRegex: true,
           enabled: Boolean(check.regex),
-          category: '导入正则',
+          category: '自定义清洗',
         });
         return;
       }
@@ -678,13 +1299,12 @@ function parseTxtRules(content: string): ParsedCleaningImport {
           replacement: '',
           isRegex: true,
           enabled: Boolean(check.regex),
-          category: '导入正则',
+          category: '自定义清洗',
         });
         return;
       }
     }
 
-    // Plain replace: pattern => replacement  |  pattern -> replacement  |  pattern\treplacement
     const sepMatch = line.match(/^(.+?)\s*(?:=>|->|\t)\s*([\s\S]*)$/);
     if (sepMatch) {
       const pattern = sepMatch[1].trim();
@@ -700,12 +1320,11 @@ function parseTxtRules(content: string): ParsedCleaningImport {
         replacement,
         isRegex: false,
         enabled: true,
-        category: '导入规则',
+        category: '术语标准化',
       });
       return;
     }
 
-    // Fallback: whole line is a plain-text delete term
     rules.push({
       id: makeRuleId(),
       name: `删除：${line.slice(0, 14)}`,
@@ -713,7 +1332,7 @@ function parseTxtRules(content: string): ParsedCleaningImport {
       replacement: '',
       isRegex: false,
       enabled: true,
-      category: '批量词表',
+      category: '自定义清洗',
     });
   });
 
@@ -758,7 +1377,6 @@ export function parseCleaningRuleFile(filename: string, content: string): Parsed
           warnings.push(`第 ${idx + 1} 条规则缺少 pattern 字段，已跳过`);
           return;
         }
-        // Always mint fresh ID on import so duplicate imports never collide
         normalized.id = makeRuleId();
         if (normalized.isRegex) {
           const check = compileCleaningRegex(normalized.pattern, normalized.flags);
@@ -826,6 +1444,10 @@ export function exportCleaningRulesJson(config: TextCleaningConfig): string {
         ...(r.flags ? { flags: r.flags } : {}),
         enabled: r.enabled,
         category: r.category || '自定义清洗',
+        priority: r.priority ?? 0,
+        ...(r.context ? { context: r.context } : {}),
+        ...(r.exclude ? { exclude: r.exclude } : {}),
+        ...(r.maxReplacements ? { max_replacements: r.maxReplacements } : {}),
         ...(r.note ? { note: r.note } : {}),
       })),
     },
@@ -838,6 +1460,7 @@ export function exportCleaningRulesTxt(rules: TextCleaningRule[]): string {
   const lines = [
     '# 原文清洗规则（TXT 格式）',
     '# 语法：纯文本删除 / 查找词 => 替换词 / /正则/gi => 替换词 / @list: 词1, 词2',
+    '# 提示：如需完整保留 priority / context / exclude / max_replacements 请使用 JSON 或 CSV',
     '',
   ];
   for (const r of rules) {
@@ -862,7 +1485,20 @@ function escapeCsvCell(value: string): string {
 }
 
 export function exportCleaningRulesCsv(rules: TextCleaningRule[]): string {
-  const header = ['pattern', 'replacement', 'isRegex', 'name', 'category', 'enabled', 'flags', 'note'];
+  const header = [
+    'pattern',
+    'replacement',
+    'isRegex',
+    'name',
+    'category',
+    'enabled',
+    'flags',
+    'priority',
+    'context',
+    'exclude',
+    'max_replacements',
+    'note',
+  ];
   const rows = [header.join(',')];
   for (const r of rules) {
     rows.push(
@@ -874,6 +1510,10 @@ export function exportCleaningRulesCsv(rules: TextCleaningRule[]): string {
         r.category || '自定义清洗',
         r.enabled ? 'true' : 'false',
         r.flags || '',
+        String(r.priority ?? 0),
+        r.context || '',
+        r.exclude || '',
+        r.maxReplacements ? String(r.maxReplacements) : '',
         r.note || '',
       ]
         .map(escapeCsvCell)
@@ -902,6 +1542,7 @@ export function buildSampleCleaningTemplate(format: 'json' | 'txt' | 'csv'): str
           isRegex: true,
           flags: 'gm',
           enabled: true,
+          priority: 100,
           category: '作者附言',
           note: '整行删除以 PS: 开头的附言',
         },
@@ -913,26 +1554,22 @@ export function buildSampleCleaningTemplate(format: 'json' | 'txt' | 'csv'): str
           isRegex: true,
           flags: 'g',
           enabled: true,
+          priority: 50,
           category: '格式噪声',
         },
         {
           id: 'sample-3',
-          name: '普通文本删除',
-          pattern: '（本章完）',
-          replacement: '',
-          isRegex: false,
-          enabled: true,
-          category: '自定义清洗',
-        },
-        {
-          id: 'sample-4',
-          name: '普通文本替换',
+          name: '限定语境的术语统一',
           pattern: '旧称呼',
           replacement: '新称呼',
           isRegex: false,
           enabled: false,
+          priority: 20,
+          context: '书信, 称呼',
+          exclude: '外号',
+          maxReplacements: 3,
           category: '术语标准化',
-          note: '改为实际需要统一的词',
+          note: '仅在含指定语境且不含排除词时替换，最多 3 次',
         },
       ],
     });
@@ -948,26 +1585,21 @@ export function buildSampleCleaningTemplate(format: 'json' | 'txt' | 'csv'): str
         isRegex: true,
         flags: 'gm',
         enabled: true,
+        priority: 100,
         category: '作者附言',
         note: '整行删除 PS 附言',
       },
       {
         id: 'sample-2',
-        name: '删除本章完',
-        pattern: '（本章完）',
-        replacement: '',
-        isRegex: false,
-        enabled: true,
-        category: '自定义清洗',
-        note: '',
-      },
-      {
-        id: 'sample-3',
-        name: '术语统一示例',
+        name: '限定语境的术语统一',
         pattern: '旧称呼',
         replacement: '新称呼',
         isRegex: false,
         enabled: false,
+        priority: 20,
+        context: '书信, 称呼',
+        exclude: '外号',
+        maxReplacements: 3,
         category: '术语标准化',
         note: '默认关闭，按需开启',
       },

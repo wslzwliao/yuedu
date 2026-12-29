@@ -11,6 +11,7 @@ import {
   Plus,
   RotateCcw,
   Search,
+  ShieldAlert,
   Sparkles,
   Square,
   Trash2,
@@ -18,6 +19,7 @@ import {
 } from 'lucide-react';
 import type { CharacterCard } from '../types';
 import {
+  analyzeCleaningRules,
   applyTextCleaning,
   buildSampleCleaningTemplate,
   compileCleaningRegex,
@@ -29,6 +31,7 @@ import {
   parseCleaningRuleFile,
   resetTextCleaningConfig,
   saveTextCleaningConfig,
+  SEMANTIC_CLEANING_CATEGORIES,
   type ParsedCleaningImport,
   type TextCleaningConfig,
   type TextCleaningRule,
@@ -60,11 +63,15 @@ function downloadTextFile(filename: string, content: string, mime: string) {
   URL.revokeObjectURL(url);
 }
 
+const CANONICAL_CAT_IDS = new Set(SEMANTIC_CLEANING_CATEGORIES.map((c) => c.id));
+
 export function TextCleaningPanel({ characters, activeBookId }: TextCleaningPanelProps) {
   const [config, setConfig] = useState<TextCleaningConfig>(() => loadTextCleaningConfig());
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [showFormatHelp, setShowFormatHelp] = useState(false);
+  const [showCategoryGuide, setShowCategoryGuide] = useState(false);
+  const [showConflictPanel, setShowConflictPanel] = useState(false);
   const [importPreview, setImportPreview] = useState<{
     filename: string;
     parsed: ParsedCleaningImport;
@@ -125,7 +132,7 @@ export function TextCleaningPanel({ characters, activeBookId }: TextCleaningPane
   }, [characters, activeBookId]);
 
   const categories = useMemo(() => {
-    const set = new Set<string>();
+    const set = new Set<string>(SEMANTIC_CLEANING_CATEGORIES.map((c) => c.id));
     for (const r of config.rules) {
       if (r.category?.trim()) set.add(r.category.trim());
     }
@@ -144,10 +151,29 @@ export function TextCleaningPanel({ characters, activeBookId }: TextCleaningPane
         r.pattern.toLowerCase().includes(q) ||
         r.replacement.toLowerCase().includes(q) ||
         (r.category || '').toLowerCase().includes(q) ||
+        (r.context || '').toLowerCase().includes(q) ||
+        (r.exclude || '').toLowerCase().includes(q) ||
         (r.note || '').toLowerCase().includes(q)
       );
     });
   }, [config.rules, categoryFilter, search]);
+
+  const staticIssues = useMemo(() => analyzeCleaningRules(config.rules), [config.rules]);
+  const issueCountByRule = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const issue of staticIssues) {
+      if (issue.severity === 'info') continue;
+      for (const id of issue.ruleIds) {
+        map.set(id, (map.get(id) ?? 0) + 1);
+      }
+    }
+    return map;
+  }, [staticIssues]);
+
+  const warnOrErrorIssues = useMemo(
+    () => staticIssues.filter((i) => i.severity !== 'info'),
+    [staticIssues]
+  );
 
   const previewResult = useMemo(
     () =>
@@ -160,13 +186,6 @@ export function TextCleaningPanel({ characters, activeBookId }: TextCleaningPane
 
   const enabledRuleCount = useMemo(
     () => config.rules.filter((r) => r.enabled).length,
-    [config.rules]
-  );
-
-  const invalidRuleCount = useMemo(
-    () =>
-      config.rules.filter((r) => r.isRegex && !compileCleaningRegex(r.pattern, r.flags).regex)
-        .length,
     [config.rules]
   );
 
@@ -213,7 +232,8 @@ export function TextCleaningPanel({ characters, activeBookId }: TextCleaningPane
       replacement: '',
       isRegex: false,
       enabled: true,
-      category: '自定义清洗',
+      priority: 0,
+      category: categoryFilter !== 'all' ? categoryFilter : '自定义清洗',
     };
     commitConfig({ ...config, rules: [newRule, ...config.rules] });
   };
@@ -269,6 +289,13 @@ export function TextCleaningPanel({ characters, activeBookId }: TextCleaningPane
     notify('已清空全部自定义清洗规则');
   };
 
+  const hasResultWarnings =
+    Boolean(previewResult.checks.expansionWarning) ||
+    previewResult.checks.expandedReplacements.length > 0 ||
+    previewResult.checks.duplicateWarnings.length > 0 ||
+    previewResult.checks.residualMatches.length > 0 ||
+    previewResult.checks.maxLimitHits.length > 0;
+
   return (
     <div className="space-y-5 pt-6">
       {toast && (
@@ -284,11 +311,12 @@ export function TextCleaningPanel({ characters, activeBookId }: TextCleaningPane
             <div className="flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-[var(--accent)]" />
               <h2 className="text-base font-semibold text-[var(--text-primary)]">
-                原文清洗（发送前预处理）
+                原文清洗（单遍统一替换）
               </h2>
             </div>
             <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-              仅清洗发送给 AI 的正文副本；阅读器展示的原文、历史配方记录与违禁词安全扫描均保持原样不变。
+              流程：<span className="font-medium text-[var(--text-primary)]">原文 → 词语匹配 → 优先级判断 → 冲突消解 → 一次性替换 → 结果检查</span>。
+              仅清洗发送给 AI 的副本，替换结果不会再次触发后续规则；阅读器原文与违禁词安全扫描保持原样不变。
             </p>
           </div>
           <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-medium cursor-pointer shrink-0">
@@ -298,7 +326,7 @@ export function TextCleaningPanel({ characters, activeBookId }: TextCleaningPane
               onChange={(e) => commitConfig({ ...config, enabled: e.target.checked })}
               className="w-4 h-4 accent-[var(--accent)]"
             />
-            <span>{config.enabled ? '已启用发送前清洗' : '已暂停发送前清洗'}</span>
+            <span>{config.enabled ? '默认开启清洗' : '默认关闭清洗'}</span>
           </label>
         </div>
 
@@ -356,23 +384,101 @@ export function TextCleaningPanel({ characters, activeBookId }: TextCleaningPane
               }
               className="accent-[var(--accent)]"
             />
-            <span>保护角色名与别名（{protectedTerms.length} 个词）</span>
+            <span>锁定保护角色名与别名（{protectedTerms.length} 个词）</span>
           </label>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)]">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
           <span>
             共 <span className="font-mono-tabular text-[var(--text-secondary)]">{config.rules.length}</span> 条规则，
             已启用 <span className="font-mono-tabular text-[var(--text-secondary)]">{enabledRuleCount}</span> 条
+            （生图弹窗内也可临时开关本次清洗）
           </span>
-          {invalidRuleCount > 0 && (
-            <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400">
-              <AlertTriangle className="w-3 h-3" />
-              {invalidRuleCount} 条正则语法有误
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowCategoryGuide((v) => !v)}
+              className="inline-flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--accent)]"
+            >
+              <span>语义分类原则</span>
+              {showCategoryGuide ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+            </button>
+            {staticIssues.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowConflictPanel((v) => !v)}
+                className={`inline-flex items-center gap-1 font-medium ${
+                  warnOrErrorIssues.length > 0
+                    ? 'text-amber-600 dark:text-amber-400'
+                    : 'text-[var(--text-secondary)]'
+                }`}
+              >
+                <ShieldAlert className="w-3.5 h-3.5" />
+                <span>冲突检测：{staticIssues.length} 项</span>
+                {showConflictPanel ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+              </button>
+            )}
+          </div>
         </div>
       </div>
+
+      {/* Collapsible Semantic Categories Guide */}
+      {showCategoryGuide && (
+        <div className="p-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-2.5">
+          <div className="text-xs font-semibold text-[var(--text-primary)]">
+            语义分类与处理原则（禁止跨类别误替换）
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-[11px]">
+            {SEMANTIC_CLEANING_CATEGORIES.filter((c) => c.isSemantic).map((c) => (
+              <div
+                key={c.id}
+                className="px-3 py-2 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)]"
+              >
+                <div className="font-medium text-[var(--text-primary)]">{c.label}</div>
+                <div className="text-[var(--text-muted)] mt-0.5">{c.principle}</div>
+              </div>
+            ))}
+          </div>
+          <p className="text-[11px] text-[var(--text-muted)]">
+            规范原则：优先短词或短语；不擅自扩写原文没有的信息；不改变主语、宾语和动作关系；必要时填写「适用语境」与「排除条件」。
+          </p>
+        </div>
+      )}
+
+      {/* Collapsible Conflict Detection Panel */}
+      {showConflictPanel && staticIssues.length > 0 && (
+        <div className="p-4 rounded-xl bg-[var(--bg-surface)] border border-amber-500/40 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5" />
+              静态规则冲突与风险检测（{staticIssues.length} 项）
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowConflictPanel(false)}
+              className="text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            >
+              收起
+            </button>
+          </div>
+          <div className="max-h-52 overflow-y-auto space-y-1.5 text-xs">
+            {staticIssues.map((issue) => (
+              <div
+                key={issue.id}
+                className={`px-3 py-2 rounded-lg border ${
+                  issue.severity === 'error'
+                    ? 'bg-red-500/10 border-red-500/30 text-red-600 dark:text-red-400'
+                    : issue.severity === 'warning'
+                      ? 'bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300'
+                      : 'bg-[var(--bg-canvas)] border-[var(--border-hairline)] text-[var(--text-secondary)]'
+                }`}
+              >
+                {issue.message}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Action Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -506,7 +612,7 @@ export function TextCleaningPanel({ characters, activeBookId }: TextCleaningPane
                 支持的清洗规则文件格式（UTF-8）
               </h3>
               <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                推荐用 JSON 保存完整规则与开关；日常快速整理也可以直接导入 TXT、CSV 或 TSV。
+                JSON 与 CSV 均支持完整字段：priority、context、exclude、max_replacements。
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -536,24 +642,27 @@ export function TextCleaningPanel({ characters, activeBookId }: TextCleaningPane
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 text-[11px]">
             <div className="p-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] space-y-1.5">
-              <div className="font-semibold text-[var(--text-primary)]">JSON（推荐，完整备份）</div>
+              <div className="font-semibold text-[var(--text-primary)]">JSON（推荐，完整字段）</div>
               <pre className="font-mono-tabular text-[var(--text-secondary)] whitespace-pre-wrap break-all leading-relaxed">{`{
   "version": 1,
   "rules": [
     {
-      "name": "删作者附言",
-      "pattern": "^PS[:：].*$",
-      "replacement": "",
-      "isRegex": true,
-      "flags": "gm",
-      "enabled": true,
-      "category": "作者附言"
+      "name": "术语规范",
+      "pattern": "旧称呼",
+      "replacement": "新称呼",
+      "isRegex": false,
+      "category": "术语标准化",
+      "priority": 20,
+      "context": "书信,称呼",
+      "exclude": "外号",
+      "max_replacements": 3,
+      "enabled": true
     }
   ]
 }`}</pre>
             </div>
             <div className="p-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] space-y-1.5">
-              <div className="font-semibold text-[var(--text-primary)]">TXT（最简单，逐行编写）</div>
+              <div className="font-semibold text-[var(--text-primary)]">TXT（快速逐行整理）</div>
               <pre className="font-mono-tabular text-[var(--text-secondary)] whitespace-pre-wrap break-all leading-relaxed">{`# 井号开头是注释
 （未完待续）
 @list: 求收藏, 求月票
@@ -562,10 +671,9 @@ export function TextCleaningPanel({ characters, activeBookId }: TextCleaningPane
 /^[-=*]{3,}$/gm`}</pre>
             </div>
             <div className="p-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] space-y-1.5">
-              <div className="font-semibold text-[var(--text-primary)]">CSV / TSV（表格批量整理）</div>
-              <pre className="font-mono-tabular text-[var(--text-secondary)] whitespace-pre-wrap break-all leading-relaxed">{`pattern,replacement,isRegex,name,category,enabled,flags,note
-（本章完）,,false,删尾注,作者附言,true,,
-^PS:.*$,,true,删PS,作者附言,true,gm,整行删除`}</pre>
+              <div className="font-semibold text-[var(--text-primary)]">CSV / TSV（表格导入）</div>
+              <pre className="font-mono-tabular text-[var(--text-secondary)] whitespace-pre-wrap break-all leading-relaxed">{`pattern,replacement,isRegex,name,category,enabled,flags,priority,context,exclude,max_replacements,note`}</pre>
+              <p className="text-[var(--text-muted)]">支持中英文列名，至少提供 pattern 和 replacement。</p>
             </div>
           </div>
         </div>
@@ -648,7 +756,7 @@ export function TextCleaningPanel({ characters, activeBookId }: TextCleaningPane
                 <div key={r.id} className="px-3 py-2 flex flex-wrap items-center gap-x-2 gap-y-1">
                   <span className="font-medium text-[var(--text-primary)]">{r.name}</span>
                   <span className="text-[10px] px-1.5 py-0.5 rounded border border-[var(--border-hairline)] text-[var(--text-muted)]">
-                    {r.isRegex ? `正则${r.flags ? ` /${r.flags}` : ''}` : '文本'}
+                    {r.category || '自定义清洗'} · P{r.priority ?? 0}
                   </span>
                   <span className="font-mono-tabular text-[var(--text-secondary)] break-all">
                     {r.pattern}
@@ -754,7 +862,7 @@ export function TextCleaningPanel({ characters, activeBookId }: TextCleaningPane
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="搜索规则名称、匹配内容或备注…"
+            placeholder="搜索规则名称、匹配词、语境或备注…"
             className="w-full h-9 pl-8 pr-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs focus:outline-none focus:border-[var(--accent)]"
           />
         </div>
@@ -763,7 +871,7 @@ export function TextCleaningPanel({ characters, activeBookId }: TextCleaningPane
           onChange={(e) => setCategoryFilter(e.target.value)}
           className="h-9 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs"
         >
-          <option value="all">全部分类（{config.rules.length}）</option>
+          <option value="all">全部语义分类（{config.rules.length}）</option>
           {categories.map((cat) => (
             <option key={cat} value={cat}>
               {cat}
@@ -786,14 +894,17 @@ export function TextCleaningPanel({ characters, activeBookId }: TextCleaningPane
               rule.isRegex && rule.pattern
                 ? compileCleaningRegex(rule.pattern, rule.flags).error
                 : null;
+            const ruleWarnings = issueCountByRule.get(rule.id) ?? 0;
+            const isCustomCat =
+              Boolean(rule.category) && !CANONICAL_CAT_IDS.has(rule.category || '');
             return (
               <div
                 key={rule.id}
                 className={`p-4 rounded-xl bg-[var(--bg-surface)] border space-y-3 transition-colors ${
                   selected
                     ? 'border-[var(--accent)]'
-                    : regexError
-                      ? 'border-amber-500/60'
+                    : regexError || ruleWarnings > 0
+                      ? 'border-amber-500/50'
                       : 'border-[var(--border-hairline)]'
                 } ${rule.enabled ? '' : 'opacity-65'}`}
               >
@@ -827,13 +938,34 @@ export function TextCleaningPanel({ characters, activeBookId }: TextCleaningPane
                     placeholder="规则名称"
                     className="flex-1 min-w-[140px] h-9 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-medium"
                   />
-                  <input
-                    type="text"
-                    value={rule.category || ''}
+                  <select
+                    value={rule.category || '自定义清洗'}
                     onChange={(e) => updateRule(rule.id, { category: e.target.value })}
-                    placeholder="分类"
-                    className="w-28 h-9 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs text-[var(--text-secondary)]"
-                  />
+                    className="h-9 px-2 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs text-[var(--text-secondary)]"
+                    aria-label="语义分类"
+                  >
+                    {SEMANTIC_CLEANING_CATEGORIES.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.label}
+                      </option>
+                    ))}
+                    {isCustomCat && (
+                      <option value={rule.category}>{rule.category}</option>
+                    )}
+                  </select>
+                  <label className="flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
+                    <span>优先级</span>
+                    <input
+                      type="number"
+                      value={rule.priority ?? 0}
+                      onChange={(e) =>
+                        updateRule(rule.id, {
+                          priority: e.target.value === '' ? 0 : Number(e.target.value),
+                        })
+                      }
+                      className="w-16 h-9 px-2 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular text-[var(--text-primary)]"
+                    />
+                  </label>
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
@@ -874,15 +1006,49 @@ export function TextCleaningPanel({ characters, activeBookId }: TextCleaningPane
                     type="text"
                     value={rule.pattern}
                     onChange={(e) => updateRule(rule.id, { pattern: e.target.value })}
-                    placeholder={rule.isRegex ? '正则表达式（支持 /词/gi）' : '要查找的普通文本'}
+                    placeholder={rule.isRegex ? '正则表达式（支持 /词/gi）' : '要查找的精确词'}
                     className="w-full h-9 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular"
                   />
                   <input
                     type="text"
                     value={rule.replacement}
                     onChange={(e) => updateRule(rule.id, { replacement: e.target.value })}
-                    placeholder="替换为（留空表示删除）"
+                    placeholder="替换为短词/短语（留空表示删除）"
                     className="w-full h-9 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
+                  />
+                </div>
+
+                {/* Context, Exclude, Max replacements */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input
+                    type="text"
+                    value={rule.context || ''}
+                    onChange={(e) =>
+                      updateRule(rule.id, { context: e.target.value || undefined })
+                    }
+                    placeholder="适用语境 context（可选，逗号或/正则/）"
+                    className="w-full h-8 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[11px]"
+                  />
+                  <input
+                    type="text"
+                    value={rule.exclude || ''}
+                    onChange={(e) =>
+                      updateRule(rule.id, { exclude: e.target.value || undefined })
+                    }
+                    placeholder="排除条件 exclude（可选，逗号或/正则/）"
+                    className="w-full h-8 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[11px]"
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    value={rule.maxReplacements ?? ''}
+                    onChange={(e) => {
+                      const val = e.target.value.trim();
+                      const n = val ? Math.max(1, Math.trunc(Number(val))) : undefined;
+                      updateRule(rule.id, { maxReplacements: n });
+                    }}
+                    placeholder="单次最多替换次数（留空不限）"
+                    className="w-full h-8 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[11px] font-mono-tabular"
                   />
                 </div>
 
@@ -923,6 +1089,16 @@ export function TextCleaningPanel({ characters, activeBookId }: TextCleaningPane
                       {regexError}
                     </span>
                   )}
+                  {!regexError && ruleWarnings > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowConflictPanel(true)}
+                      className="inline-flex items-center gap-1 text-[11px] text-amber-600 dark:text-amber-400 hover:underline"
+                    >
+                      <AlertTriangle className="w-3 h-3" />
+                      {ruleWarnings} 项冲突/风险
+                    </button>
+                  )}
                 </div>
               </div>
             );
@@ -935,13 +1111,15 @@ export function TextCleaningPanel({ characters, activeBookId }: TextCleaningPane
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-              实时清洗预览（发送给 AI 的副本）
+              实时清洗预览与追溯检查
             </h3>
             <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
               原 <span className="font-mono-tabular">{previewResult.originalLength}</span> 字 →
               清洗后 <span className="font-mono-tabular">{previewResult.cleanedLength}</span> 字
               {previewResult.changed
-                ? `（精简 ${previewResult.originalLength - previewResult.cleanedLength} 字）`
+                ? previewResult.cleanedLength <= previewResult.originalLength
+                  ? `（精简 ${previewResult.originalLength - previewResult.cleanedLength} 字）`
+                  : `（增加 ${previewResult.cleanedLength - previewResult.originalLength} 字）`
                 : '（无变化）'}
             </p>
           </div>
@@ -956,7 +1134,7 @@ export function TextCleaningPanel({ characters, activeBookId }: TextCleaningPane
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div className="space-y-1.5">
-            <div className="text-[11px] font-medium text-[var(--text-muted)]">清洗前原文</div>
+            <div className="text-[11px] font-medium text-[var(--text-muted)]">清洗前原文（保留备份）</div>
             <textarea
               rows={6}
               value={previewInput}
@@ -966,16 +1144,91 @@ export function TextCleaningPanel({ characters, activeBookId }: TextCleaningPane
             />
           </div>
           <div className="space-y-1.5">
-            <div className="text-[11px] font-medium text-[var(--text-muted)]">清洗后结果</div>
+            <div className="text-[11px] font-medium text-[var(--text-muted)]">清洗后结果（单遍生成）</div>
             <div className="min-h-[132px] p-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs leading-relaxed whitespace-pre-wrap break-words text-[var(--text-primary)]">
               {previewResult.text || <span className="text-[var(--text-muted)]">（清洗后为空）</span>}
             </div>
           </div>
         </div>
 
+        {/* Result Checks Warnings */}
+        {hasResultWarnings && (
+          <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs text-amber-700 dark:text-amber-300 space-y-1">
+            {previewResult.checks.expansionWarning && (
+              <div>{previewResult.checks.expansionWarning}</div>
+            )}
+            {previewResult.checks.expandedReplacements.length > 0 && (
+              <div>
+                单条显著扩写：{previewResult.checks.expandedReplacements.map((e) => `「${e.ruleName}」${e.original}→${e.replacement.slice(0, 18)}…`).join('；')}
+              </div>
+            )}
+            {previewResult.checks.duplicateWarnings.length > 0 && (
+              <div>
+                检测到新增重复词：{previewResult.checks.duplicateWarnings.join('、')}
+              </div>
+            )}
+            {previewResult.checks.residualMatches.length > 0 && (
+              <div>
+                结果残留匹配：{previewResult.checks.residualMatches.map((r) => `「${r.ruleName}」×${r.count}（如 ${r.match}）`).join('；')}
+              </div>
+            )}
+            {previewResult.checks.maxLimitHits.length > 0 && (
+              <div>
+                已触发单次上限：{previewResult.checks.maxLimitHits.map((m) => `「${m.ruleName}」上限 ${m.limit} 次`).join('；')}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Traceability Log */}
+        {previewResult.traces.length > 0 && (
+          <div className="space-y-1.5">
+            <div className="text-[11px] font-medium text-[var(--text-muted)]">
+              替换追溯记录（{previewResult.traces.length} 处）
+            </div>
+            <div className="max-h-40 overflow-y-auto divide-y divide-[var(--border-hairline)] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[11px]">
+              {previewResult.traces.map((t, idx) => (
+                <div key={`${t.ruleId}-${idx}`} className="px-3 py-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span className="font-mono-tabular text-[var(--text-muted)]">#{idx + 1}</span>
+                  <span className="font-medium text-[var(--text-primary)]">{t.ruleName}</span>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded border border-[var(--border-hairline)] text-[var(--text-muted)]">
+                    {t.category} · P{t.priority}
+                  </span>
+                  <span className="font-mono-tabular text-[var(--text-secondary)] break-all">
+                    {t.original}
+                  </span>
+                  <span className="text-[var(--text-muted)]">→</span>
+                  <span className="font-mono-tabular text-[var(--accent)] break-all">
+                    {t.replacement || '（删除）'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Conflict Resolution Log */}
+        {previewResult.conflictsResolved.length > 0 && (
+          <div className="space-y-1.5">
+            <div className="text-[11px] font-medium text-[var(--text-muted)]">
+              已消解冲突（{previewResult.conflictsResolved.length} 处）
+            </div>
+            <div className="max-h-32 overflow-y-auto divide-y divide-[var(--border-hairline)] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[11px]">
+              {previewResult.conflictsResolved.map((c, idx) => (
+                <div key={idx} className="px-3 py-1.5 text-[var(--text-secondary)]">
+                  跳过「{c.droppedRuleName}」（{c.droppedMatch}），
+                  {c.reason === 'protected-term'
+                    ? `受「${c.winnerMatch}」角色名保护`
+                    : `让位于高优先级/长词规则「${c.winnerRuleName}」（${c.winnerMatch}）`}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {previewResult.hits.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 pt-1">
-            <span className="text-[11px] text-[var(--text-muted)] mr-1">命中规则：</span>
+            <span className="text-[11px] text-[var(--text-muted)] mr-1">命中统计：</span>
             {previewResult.hits.map((hit) => (
               <span
                 key={hit.id}

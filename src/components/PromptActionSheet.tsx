@@ -25,7 +25,7 @@ import type {
   ReplaceRule,
 } from '../types';
 import { applyOutputReplaceRules, stripCustomXmlTags, transformNovelText } from '../lib/textEngine';
-import { cleanPromptTextCopy } from '../lib/textCleaner';
+import { applyTextCleaning, loadTextCleaningConfig } from '../lib/textCleaner';
 import { DEFAULT_STRIP_TAGS, isNaturalLanguageModel } from '../defaults';
 import { loadAuditFilterConfig, prepareReaderPromptMessages } from '../lib/auditFilterReaderAdapter';
 import {
@@ -138,6 +138,8 @@ export function PromptActionSheet({
   const [seedInput, setSeedInput] = useState('');
   const [thinking, setThinking] = useState('');
   const [showMessagesPreview, setShowMessagesPreview] = useState(false);
+  const [cleaningEnabled, setCleaningEnabled] = useState<boolean>(() => loadTextCleaningConfig().enabled);
+  const [showCleaningDiff, setShowCleaningDiff] = useState(false);
   const [selectionText, setSelectionText] = useState('');
   const [userWish, setUserWish] = useState('');
   const [lastExtractedSignature, setLastExtractedSignature] = useState('');
@@ -258,6 +260,8 @@ export function PromptActionSheet({
     setThinking('');
     setError('');
     setShowMessagesPreview(false);
+    setCleaningEnabled(loadTextCleaningConfig().enabled);
+    setShowCleaningDiff(false);
 
     let resolvedCharIds: string[];
     if (target.initialCharacterIds) {
@@ -339,14 +343,33 @@ export function PromptActionSheet({
     [availableCharacters]
   );
 
-  const cleanedSelection = useMemo(
-    () => cleanPromptTextCopy(rawSelection, protectedCharTerms) || rawSelection,
-    [rawSelection, protectedCharTerms]
+  const cleaningConfig = useMemo(
+    () => loadTextCleaningConfig(),
+    [targetKey, cleaningEnabled]
   );
 
+  const cleaningPreview = useMemo(
+    () =>
+      applyTextCleaning(
+        rawSelection,
+        { ...cleaningConfig, enabled: cleaningEnabled },
+        { protectedTerms: protectedCharTerms }
+      ),
+    [rawSelection, cleaningConfig, cleaningEnabled, protectedCharTerms]
+  );
+
+  const cleanedSelection = cleaningPreview.text || rawSelection;
+
   const cleanedContext = useMemo(
-    () => cleanPromptTextCopy(contextSnippet, protectedCharTerms),
-    [contextSnippet, protectedCharTerms]
+    () =>
+      cleaningEnabled
+        ? applyTextCleaning(
+            contextSnippet,
+            { ...cleaningConfig, enabled: true },
+            { protectedTerms: protectedCharTerms }
+          ).text
+        : contextSnippet,
+    [contextSnippet, cleaningConfig, cleaningEnabled, protectedCharTerms]
   );
 
   const compiledMessages = useMemo(() => {
@@ -995,6 +1018,86 @@ export function PromptActionSheet({
               ))}
             </select>
           </label>
+
+          {/* Compact raw-text cleaning toggle */}
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs">
+              <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={cleaningEnabled}
+                  onChange={(e) => {
+                    setCleaningEnabled(e.target.checked);
+                    if (!e.target.checked) setShowCleaningDiff(false);
+                  }}
+                  className="w-4 h-4 accent-[var(--accent)]"
+                />
+                <span className="font-medium text-[var(--text-primary)]">发送前启用原文清洗</span>
+              </label>
+              <div className="flex items-center gap-2 text-[11px] text-[var(--text-muted)]">
+                {cleaningEnabled ? (
+                  <>
+                    <span>
+                      {cleaningPreview.changed
+                        ? `已清洗 ${cleaningPreview.hits.reduce((sum, h) => sum + h.count, 0)} 处`
+                        : '原文无需清洗'}
+                    </span>
+                    {(cleaningPreview.checks.expansionWarning ||
+                      cleaningPreview.checks.duplicateWarnings.length > 0) && (
+                      <span className="text-amber-600 dark:text-amber-400 font-medium">
+                        注意检查
+                      </span>
+                    )}
+                    {cleaningPreview.changed && (
+                      <button
+                        type="button"
+                        onClick={() => setShowCleaningDiff((v) => !v)}
+                        className="text-[var(--accent)] hover:underline"
+                      >
+                        {showCleaningDiff ? '收起对比' : '查看对比'}
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <span>已关闭（按原文发送）</span>
+                )}
+              </div>
+            </div>
+
+            {cleaningEnabled && showCleaningDiff && cleaningPreview.changed && (
+              <div className="p-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] space-y-2 text-[11px]">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <div className="text-[var(--text-muted)] mb-1">清洗前（保留原文）</div>
+                    <div className="max-h-28 overflow-y-auto p-2 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] whitespace-pre-wrap break-words text-[var(--text-secondary)]">
+                      {cleaningPreview.originalText}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[var(--text-muted)] mb-1">清洗后（发送给 AI）</div>
+                    <div className="max-h-28 overflow-y-auto p-2 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] whitespace-pre-wrap break-words text-[var(--text-primary)]">
+                      {cleaningPreview.text}
+                    </div>
+                  </div>
+                </div>
+                {cleaningPreview.checks.expansionWarning && (
+                  <div className="text-amber-600 dark:text-amber-400">
+                    {cleaningPreview.checks.expansionWarning}
+                  </div>
+                )}
+                {cleaningPreview.traces.length > 0 && (
+                  <div className="text-[var(--text-muted)]">
+                    追溯：
+                    {cleaningPreview.traces
+                      .slice(0, 6)
+                      .map((t) => `「${t.ruleName}」${t.original}→${t.replacement || '删除'}`)
+                      .join('；')}
+                    {cleaningPreview.traces.length > 6 ? ` 等 ${cleaningPreview.traces.length} 处` : ''}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
 
           {/* LLM Extract / Direct-Raw buttons + Preview toggle */}
           <div className="flex flex-wrap items-center justify-between gap-2.5">
