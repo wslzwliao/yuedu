@@ -554,6 +554,7 @@ class ImageQueueManager {
                 reasoningEffort: cloudConfig.reasoningEffort || '',
                 jsonMode: allowJsonMode && Boolean(cloudConfig.jsonMode),
                 twinTailToolTransportEnabled: twinTailStoryboardEnabled && cloudConfig.twinTailToolTransportEnabled === true,
+                twinTailStoryboardRequest: isTwinTailBaiBaiImageRequest(msgs),
               }),
             });
             const data = (await res.json()) as { content?: string; error?: string };
