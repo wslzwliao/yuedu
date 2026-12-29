@@ -764,3 +764,29 @@ CI 证据：
 5. 真实 provider 端到端成功后，再开始做 yuedu 原生 TwinTail 设置 UI 与请求历史 UI。
 
 当前验证边界：本轮 CI 全绿，headless 副作用 guard 有静态完整性检查；尚未实际启动浏览器或连接真实 provider。最新代码提交 c1f240be86f2d1f9cd52e97bc4c2cffb92749b8a。
+
+## 16. 浏览器启动链首轮修正（2026-12-30）
+
+### 已确认的问题
+- 旧版 `src/main.tsx` 在 TwinTail 脚本加载、初始化及 API 检查完成前才挂载 React；即使插件是可选集成，资源加载失败或卡住也会延迟阅读器启动。
+- 原启动逻辑没有脚本加载超时；异常路径也没有撤销已安装的 embedded host adapter。
+
+### 本轮修改
+- `src/main.tsx` 现在先挂载 yuedu 阅读器，再异步加载 TwinTail；插件启动失败不会阻塞阅读界面。
+- TwinTail 加载增加 10 秒超时，并在 load/error 后清理事件监听与计时器。
+- 为运行时脚本增加稳定 DOM id，避免热更新或重复 bootstrap 时无条件重复插入脚本；若 API 已存在则直接复用。
+- 加载/初始化失败时恢复此前的 embedded host adapter，并移除未成功初始化的脚本节点。
+- 成功路径仍保留原版初始化和显式 `prepareRequest()` 请求调用，不改写原版处理逻辑，也不安装全局 fetch 拦截。
+
+### 本轮验证状态
+- 本轮提交：`b57c65df07a14bfdaadc171ea7b2dd665cee59a3`（`src/main.tsx`）。
+- GitHub Actions 查询时，最新已完成 workflow 仍对应前一提交 `f10ef66`；新提交的 CI 尚未在查询结果中出现，因此不能把旧 CI 结果当成本轮验证。
+- 本轮尚未运行真实浏览器 smoke test，也未在用户本机启动 yuedu 或连接真实模型服务。
+- 现有仓库没有 Playwright、Puppeteer、jsdom 或 happy-dom 依赖；本轮未为此引入大型浏览器依赖。
+
+### 下一步
+1. 确认 `b57c65d` 对应 CI 的 TypeScript、构建和 TwinTail fixtures 结果。
+2. 增加可重复的浏览器 smoke test（优先评估轻量 mock harness，不先引入完整浏览器依赖）。
+3. 增加请求诊断：记录 TwinTail API 是否可用、返回 `prepared/bypass/lrl-skip` 的类别及原因；不得记录 API key 或完整小说正文。
+4. 对 OpenAI Chat Completions、Anthropic、Gemini Native 做真实浏览器请求验证；Responses API 保持当前安全旁路，直至实现经过 fixtures 验证的协议转换。
+5. 再推进设置/预设 UI 与通用阅读模型请求链适配；当前实际接入点仍是云端插图提示词生成请求，不代表通用章节续写已接入。
