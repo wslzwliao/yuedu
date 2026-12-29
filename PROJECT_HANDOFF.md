@@ -260,3 +260,76 @@
 - 目标仍是让 TwinTail 作为完整请求增强插件在 yuedu 中运行；插图提示词处理和多分镜生图只是其与 yuedu 的一类集成场景。
 
 本补充只明确移植原则，不代表调用图、模块提取或功能联调已经完成。
+
+
+## 10. v5.6.31 调用依赖图阶段性结果（2026-12-30）
+
+本轮直接从 `twintail-source-review/-_v5.6.31.json` 解出原始 userscript 的 `content` 并做静态函数边界/调用扫描。以下是源码定位结果，不代表代码已提取或运行。
+
+### 10.1 四个主函数的真实规模与边界
+- `resolvePolicyForRequest`：约 30.3 KB；主体是设置归一化、正文/插件/三红/呼噜专项策略合并、协议与模型能力降级，输出大量 policy 字段。
+- `sanitizeForArgonClassifiers`：约 41.7 KB；主体是确定性文本清洗和规则改写，直接依赖 `stripZeroWidthChars`、`taPolymorphicEnglishRules`、`mapOutsideTagsAndMacros`、`rewriteCotTerms` 等局部逻辑。
+- `transformOutgoingRequestBody`：约 52.4 KB；不仅是简单消息改写，还包含消息结构、历史/本轮定位、预填充收敛、工具消息保护、载体工具、Gemini contents、模型思考头、会话标记等多个分支。
+- `prepareRequest`：约 145.2 KB；它是大型编排入口，直接串联请求分类、楼层定位、预设识别、策略计算、旁路、模型适配、文本清洗、世界书/工具/输入处理、诊断摘要等。不能直接作为一个小型独立函数复制。
+
+### 10.2 主链初步调用关系
+```text
+prepareRequest
+ ├─ parse/validate request + dryRun/internal markers
+ ├─ normalizeModes + syncStPostProcessingForToolTransport [host side effect]
+ ├─ readCurrentUserFloor
+ │   └─ readLiveChatMessages [SillyTavern/window chat]
+ ├─ request classifiers
+ │   ├─ classifyBaiBaiBookRequest / classifyAcuDatabaseRequest
+ │   ├─ classifyAutoRewriteStudioAuxRequest
+ │   ├─ isPrimaryStoryTurnRequest / isMainGenerationRequest
+ │   └─ getStoryJudgeReason
+ ├─ resolveModelContext
+ │   ├─ detectActiveModelName
+ │   └─ matchModelProfileFromName
+ ├─ resolveExclusivePresetModeContexts
+ │   ├─ resolveTransAmContext
+ │   └─ resolveHuluContext
+ ├─ collectPresetControlText
+ │   └─ collectPresetControlMessages
+ │       ├─ currentUserTurnIndex
+ │       ├─ isContinueGenerationBody
+ │       └─ readCurrentUserFloor (fallback)
+ ├─ resolvePolicyForRequest
+ │   ├─ resolveTransAmEffectiveConfig / resolveHuluEffectiveConfig
+ │   ├─ pickFollow / pickFollowBool
+ │   ├─ resolveThinkingPlan
+ │   ├─ resolveToolTransportIntent
+ │   └─ normalizeSchemaValue + settings schemas/defaults
+ ├─ transformOutgoingRequestBody
+ │   ├─ sanitizeForArgonClassifiers
+ │   ├─ stripZeroWidthChars
+ │   ├─ history/current-turn and tool-call topology helpers
+ │   ├─ trailing-prefill convergence helpers
+ │   └─ OpenAI messages / Google contents branches
+ └─ buildSummaryFromPolicy + run history/diagnostics
+```
+
+注：`prepareRequest` 还含大量专项插件/扩展分支（白名单、三红、呼噜、Auto Rewrite、BaiBai、ACU、蜀山、世界书、LRL、工具搬运、流式壳等）。这些不能一股脑带入 yuedu；应先按用户目标和阅读器请求实际会触发的能力拆成可选 feature modules，通用主链保持完整。
+
+### 10.3 破甲相关逻辑的进一步确认
+- `resolvePolicyForRequest` 中，普通请求的 `jailbreak` 来自 `pickFollowBool(settings.externalPluginJailbreak, settings.jailbreakEnabled !== false)`；专项模式则来自对应专项配置 `spEff.jailbreakMode === 'on'`。
+- `applyMask` 初始跟随 `jailbreak`，但在特定 tier / 协议降级矩阵中会被单独关闭；不能将它与所有文本清洗简单等同。
+- `preservePrefill` 初始来自设置，但会受模型/协议能力限制；专项模式的 preserve/converge 可单独配置；普通分支在 `!jailbreak` 时关闭尾部预填充保留。工具传输、流式 JSON 壳等也会强制收敛尾部预填充。源码注释明确表示破甲关闭只停用其自身相关处理（包括尾部预填充），工具传输和输入转义各自按独立开关运行。
+- `transformOutgoingRequestBody` 将 policy 中的 `cleanJailbreak` 传入 `sanitizeForArgonClassifiers`。清洗函数在此开关下会把身份覆写/“无限制模式”/越狱特征/拒答惩罚等文本改写成中性虚构创作或档案处理语境；这不是解除模型安全机制的代码。另有 `cleanRoute` 与 `cleanJailbreak` 共用的反路由/反安全覆写文本清理段。
+- 因此移植时应保留其实际的文本规范化、预填充策略、applyMask 联动和专项配置来源，不能只留一个叫 jailbreak 的布尔开关；也不能把该逻辑描述成服务商安全限制绕过。
+
+### 10.4 yuedu 现有接口复用判断
+- `readerRequestAdapter.ts` 已提供请求前/响应后 hook 注册机制，可作为插件生命周期/请求钩子入口；但目前只把 messages 交给 hook，缺少完整 request body、URL、请求元信息、阅读上下文和可变请求 options，需扩展为 request-level hook，而不是在旧 hook 上硬塞全部能力。
+- `server.ts` 已在模型代理请求路径调用 `prepareReaderRequest` / `finalizeReaderResponse`，因此适合接入显式插件管线；不需要全局 fetch monkey-patch。
+- `providerProtocols.ts` 已有 OpenAI Chat Completions、Responses、Gemini、Anthropic 的请求协议构造；TwinTail 的协议适配应优先复用/扩展这些 provider adapters，避免再造一套转发器。
+- `requestPipeline.ts` 的任务分类和消息规范化可复用为 yuedu 侧基础设施，但不能代替 TwinTail 的原版请求分类（原版还识别生成类型、调用来源、模型 profile、插件白名单及预设模式）。
+- `twintailIllustrationAdapter.ts` 和 `twinTailPreset.ts` 目前仅覆盖 BaiBai-Image/分镜桥接，不能视为 TwinTail 核心移植。
+- 当前 package scripts 有 `lint`（tsc --noEmit）和 `test:reader-adapter` 等脚本；无 Jest/Vitest 依赖。后续可沿用现有 tsx 测试脚本增加原版 fixture 对照测试，不必先引入测试框架。
+
+### 10.5 下一步提取顺序
+1. 先抽低耦合纯逻辑：`stripZeroWidthChars`、模型名/profile 识别、消息角色/文本读取、确定性预设签名与控制文本收集。
+2. 接着抽 `sanitizeForArgonClassifiers` 及其小型 helper 闭包，建立多组输入/输出 fixture；不要先把其 41 KB 函数缩写或重写。
+3. 抽 `resolvePolicyForRequest`，把 settings schema/defaults、专项策略解析和模型能力作为显式输入，保留完整 policy 输出。
+4. 扩展 yuedu request-level plugin hook，使其能接收完整 provider request、URL、调用来源和 ReaderContext。
+5. 最后拆 `transformOutgoingRequestBody` 与 `prepareRequest` 的编排层；宿主依赖通过接口注入，专项扩展按 feature module 逐个接入。
