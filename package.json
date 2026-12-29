@@ -20,7 +20,9 @@
     "test:twintail-primitives": "tsx scripts/test-twintail-primitives.ts",
     "test:provider-request-hooks": "tsx scripts/test-provider-request-hooks.ts",
     "patch:twintail:embedded": "node scripts/patch-twintail-embedded.mjs",
-    "test:twintail-provider-hook": "tsx scripts/test-twintail-provider-hook.ts"
+    "test:twintail-provider-hook": "tsx scripts/test-twintail-provider-hook.ts",
+    "assemble:twintail:embedded": "node scripts/assemble-twintail-embedded.mjs",
+    "check:twintail:embedded": "npm run assemble:twintail:embedded && node --check vendor/twintail/twintail-v5.6.31.embedded.js"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
