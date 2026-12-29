@@ -244,3 +244,17 @@ embedded 启动设计：原版 `init()` 最前面检测 `window.__TWINTAIL_EMBED
 - CI workflow `.github/workflows/twintail-adapter-check.yml` 已加入：组装、Node syntax check、TS check、provider bridge fixture。
 
 结构检查已从 GitHub 重新读取并拼接全部 8 个片段通过；**CI 执行状态尚未确认**。目前尚未加载进 yuedu 浏览器生命周期，也未在 server.ts 注册 provider hook，因此仍不能称为已完成插件接入。
+
+
+## 10. 浏览器侧调用原版 API（2026-12-30）
+
+TwinTail userscript runtime 在浏览器中运行，不能由 Node `server.ts` 直接访问 `window.__twintailPlugin__`。实际调用位置因此改为 yuedu 浏览器端：
+
+1. `src/main.tsx` 安装 embedded host 并加载 public vendor script。
+2. `src/lib/twintailClientRequest.ts` 使用共享 `buildProviderRequest` 生成完整协议 body，显式调用原版 `prepareRequest(rawPayload, targetUrl, requestMeta)`。
+3. `src/lib/queueManager.ts` 在请求本地代理前调用该 helper，并将 prepared body 作为可选字段发送。
+4. `server.ts` 仍负责 Base URL 校验、provider endpoint/headers、网络请求和响应处理；prepared body 不能更改服务端目标 endpoint。
+
+仅消费合法 `kind: 'prepared'` 返回体。旁路/跳过/异常继续使用服务端原始构造 body。BaiBai tool transport 暂时不走客户端预处理，后续需统一其工具 schema 和 prepared body 生成路径。
+
+当前尚无 CI 与真实模型联调结果；不能视为完整插件接入。
