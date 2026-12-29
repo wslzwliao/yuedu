@@ -58,8 +58,9 @@ export function buildTwinTailIllustrationCompatibilityMessage(): string {
     '只描述可见事实：区分实际动作与心理、比喻、假设、否定描述；不要把对白中提及的第三方或回忆内容画入当前镜头。',
     '角色外貌应优先沿用输入中对应角色的固定外貌资料；不得把其他角色的特征混用，也不得臆造未提供的服饰、发色、年龄或身体特征。',
     '优先输出可直接用于生图的精炼英文标签/描述，避免解释性散文、重复标签和与画面无关的元信息。',
-    '若当前任务使用 yuedu 提示词解析格式，输出单个 JSON 对象：positive（或 positive_prompt）、negative（或 negative_prompt）、可选 aspect（portrait/landscape/square）、可选 index，以及可选 charCaptions（或 char_captions）数组。不要输出 Markdown 代码围栏。',
-    'charCaptions 仅在确有多个独立角色槽位需求时填写；每项使用 name、caption，可选 negative。不要把角色永久外貌变化、瞬态表情动作或未出现角色混写。',
+    '若当前任务是柏宝绘分镜任务，必须保留原预设规定的多分镜输出协议：输出单个合法 JSON 对象，包含预设要求的 images/pages 与 changes 字段；不得擅自改成 yuedu 单图 positive/negative JSON，也不得丢弃角色档案变更。',
+    '每个分镜的字段、position/P编号、提示词语言、角色槽位和可选说明均以原预设 schema 为准；不得自行改名、合并分镜或把多张图压成一条提示词。不要输出 Markdown 代码围栏。',
+    '只有原预设明确要求 yuedu 单图提示词格式时，才使用 positive/positive_prompt、negative/negative_prompt、aspect、index、charCaptions/char_captions 等字段。',
     '不要输出完整思考过程；若原预设要求 thinking 标签，仅保留简短的结构核查摘要。',
   ].join('\n');
 }
