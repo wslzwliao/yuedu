@@ -43,7 +43,7 @@ import { prepareReaderPromptMessages } from './auditFilterReaderAdapter';
 import { buildDirectRawPrompt } from './directRawPrompt';
 import { translateRawTextForPrompt } from './translator';
 import { isTwinTailBaiBaiImageRequest, parseTwinTailStoryboardOutput, prepareTwinTailIllustrationMessages, validateTwinTailStoryboard } from './twintailIllustrationAdapter';
-import { prepareTwinTailClientBody, reportTwinTailRequestSkipped } from './twintailClientRequest';
+import { prepareTwinTailClientBody } from './twintailClientRequest';
 
 type Listener = (tasks: QueueTask[], newIllustration?: Illustration) => void;
 
@@ -546,38 +546,29 @@ class ImageQueueManager {
             if (filtered.stats.changedMessages > 0) console.info('[audit-filter]', filtered.summary);
             const requestProtocol = cloudConfig.protocol || 'openai';
             const requestTokens = Math.max(cloudConfig.maxTokens || 1600, tokens);
-            // TwinTail is a browser userscript runtime, so its original request
-            // API must run here before the request crosses into the Node proxy.
-            // Tool-transport requests keep the server's existing dedicated path.
-            const twinTailToolTransportActive = cloudConfig.twinTailToolTransportEnabled === true;
-            if (twinTailToolTransportActive) {
-              reportTwinTailRequestSkipped({
-                protocol: requestProtocol,
-                model: cloudConfig.model,
-                caller: sourceLabel,
-                reason: 'tool-transport-enabled',
-                messageCount: filtered.messages.length,
-              });
-            }
-            const twinTailPrepared = twinTailToolTransportActive
-              ? undefined
-              : prepareTwinTailClientBody({
-                  protocol: requestProtocol,
-                  baseUrl: cloudConfig.baseUrl,
-                  apiKey: cloudConfig.apiKey,
-                  model: cloudConfig.model,
-                  messages: filtered.messages as unknown as Record<string, unknown>[],
-                  temperature: cloudConfig.temperature,
-                  maxTokens: requestTokens,
-                  reasoningEffort: cloudConfig.reasoningEffort || '',
-                  jsonMode: allowJsonMode && Boolean(cloudConfig.jsonMode),
-                  bookId: book.id,
-                  bookTitle: book.title,
-                  chapterId: chapter.id,
-                  chapterIndex: chapter.index,
-                  presetId: preset?.id,
-                  caller: sourceLabel,
-                });
+            // Run TwinTail preparation for storyboard requests too. The synthetic
+            // submit_story_output tool is added before preparation so TwinTail can
+            // preserve it while applying its own request enhancements.
+            const twinTailToolTransportActive =
+              twinTailStoryboardEnabled && cloudConfig.twinTailToolTransportEnabled === true;
+            const twinTailPrepared = prepareTwinTailClientBody({
+              protocol: requestProtocol,
+              baseUrl: cloudConfig.baseUrl,
+              apiKey: cloudConfig.apiKey,
+              model: cloudConfig.model,
+              messages: filtered.messages as unknown as Record<string, unknown>[],
+              temperature: cloudConfig.temperature,
+              maxTokens: requestTokens,
+              reasoningEffort: cloudConfig.reasoningEffort || '',
+              jsonMode: allowJsonMode && Boolean(cloudConfig.jsonMode),
+              bookId: book.id,
+              bookTitle: book.title,
+              chapterId: chapter.id,
+              chapterIndex: chapter.index,
+              presetId: preset?.id,
+              caller: sourceLabel,
+              twinTailToolTransport: twinTailToolTransportActive,
+            });
             const res = await fetch('/api/proxy/openai', {
               method: 'POST',
               headers: {
