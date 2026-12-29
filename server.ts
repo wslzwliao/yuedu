@@ -11,8 +11,7 @@ import os from 'os';
 import path from 'path';
 import { extractProviderResponse } from './src/lib/requestPipeline.ts';
 import { buildProviderRequest, type ProviderProtocol } from './src/lib/providerProtocols.ts';
-import { prepareReaderRequest, finalizeReaderResponse } from './src/lib/readerRequestAdapter.ts';
-import { registerReaderRequestHook } from './src/lib/readerRequestAdapter.ts';
+import { prepareReaderRequest, finalizeReaderResponse, registerReaderRequestHook } from './src/lib/readerRequestAdapter.ts';
 import { twinTailIllustrationRequestHook } from './src/lib/twintailIllustrationAdapter.ts';
 import { fileURLToPath } from 'url';
 
