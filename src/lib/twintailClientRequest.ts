@@ -2,11 +2,12 @@ import {
   buildProviderRequest,
   type ProviderProtocol,
 } from './providerProtocols';
-import {
-  classifyReaderTask,
-  type PipelineMessage,
-} from './requestPipeline';
+import type { PipelineMessage } from './requestPipeline';
+import { prepareReaderRequest, registerReaderRequestHook } from './readerRequestAdapter';
+import { twinTailIllustrationRequestHook } from './twintailIllustrationAdapter';
 import { getTwinTailApi } from './twintailEmbeddedHost';
+
+registerReaderRequestHook(twinTailIllustrationRequestHook);
 
 let currentChatMessages: Record<string, unknown>[] = [];
 
@@ -50,12 +51,18 @@ export interface TwinTailClientRequestInput {
 export function prepareTwinTailClientBody(
   input: TwinTailClientRequestInput,
 ): { endpoint: string; body?: Record<string, unknown>; result?: Record<string, unknown> } {
+  const readerPreparation = prepareReaderRequest(input.messages, {
+    protocol: input.protocol,
+    model: input.model,
+    attempt: 0,
+  });
+  const requestMessages = readerPreparation.messages as unknown as PipelineMessage[];
   const provider = buildProviderRequest({
     protocol: input.protocol,
     baseUrl: input.baseUrl,
     apiKey: input.apiKey,
     model: input.model,
-    messages: input.messages as unknown as PipelineMessage[],
+    messages: requestMessages,
     temperature: input.temperature,
     maxTokens: input.maxTokens,
     reasoningEffort: input.reasoningEffort,
@@ -71,7 +78,7 @@ export function prepareTwinTailClientBody(
   }
 
   const previous = host.getChatMessages;
-  const chat = input.messages.map((message) => ({
+  const chat = readerPreparation.messages.map((message) => ({
     role: message.role,
     is_user: message.role === 'user',
     is_system: message.role === 'system' || message.role === 'developer',
@@ -82,7 +89,7 @@ export function prepareTwinTailClientBody(
   currentChatMessages = chat;
   host.getChatMessages = () => chat;
   try {
-    const taskKind = classifyReaderTask(input.messages as unknown as PipelineMessage[]);
+    const taskKind = readerPreparation.taskKind;
     const requestMeta: Record<string, unknown> = {
       caller: input.caller || 'yuedu-reader',
       protocol: input.protocol,
