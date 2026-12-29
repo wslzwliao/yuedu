@@ -42,6 +42,12 @@ import { cleanPromptTextCopy } from './textCleaner';
 import { prepareReaderPromptMessages } from './auditFilterReaderAdapter';
 import { buildDirectRawPrompt } from './directRawPrompt';
 import { translateRawTextForPrompt } from './translator';
+import {
+  extractCharacterDraftsFromStoryboardChanges,
+  isTwinTailBaiBaiImageRequest,
+  parseTwinTailStoryboardOutput,
+  prepareTwinTailIllustrationMessages,
+} from './twintailIllustrationAdapter';
 
 type Listener = (tasks: QueueTask[], newIllustration?: Illustration) => void;
 
@@ -403,6 +409,7 @@ class ImageQueueManager {
       let rawOutput = '';
       let parsed = parseLlmPromptOutput('', stripTags);
       let firstErrMessage = '';
+      let twinTailStoryboardEnabled = false;
 
       if (localAiEnabled && localAiSettings) {
         const localPresetMessages = preset
@@ -443,6 +450,10 @@ class ImageQueueManager {
               },
             ]
           : undefined;
+        twinTailStoryboardEnabled = Boolean(localPresetMessages && isTwinTailBaiBaiImageRequest(localPresetMessages));
+        const preparedLocalMessages = localPresetMessages && twinTailStoryboardEnabled
+          ? prepareTwinTailIllustrationMessages(localPresetMessages, localAiSettings.model)
+          : localPresetMessages;
         const localCharLines = [
           ...(matchedChars.length > 0
             ? [
@@ -464,12 +475,12 @@ class ImageQueueManager {
           style: scheme.name,
           userWish: userWishText,
           promptMode,
-          ...(localPresetMessages && localPresetMessages.length > 1 ? { messages: localPresetMessages } : {}),
+          ...(preparedLocalMessages && preparedLocalMessages.length > 1 ? { messages: preparedLocalMessages } : {}),
         });
         rawOutput = localResult.text;
         parsed = parseLlmPromptOutput(rawOutput, stripTags, promptMode === 'natural');
         if (parsed.rejectedReason) throw new Error(parsed.rejectedReason);
-        if (!parsed.positive) throw new Error('本地模型没有生成有效的英文绘图提示词');
+        if (!parsed.positive && !(twinTailStoryboardEnabled && parseTwinTailStoryboardOutput(rawOutput, promptMode === 'natural'))) throw new Error('本地模型没有生成有效的英文绘图提示词');
       } else {
         if (!preset) throw new Error('请先在配置中设置提示词预设');
         const compiledBase = compilePresetMessages({
@@ -494,6 +505,8 @@ class ImageQueueManager {
           contextCandidates,
           chapterCastHint,
         });
+
+        twinTailStoryboardEnabled = isTwinTailBaiBaiImageRequest(compiledMessages);
 
         if (memoryContext.trim()) {
           compiledMessages.push({
@@ -569,7 +582,7 @@ class ImageQueueManager {
           throw new Error(parsed.rejectedReason);
         }
 
-        if (!parsed.positive) {
+        if (!parsed.positive && !(twinTailStoryboardEnabled && parseTwinTailStoryboardOutput(rawOutput, promptMode === 'natural'))) {
           const modeHint =
             promptMode === 'tags'
               ? '只写英文 Danbooru 标签（逗号分隔，不要写自然语言句子）'
@@ -610,7 +623,7 @@ class ImageQueueManager {
           throw new Error(parsed.rejectedReason);
         }
 
-        if (!parsed.positive) {
+        if (!parsed.positive && !(twinTailStoryboardEnabled && parseTwinTailStoryboardOutput(rawOutput, promptMode === 'natural'))) {
           throw new Error(
             firstErrMessage
               ? `模型多次返回空内容（首次原因：${firstErrMessage}）`
@@ -657,6 +670,123 @@ class ImageQueueManager {
       const finalCharIds = Array.from(
         new Set([...matchedChars.map((c) => c.id), ...syncedCharIds])
       );
+
+      // Only TwinTail BaiBai-Image requests may fan out into multiple image jobs.
+      const storyboard = twinTailStoryboardEnabled
+        ? parseTwinTailStoryboardOutput(rawOutput, promptMode === 'natural')
+        : null;
+      if (storyboard && storyboard.frames.length > 0) {
+        // Also sync TwinTail storyboard `changes` into existing character cards & memory
+        const existingDraftKeys = new Set(charDrafts.map((d) => d.name.trim().toLowerCase()));
+        const storyboardCharDrafts = extractCharacterDraftsFromStoryboardChanges(
+          storyboard.changes,
+          scopedCharacters
+        ).filter((d) => !existingDraftKeys.has(d.name.trim().toLowerCase()));
+        const syncedStoryboardCharIds =
+          storyboardCharDrafts.length > 0
+            ? this.characterUpdatesHandler(book.id, storyboardCharDrafts)
+            : [];
+        if (storyboardCharDrafts.length > 0) {
+          let sbMemory = await loadCharacterMemory();
+          const refreshedChars = this.charactersProvider();
+          storyboardCharDrafts.forEach((draft, idx) => {
+            const nameKey = draft.name.trim().toLowerCase();
+            const matched = refreshedChars.find(
+              (c) =>
+                c.id === draft.matchedExistingId ||
+                c.name.trim().toLowerCase() === nameKey ||
+                c.aliases.some((alias) => alias.trim().toLowerCase() === nameKey)
+            );
+            const character: CharacterCard = matched || {
+              id: draft.matchedExistingId || syncedStoryboardCharIds[idx] || 'memory-character-' + book.id + '-sb-' + idx,
+              name: draft.name,
+              aliases: draft.aliases,
+              appearanceTags: draft.appearanceTags,
+              bookId: book.id,
+              note: draft.note,
+            };
+            sbMemory = upsertCharacterMemory(sbMemory, {
+              bookId: book.id,
+              character,
+              chapterId: chapter.id,
+              chapterIndex: chapter.index,
+              source: 'extraction',
+              changes: {
+                ...(draft.appearanceTags ? { appearance: draft.appearanceTags } : {}),
+                ...(draft.gender ? { gender: draft.gender } : {}),
+                ...(draft.personality ? { personality: draft.personality } : {}),
+                ...(draft.history ? { history: draft.history } : draft.note ? { history: draft.note } : {}),
+                ...(draft.status ? { status: draft.status } : {}),
+              },
+              summary: '从 TwinTail 分镜 changes 同步角色设定',
+            });
+          });
+          await saveCharacterMemory(sbMemory);
+        }
+        const storyboardCharIds = Array.from(new Set([...finalCharIds, ...syncedStoryboardCharIds]));
+        const batchId = `storyboard-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+        const frameTasks: QueueTask[] = storyboard.frames.map((frame, frameIndex) => {
+          const cleanedFramePositive = applyOutputReplaceRules(frame.positive, replaceRules, book.id);
+          const frameParsed = parseLlmPromptOutput(JSON.stringify(frame.raw), stripTags, promptMode === 'natural');
+          const rawFrameNegative = frame.negative || frameParsed.negative;
+          const cleanedFrameNegative = applyOutputReplaceRules(rawFrameNegative, replaceRules, book.id);
+          const cleanedFrameCaptions = frameParsed.charCaptions
+            ?.map((slot) => ({
+              ...slot,
+              caption: applyOutputReplaceRules(slot.caption, replaceRules, book.id),
+              ...(slot.negative
+                ? { negative: applyOutputReplaceRules(slot.negative, replaceRules, book.id) }
+                : {}),
+            }))
+            .filter((slot) => slot.caption.trim().length > 0);
+          const frameDims = resolveDimensions(scheme, frameParsed.aspect);
+          const frameBody = cleanedFramePositive.trim();
+          return {
+            ...task,
+            id: `job-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}-${frameIndex}`,
+            status: 'queued',
+            paragraphIndex,
+            characterIds: storyboardCharIds,
+            prefixPrompt: scheme.prefixPrompt.trim(),
+            bodyPrompt: frameBody,
+            suffixPrompt: scheme.suffixPrompt.trim(),
+            positivePrompt: combineFullPrompt(frameBody, scheme),
+            negativePrompt: [scheme.negativePrompt, cleanedFrameNegative].map((s) => s.trim()).filter(Boolean).join(', '),
+            charCaptions: cleanedFrameCaptions && cleanedFrameCaptions.length > 0 ? cleanedFrameCaptions : undefined,
+            schemeName: scheme.name,
+            model: scheme.model,
+            sampler: scheme.sampler,
+            steps: scheme.steps,
+            scale: scheme.scale,
+            width: frameDims.width,
+            height: frameDims.height,
+            noiseSchedule: scheme.noiseSchedule,
+            contextSnippet,
+            promptMode,
+            presetName: preset?.name || '双马尾柏宝绘分镜',
+            fallbackReason: undefined,
+            error: undefined,
+            createdAt: Date.now() + frameIndex,
+            storyboardBatchId: batchId,
+            storyboardFrameIndex: frameIndex,
+            storyboardFrameCount: storyboard.frames.length,
+            storyboardFrameLabel: frame.position || frame.caption || `P${frameIndex + 1}`,
+            storyboardChanges: storyboard.changes,
+          };
+        });
+        this.tasks = [...frameTasks, ...this.tasks.filter((item) => item.id !== task.id)];
+        this.extractInputs.delete(task.id);
+        if (extractionRunId) {
+          saveRunHistory(finishRunRecord(loadRunHistory(), extractionRunId, {
+            status: 'success',
+            outputPreview: `TwinTail storyboard: ${frameTasks.length} frames`,
+            attempts: 1,
+          }));
+        }
+        this.emit();
+        this.pump();
+        return;
+      }
 
       const cleanedPositive = applyOutputReplaceRules(parsed.positive, replaceRules, book.id);
       const cleanedNegative = applyOutputReplaceRules(parsed.negative, replaceRules, book.id);
@@ -1047,6 +1177,11 @@ class ImageQueueManager {
           presetName: task.presetName,
           ...(task.fallbackReason ? { fallbackReason: task.fallbackReason } : {}),
           ...(task.userWish ? { userWish: task.userWish } : {}),
+          ...(task.storyboardChanges !== undefined ? { storyboardChanges: task.storyboardChanges } : {}),
+          ...(task.storyboardBatchId ? { storyboardBatchId: task.storyboardBatchId } : {}),
+          ...(task.storyboardFrameIndex !== undefined ? { storyboardFrameIndex: task.storyboardFrameIndex } : {}),
+          ...(task.storyboardFrameCount !== undefined ? { storyboardFrameCount: task.storyboardFrameCount } : {}),
+          ...(task.storyboardFrameLabel ? { storyboardFrameLabel: task.storyboardFrameLabel } : {}),
         },
       };
 

@@ -11,10 +11,14 @@ import os from 'os';
 import path from 'path';
 import { extractProviderResponse } from './src/lib/requestPipeline.ts';
 import { buildProviderRequest, type ProviderProtocol } from './src/lib/providerProtocols.ts';
-import { recoverReaderOutput } from './src/lib/responseRecovery.ts';
+import { prepareReaderRequest, finalizeReaderResponse, registerReaderRequestHook } from './src/lib/readerRequestAdapter.ts';
+import { extractTwinTailStoryboardToolOutput, isTwinTailBaiBaiImageRequest, twinTailIllustrationRequestHook } from './src/lib/twintailIllustrationAdapter.ts';
 import { fileURLToPath } from 'url';
 
 dotenv.config();
+
+// Register the optional TwinTail-compatible illustration preset bridge.
+registerReaderRequestHook(twinTailIllustrationRequestHook);
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1243,6 +1247,13 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       return;
     }
 
+    const preparedRequest = prepareReaderRequest(safeMessages, {
+      protocol: providerProtocol,
+      model: logModel,
+      attempt: 0,
+    });
+    let requestMessages = preparedRequest.messages;
+
     const baseMaxTokens = Number.isFinite(Number(maxTokens))
       ? Math.min(Math.max(64, Number(maxTokens)), 8192)
       : 1600;
@@ -1314,6 +1325,15 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
 
     for (let attempt = 0; attempt <= MAX_EMPTY_RETRIES; attempt += 1) {
       lastAttempts = attempt + 1;
+      if (attempt > 0) {
+        const attemptPreparation = prepareReaderRequest(safeMessages, {
+          protocol: providerProtocol,
+          model: logModel,
+          attempt,
+        });
+        requestMessages = attemptPreparation.messages;
+      }
+
       const attemptMaxTokens =
         attempt === 0
           ? baseMaxTokens
@@ -1331,7 +1351,7 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
         baseUrl,
         apiKey: String(apiKey || ''),
         model: logModel,
-        messages: safeMessages as unknown as import('./src/lib/requestPipeline.ts').PipelineMessage[],
+        messages: requestMessages as unknown as import('./src/lib/requestPipeline.ts').PipelineMessage[],
         temperature: reqTemperature,
         maxTokens: attemptMaxTokens,
         reasoningEffort: normalizedEffort,
@@ -1446,8 +1466,13 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       // Retry when upstream returned HTTP 200 with empty content (空回 / token truncation)
     }
 
-    const recoveredOutput = recoverReaderOutput(finalContent);
-    if (recoveredOutput.changed) finalContent = recoveredOutput.text;
+    finalContent = finalizeReaderResponse(finalContent, {
+      protocol: providerProtocol,
+      model: logModel,
+      taskKind: preparedRequest.taskKind,
+      attempt: lastAttempts - 1,
+      finishReason: lastFinishReason,
+    });
 
     const totalTokens =
       finalUsage && typeof finalUsage.total_tokens === 'number'
@@ -1461,6 +1486,18 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
     const baseDetail = `消息数: ${safeMessages.length} · 模型: ${logModel} · 尝试: ${lastAttempts} 次${totalTokens}${finishNote}${extraParamNote}`;
 
     if (lastToolCalls.length > 0) {
+      // TwinTail v5.6.31's BaiBai-Image preset may wrap the complete JSON
+      // response in submit_story_output({ response: "..." }). Expose that
+      // payload as content for yuedu's existing storyboard queue; never
+      // unwrap tool calls for unrelated reader tasks or other plugins.
+      const twinTailStoryboardOutput =
+        preparedRequest.taskKind === 'illustration-prompt' &&
+        isTwinTailBaiBaiImageRequest(requestMessages as unknown as Parameters<typeof isTwinTailBaiBaiImageRequest>[0])
+          ? extractTwinTailStoryboardToolOutput(lastToolCalls)
+          : null;
+      if (twinTailStoryboardOutput) {
+        finalContent = twinTailStoryboardOutput;
+      }
       finishApiLog(pendingLog, {
         status: finalStatus,
         durationMs: Date.now() - startedAt,

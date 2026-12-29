@@ -52,6 +52,13 @@ import type {
   ReplaceRule,
 } from '../types';
 
+function compareIllustrationOrder(a: Illustration, b: Illustration): number {
+  if (a.recipe.storyboardBatchId && a.recipe.storyboardBatchId === b.recipe.storyboardBatchId) {
+    return (a.recipe.storyboardFrameIndex ?? 0) - (b.recipe.storyboardFrameIndex ?? 0);
+  }
+  return a.createdAt - b.createdAt;
+}
+
 interface ReaderViewProps {
   book: Book | null;
   chapters: Chapter[];
@@ -481,7 +488,7 @@ export function ReaderView({
       list.push(ill);
       inner.set(ill.paragraphIndex, list);
     }
-    outer.forEach((inner) => inner.forEach((list) => list.sort((a, b) => a.createdAt - b.createdAt)));
+    outer.forEach((inner) => inner.forEach((list) => list.sort(compareIllustrationOrder)));
     return outer;
   }, [bookIllustrations]);
 
@@ -545,7 +552,7 @@ export function ReaderView({
     if (!chapter) return [];
     return bookIllustrations
       .filter((ill) => ill.chapterId === chapter.id)
-      .sort((a, b) => a.paragraphIndex - b.paragraphIndex || a.createdAt - b.createdAt);
+      .sort((a, b) => a.paragraphIndex - b.paragraphIndex || compareIllustrationOrder(a, b));
   }, [bookIllustrations, chapter]);
 
   const bookGalleryByCharacter = useMemo(() => {
@@ -571,11 +578,14 @@ export function ReaderView({
     const list = Array.from(groups.values()).sort(
       (a, b) => b.items.length - a.items.length || a.name.localeCompare(b.name, 'zh-CN')
     );
-    list.forEach((g) =>
-      g.items.sort((a, b) => b.chapterIndex - a.chapterIndex || b.createdAt - a.createdAt)
-    );
+    const sortGalleryItems = (a: Illustration, b: Illustration) =>
+      b.chapterIndex - a.chapterIndex ||
+      (a.recipe.storyboardBatchId && a.recipe.storyboardBatchId === b.recipe.storyboardBatchId
+        ? (a.recipe.storyboardFrameIndex ?? 0) - (b.recipe.storyboardFrameIndex ?? 0)
+        : b.createdAt - a.createdAt);
+    list.forEach((g) => g.items.sort(sortGalleryItems));
     if (unassigned.length > 0) {
-      unassigned.sort((a, b) => b.chapterIndex - a.chapterIndex || b.createdAt - a.createdAt);
+      unassigned.sort(sortGalleryItems);
       list.push({
         key: '__unassigned__',
         name: '未关联角色 / 场景与群像',
@@ -2251,6 +2261,12 @@ export function ReaderView({
                       className="flex items-center justify-between gap-3 px-3 py-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] text-xs"
                     >
                       <span className="flex items-center gap-2 min-w-0">
+                        {task.storyboardBatchId && (
+                          <span className="shrink-0 rounded px-1.5 py-0.5 bg-[var(--bg-elevated)] text-[10px] text-[var(--text-secondary)]">
+                            分镜 {(task.storyboardFrameIndex ?? 0) + 1}/{task.storyboardFrameCount ?? 1}
+                            {task.storyboardFrameLabel ? ` · ${task.storyboardFrameLabel}` : ''}
+                          </span>
+                        )}
                         {(task.status === 'preparing' ||
                           task.status === 'running' ||
                           task.status === 'queued') && (
@@ -2388,7 +2404,17 @@ export function ReaderView({
                               <ChevronUp className="w-3 h-3" />
                               <span>收起</span>
                             </button>
-                            {count > 1 && (
+                            {ill.recipe.storyboardFrameLabel && (
+                              <span className="truncate text-[var(--text-secondary)]">
+                                {ill.recipe.storyboardFrameLabel}
+                              </span>
+                            )}
+                            {ill.recipe.storyboardFrameIndex !== undefined && (
+                              <span className="font-mono-tabular text-[11px] shrink-0">
+                                分镜 {(ill.recipe.storyboardFrameIndex + 1)}/{ill.recipe.storyboardFrameCount ?? count}
+                              </span>
+                            )}
+                            {ill.recipe.storyboardFrameIndex === undefined && count > 1 && (
                               <span className="font-mono-tabular text-[11px] shrink-0">
                                 {activeIdx + 1}/{count}
                               </span>
@@ -2996,6 +3022,8 @@ export function ReaderView({
                             <div className="flex items-center justify-between gap-1.5 mt-1.5 text-[11px] text-[var(--text-secondary)]">
                               <span className="truncate">
                                 P{ill.paragraphIndex + 1}
+                                {ill.recipe.storyboardFrameLabel ? ` · ${ill.recipe.storyboardFrameLabel}` : ''}
+                                {ill.recipe.storyboardFrameIndex !== undefined ? ` · 分镜 ${ill.recipe.storyboardFrameIndex + 1}/${ill.recipe.storyboardFrameCount ?? 1}` : ''}
                                 {charNames ? ` · ${charNames}` : ''}
                               </span>
                               <button
