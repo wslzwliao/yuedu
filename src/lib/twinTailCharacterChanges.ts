@@ -200,7 +200,7 @@ export function applyTwinTailCharacterChanges(params: {
         }
       : {
           ...beforeCharacter!,
-          aliases: [...new Set([...beforeCharacter!.aliases, ...item.aliases])],
+          aliases: [...new Set([...beforeCharacter!.aliases, ...item.aliases, ...(normalize(item.name) !== normalize(beforeCharacter!.name) ? [item.name] : [])])],
           ...(item.appearanceTags ? { appearanceTags: item.appearanceTags } : {}),
           ...(item.note ? { note: item.note } : {}),
         };
