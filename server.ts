@@ -12,7 +12,7 @@ import path from 'path';
 import { extractProviderResponse } from './src/lib/requestPipeline.ts';
 import { buildProviderRequest, type ProviderProtocol } from './src/lib/providerProtocols.ts';
 import { prepareReaderRequest, finalizeReaderResponse, registerReaderRequestHook } from './src/lib/readerRequestAdapter.ts';
-import { extractTwinTailStoryboardToolOutput, isTwinTailBaiBaiImageRequest, twinTailIllustrationRequestHook } from './src/lib/twintailIllustrationAdapter.ts';
+import { buildTwinTailStoryboardTool, extractTwinTailStoryboardToolOutput, isTwinTailBaiBaiImageRequest, prepareTwinTailToolTransportMessages, twinTailIllustrationRequestHook } from './src/lib/twintailIllustrationAdapter.ts';
 import { fileURLToPath } from 'url';
 
 dotenv.config();
@@ -1104,6 +1104,7 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       maxTokens = 1200,
       reasoningEffort = '',
       jsonMode = false,
+      twinTailToolTransportEnabled = false,
     } = req.body ?? {};
 
     if (typeof baseUrl !== 'string' || !baseUrl.trim()) {
@@ -1253,6 +1254,13 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       attempt: 0,
     });
     let requestMessages = preparedRequest.messages;
+    const useTwinTailToolTransport = twinTailToolTransportEnabled === true &&
+      preparedRequest.taskKind === 'illustration-prompt' &&
+      isTwinTailBaiBaiImageRequest(requestMessages as unknown as Parameters<typeof isTwinTailBaiBaiImageRequest>[0]);
+    const twinTailTools = useTwinTailToolTransport ? [buildTwinTailStoryboardTool()] : undefined;
+    if (useTwinTailToolTransport) {
+      requestMessages = prepareTwinTailToolTransportMessages(requestMessages as unknown as import('./src/lib/requestPipeline.ts').PipelineMessage[]) as unknown as Record<string, unknown>[];
+    }
 
     const baseMaxTokens = Number.isFinite(Number(maxTokens))
       ? Math.min(Math.max(64, Number(maxTokens)), 8192)
@@ -1332,6 +1340,9 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
           attempt,
         });
         requestMessages = attemptPreparation.messages;
+        if (useTwinTailToolTransport) {
+          requestMessages = prepareTwinTailToolTransportMessages(requestMessages as unknown as import('./src/lib/requestPipeline.ts').PipelineMessage[]) as unknown as Record<string, unknown>[];
+        }
       }
 
       const attemptMaxTokens =
@@ -1356,6 +1367,7 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
         maxTokens: attemptMaxTokens,
         reasoningEffort: normalizedEffort,
         jsonMode: jsonMode === true,
+        ...(twinTailTools ? { tools: twinTailTools, toolChoice: 'auto' } : {}),
       });
       endpoint = providerRequest.endpoint;
       logTarget = safeTargetUrl(endpoint);
