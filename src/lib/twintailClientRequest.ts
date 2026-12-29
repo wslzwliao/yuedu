@@ -7,6 +7,11 @@ import { prepareReaderRequest, registerReaderRequestHook } from './readerRequest
 import { twinTailIllustrationRequestHook } from './twintailIllustrationAdapter';
 import { getTwinTailApi } from './twintailEmbeddedHost';
 import { recordPluginLog } from './pluginLogs';
+import {
+  buildTwinTailStoryboardTool,
+  isTwinTailBaiBaiImageRequest,
+  prepareTwinTailToolTransportMessages,
+} from './twintailIllustrationAdapter';
 
 registerReaderRequestHook(twinTailIllustrationRequestHook);
 
@@ -43,6 +48,7 @@ export interface TwinTailClientRequestInput {
   presetId?: string;
   caller?: string;
   requestId?: string;
+  twinTailToolTransport?: boolean;
 }
 
 export function reportTwinTailRequestSkipped(input: {
@@ -88,7 +94,12 @@ export function reportTwinTailRequestSkipped(input: {
 export function prepareTwinTailClientBody(
   input: TwinTailClientRequestInput,
 ): { endpoint: string; body?: Record<string, unknown>; result?: Record<string, unknown> } {
-  const readerPreparation = prepareReaderRequest(input.messages, {
+  const storyboardToolTransport = input.twinTailToolTransport === true &&
+    isTwinTailBaiBaiImageRequest(input.messages as unknown as PipelineMessage[]);
+  const sourceMessages = storyboardToolTransport
+    ? prepareTwinTailToolTransportMessages(input.messages as unknown as PipelineMessage[]) as unknown as Record<string, unknown>[]
+    : input.messages;
+  const readerPreparation = prepareReaderRequest(sourceMessages, {
     protocol: input.protocol,
     model: input.model,
     attempt: 0,
@@ -103,7 +114,10 @@ export function prepareTwinTailClientBody(
     temperature: input.temperature,
     maxTokens: input.maxTokens,
     reasoningEffort: input.reasoningEffort,
-    jsonMode: input.jsonMode,
+    jsonMode: input.jsonMode && !storyboardToolTransport,
+    ...(storyboardToolTransport
+      ? { tools: [buildTwinTailStoryboardTool()], toolChoice: 'auto' }
+      : {}),
   });
   const host = typeof window !== 'undefined' ? window.__TWINTAIL_EMBEDDED_HOST__ : undefined;
   const requestId = input.requestId || `tt-${Date.now().toString(36)}`;
@@ -209,6 +223,7 @@ export function prepareTwinTailClientBody(
         reason,
         {
           taskKind,
+          toolTransport: storyboardToolTransport,
           changed: result?.changed,
           ...(summaryInfo ? { summary: summaryInfo, tier: summaryInfo.tier, outputMode: summaryInfo.outputMode } : {}),
         },
@@ -267,6 +282,7 @@ export function prepareTwinTailClientBody(
           summaryInfo?.inputMode ? `input=${String(summaryInfo.inputMode)}` : '',
           summaryInfo?.outputMode ? `output=${String(summaryInfo.outputMode)}` : '',
           toolNames.length > 0 ? `tools=[${toolNames.join(',')}]` : 'tools=[]',
+          storyboardToolTransport ? 'storyboardToolTransport=true' : '',
           typeof summaryInfo?.rawEstimatedInputTokens === 'number' && typeof summaryInfo?.estimatedInputTokens === 'number'
             ? `tokens=${summaryInfo.rawEstimatedInputTokens}->${summaryInfo.estimatedInputTokens}`
             : '',
@@ -275,6 +291,7 @@ export function prepareTwinTailClientBody(
         ].filter(Boolean);
         diagnostic('prepared', typeof summaryInfo?.tierReason === 'string' ? summaryInfo.tierReason : undefined, {
           taskKind,
+          toolTransport: storyboardToolTransport,
           detail: detailParts.join(' · '),
           tier: summaryInfo?.tier,
           outputMode: summaryInfo?.outputMode,
