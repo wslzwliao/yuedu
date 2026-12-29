@@ -183,3 +183,17 @@ interface TwinTailHostAdapter {
 ### 15.2 原版源码的初始化时机
 
 原版文件末尾通过 `setTimeout(() => init(), 0)` 自动启动初始化。仅把 userscript 的 content 字符串包装成模块仍会自动执行完整初始化，因此不适合作为 headless 集成方式。若以最小补丁方式改造，应将自动启动行为改为显式宿主模式判断/启动入口，并确保普通 userscript 模式的原有启动行为不被破坏。
+
+
+
+### 16. yuedu provider-level request hook implementation
+
+The development branch now has a provider-level hook boundary in `src/lib/readerRequestAdapter.ts`:
+
+- `registerProviderRequestHook()` registers optional integrations.
+- `prepareProviderRequestBody()` receives the full provider-specific body and context, and isolates hook exceptions so an optional integration cannot prevent a request from being sent.
+- Context includes protocol, model, final target URL, retry attempt, task kind, stream flag and caller; optional ReaderHostContext fields are defined but are not yet populated by the server.
+- `server.ts` calls this hook after `buildProviderRequest()` and before `safeFetch()`, sending the returned body. This is the correct request-level seam for the original TwinTail `prepareRequest(rawPayload, targetUrl, requestMeta)` API.
+- A fixture script covers mutation, preservation, context propagation, exception isolation and unregister behavior. It has been added but not executed in this environment.
+
+No TwinTail runtime handler is registered yet, so this change only establishes the adapter boundary and should not alter current request behavior.
