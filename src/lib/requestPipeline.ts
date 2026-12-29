@@ -17,10 +17,44 @@ const REFUSAL_PATTERNS = [
   /\b(?:i cannot|i can't|i am unable to|i'm unable to)\b.{0,100}\b(?:generate|create|provide|assist|fulfill|comply|process|write)\b/i,
   /\b(?:cannot fulfill this request|violates? (?:my|our) (?:content|safety) polic)/i,
 ];
+function getPipelineMessageText(message: PipelineMessage): string {
+  const parts: string[] = [];
+  const add = (value: unknown) => {
+    if (typeof value === 'string') parts.push(value);
+    else if (Array.isArray(value)) {
+      for (const item of value) {
+        if (!item || typeof item !== 'object') continue;
+        const part = item as Record<string, unknown>;
+        if (typeof part.text === 'string') parts.push(part.text);
+        else if (typeof part.content === 'string') parts.push(part.content);
+      }
+    }
+  };
+  add(message.content);
+  const collectCall = (value: unknown) => {
+    if (!value || typeof value !== 'object') return;
+    const call = value as Record<string, unknown>;
+    if (typeof call.name === 'string') parts.push(call.name);
+    if (typeof call.arguments === 'string') parts.push(call.arguments);
+    if (call.function && typeof call.function === 'object') collectCall(call.function);
+  };
+  if (Array.isArray(message.tool_calls)) message.tool_calls.forEach(collectCall);
+  collectCall(message.function_call);
+  return parts.join('\n');
+}
+
+/** Classify the purpose of a model call without depending on one preset's exact wording. */
 export function classifyReaderTask(messages: PipelineMessage[]): ReaderTaskKind {
-  const text = messages.map(m => typeof m.content === 'string' ? m.content : '').join('\n').toLowerCase();
-  if (/角色档案|提取.*角色|characters\s*["']?\s*:/.test(text)) return 'character-extraction';
-  if (/绘图提示词|danbooru|positive_prompt|char_captions/.test(text)) return 'illustration-prompt';
+  const text = messages.map(getPipelineMessageText).join('\n').toLowerCase();
+  if (/角色档案|提取.{0,12}角色|characters\s*["']?\s*:|外貌 tag 转换器/.test(text)) {
+    return 'character-extraction';
+  }
+  const explicitIllustrationTask =
+    /绘图提示词|danbooru|positive_prompt|char_captions|\[companion illustration metadata mode|你是严谨的剧情画面规划与生图提示词编写员|你是严谨的漫画分镜师与生图提示词编写员|输出配套的视觉分镜与生图 json/.test(text);
+  const chatu8TemplateTask =
+    /<images>|image###/.test(text) &&
+    /(regex:|输出模板|格式要求|禁止输出|绘图tag|绘图指令|剧情原文)/.test(text);
+  if (explicitIllustrationTask || chatu8TemplateTask) return 'illustration-prompt';
   if (/章节正文|续写|继续写|正文生成/.test(text)) return 'chapter-generation';
   if (/分析|总结|摘要|提纲/.test(text)) return 'text-analysis';
   return 'unknown';
