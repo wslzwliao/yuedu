@@ -26,6 +26,7 @@
 - TwinTail 角色变更统一应用服务已完成：matched 必须逐条确认；ambiguous 必须明确选择候选；new 必须勾选明确新建；再次校验目标属于全局或当前书籍；连续性记忆锁定时拒绝应用。
 - 角色字段映射已统一：CharacterCard 更新别名/外貌标签/备注；CharacterMemory 更新性别/外观/性格/经历/状态。已有角色保留原 canonical name，并把模型给出的不同名称补为别名。
 - 角色卡、连续性记忆和同一 storyboard batch 全部图片上的 undo token 通过同一个 IndexedDB readwrite transaction 原子保存；一组分镜只应用一次，任意同组图片详情都能撤销。撤销同时恢复角色卡和记忆/删除本次新建记录。若应用后角色又被编辑，撤销会拒绝覆盖后续修改。
+- TwinTail 分镜响应明确绕过通用 `parseCharacterUpdatesFromRaw` 自动角色同步路径；`changes.characters[]` 只保留审核预览和用户确认应用，不会在分镜规划阶段自动写角色卡或连续性记忆。
 - ImageLightbox 已加入逐条勾选、ambiguous 下拉选择、new 显式创建、锁定说明、应用按钮和撤销按钮；读取锁定状态完成前禁止应用，读取失败时明确提示；App 是唯一协调持久化的入口。
 - TwinTail 角色资料保存会在 IndexedDB readwrite transaction 内核验当前角色卡和连续性记忆是否仍等于审核时快照，并再次检查锁定状态；并发编辑/锁定会中止事务，不覆盖新数据。
 - 删除最后一张承载 undo token 的分镜，或批量删除整组已应用分镜前，会提示撤销入口将被删除，角色资料不会自动回滚。
@@ -43,10 +44,10 @@
 ## 当前 Git 状态
 - 仓库：`wslzwliao/yuedu`
 - 工作分支：`feature/twintail-reader-adapter`
-- 工作分支：<https://github.com/wslzwliao/yuedu/tree/feature/twintail-reader-adapter>（最近一次已验证代码提交：`03a5bf63f4e10c15f8861c2bac4021cd56b06b82`；最新删除保护提交 CI 待确认）
+- 工作分支：<https://github.com/wslzwliao/yuedu/tree/feature/twintail-reader-adapter>（最新代码提交：`fa8cda018cbb0c6c3d2434930997ab1a1d05d373`；最新 CI 运行中）
 - PR #7：<https://github.com/wslzwliao/yuedu/pull/7>，保持 Draft/open；未合并。
 - PR base 曾落后 main；同步前需重新比较并谨慎处理 diverged 状态。未经用户明确授权，不合并 PR、不修改 main。
-- 角色事务、并发锁定/编辑保护及锁定状态加载 UI CI：<https://github.com/wslzwliao/yuedu/actions/runs/52564707277>（success；TypeScript、Reader adapter tests、生产构建通过）。删除最后撤销入口的确认保护已提交，等待最新 CI。
+- 角色事务、并发锁定/编辑保护及锁定状态加载 UI CI：<https://github.com/wslzwliao/yuedu/actions/runs/52564707277>（success；TypeScript、Reader adapter tests、生产构建通过）。删除最后撤销入口的确认保护 CI：<https://github.com/wslzwliao/yuedu/actions/runs/52564982015>（success）。TwinTail 绕过通用自动角色同步的最新提交 CI：<https://github.com/wslzwliao/yuedu/actions/runs/52565084629>（运行中）。
 - 用户本机未启动项目；本地真实模型/生图服务联调尚未完成。
 
 ## 重要约束
