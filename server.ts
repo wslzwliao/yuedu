@@ -11,7 +11,6 @@ import os from 'os';
 import path from 'path';
 import { extractProviderResponse } from './src/lib/requestPipeline.ts';
 import { buildProviderRequest, type ProviderProtocol } from './src/lib/providerProtocols.ts';
-import { recoverReaderOutput } from './src/lib/responseRecovery.ts';
 import { prepareReaderRequest, finalizeReaderResponse } from './src/lib/readerRequestAdapter.ts';
 import { fileURLToPath } from 'url';
 
@@ -1322,12 +1321,14 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
 
     for (let attempt = 0; attempt <= MAX_EMPTY_RETRIES; attempt += 1) {
       lastAttempts = attempt + 1;
-      const attemptPreparation = prepareReaderRequest(safeMessages, {
-        protocol: providerProtocol,
-        model: logModel,
-        attempt,
-      });
-      requestMessages = attemptPreparation.messages;
+      if (attempt > 0) {
+        const attemptPreparation = prepareReaderRequest(safeMessages, {
+          protocol: providerProtocol,
+          model: logModel,
+          attempt,
+        });
+        requestMessages = attemptPreparation.messages;
+      }
 
       const attemptMaxTokens =
         attempt === 0
