@@ -46,12 +46,14 @@ function getPipelineMessageText(message: PipelineMessage): string {
 /** Classify the purpose of a model call without depending on one preset's exact wording. */
 export function classifyReaderTask(messages: PipelineMessage[]): ReaderTaskKind {
   const text = messages.map(getPipelineMessageText).join('\n').toLowerCase();
-  if (/角色档案|提取.{0,12}角色|characters\s*["']?\s*:|外貌 tag 转换器/.test(text)) {
-    return 'character-extraction';
-  }
+  // Illustration/storyboard intent takes precedence over role-card references inside
+  // an illustration preset; otherwise TwinTail can be misclassified as extraction.
   const explicitIllustrationTask =
     /绘图提示词|danbooru|positive_prompt|char_captions|\[companion illustration metadata mode|你是严谨的剧情画面规划与生图提示词编写员|你是严谨的漫画分镜师与生图提示词编写员|输出配套的视觉分镜与生图 json/.test(text);
   if (explicitIllustrationTask) return 'illustration-prompt';
+  if (/角色档案|提取.{0,12}角色|characters\s*["']?\s*:|外貌 tag 转换器/.test(text)) {
+    return 'character-extraction';
+  }
   if (/章节正文|续写|继续写|正文生成/.test(text)) return 'chapter-generation';
   if (/分析|总结|摘要|提纲/.test(text)) return 'text-analysis';
   return 'unknown';
