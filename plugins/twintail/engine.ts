@@ -58,12 +58,12 @@ function closeJson(input: string): string {
   if (!quoted && stack.length === 0) return input;
   let candidate = text;
   if (quoted) candidate += '"';
-  candidate = candidate.replace(/,\\s*$/, "") + stack.reverse().join("");
+  candidate = candidate.replace(/,\s*$/, "") + stack.reverse().join("");
   try { JSON.parse(candidate); return candidate; } catch { return input; }
 }
 export function processWithTwintail(input: ProcessInput, config: TwintailConfig): ProcessOutput {
   if (input.stage === "before-request") {
-    const messages = Array.isArray(input.messages) ? input.messages.slice(-config.maxInputMessages) : [];
+    const messages = Array.isArray(input.messages) ? input.messages : [];
     return { ok:true, stage:input.stage, messages, changed:messages.length !== (input.messages?.length ?? 0),
       changes:messages.length !== (input.messages?.length ?? 0) ? ["message-window-limited"] : [] };
   }
