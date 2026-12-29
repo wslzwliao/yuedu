@@ -139,13 +139,24 @@ const baiBaiFields = parseTwinTailStoryboardOutput(JSON.stringify({
     nl: 'warm afternoon light through the window',
     negative: 'blurry',
     aspect: 'landscape',
-    characters: [{ name: 'Lina', caption: '1girl, long hair' }],
+    char_captions: [{ name: 'Lina', caption: '1girl, long hair', nl: 'soft window light', center: { x: 0.28, y: 0.62 } }],
   }],
   changes: { characters: [{ name: 'Lina', status: 'at home' }] },
 }));
 assert.equal(baiBaiFields?.frames[0].positive, '1girl, long hair, sitting, warm afternoon light through the window');
-assert.equal(parseLlmPromptOutput(JSON.stringify(baiBaiFields?.frames[0].raw)).charCaptions?.[0]?.name, 'Lina');
-assert.equal(parseLlmPromptOutput(JSON.stringify(baiBaiFields?.frames[0].raw)).aspect, 'landscape');
+const parsedBaiBaiFrame = parseLlmPromptOutput(JSON.stringify(baiBaiFields?.frames[0].raw));
+assert.equal(parsedBaiBaiFrame.charCaptions?.[0]?.name, 'Lina');
+assert.deepEqual(parsedBaiBaiFrame.charCaptions?.[0]?.center, { x: 0.28, y: 0.62 });
+assert.equal(parsedBaiBaiFrame.aspect, 'landscape');
+const tagsOnlyStoryboard = parseTwinTailStoryboardOutput(JSON.stringify({ images: [{
+  position: 'P5', positive_prompt: '1girl, sitting', nl: 'warm light', aspect: 'portrait',
+  negative_prompt: 'blurry', char_captions: [{ name: 'Lina', caption: 'long hair', nl: 'gentle expression', center: { x: 0.4, y: 0.7 } }],
+}] }), false);
+assert.equal(tagsOnlyStoryboard?.frames[0].positive, '1girl, sitting');
+const tagsOnlyFrame = parseLlmPromptOutput(JSON.stringify(tagsOnlyStoryboard?.frames[0].raw), undefined, false);
+assert.equal(tagsOnlyFrame.charCaptions?.[0]?.caption, 'long hair');
+assert.deepEqual(tagsOnlyFrame.charCaptions?.[0]?.center, { x: 0.4, y: 0.7 });
+assert.equal(tagsOnlyFrame.aspect, 'portrait');
 assert.equal(parseTwinTailStoryboardOutput('not json'), null);
 const thinkingWrapped = parseTwinTailStoryboardOutput('<thinking>check</thinking>\n' + JSON.stringify({
   images: [{ position: 'P1', positive_prompt: 'one frame' }, { position: 'P2', positive_prompt: 'second frame' }],
