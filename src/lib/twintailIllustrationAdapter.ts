@@ -93,3 +93,109 @@ export const twinTailIllustrationRequestHook: ReaderRequestHook = {
     return [{ role: 'system', content: instruction }, ...messages];
   },
 };
+
+
+export interface TwinTailStoryboardFrame {
+  /** Original frame/page identifier (for example P1). */
+  position?: string;
+  positive: string;
+  negative: string;
+  caption?: string;
+  index?: number;
+  raw: Record<string, unknown>;
+}
+
+export interface TwinTailStoryboardResult {
+  frames: TwinTailStoryboardFrame[];
+  changes: unknown;
+  thinking?: string;
+}
+
+/**
+ * Parse BaiBai-Image's multi-frame envelope without forcing it through
+ * parseLlmPromptOutput (which intentionally models one yuedu queue task).
+ * Unknown fields are preserved on each frame so later adapters can map
+ * version-specific metadata without losing information.
+ */
+export function parseTwinTailStoryboardOutput(raw: string): TwinTailStoryboardResult | null {
+  let text = raw.trim();
+  if (!text) return null;
+
+  const thinkingMatch = text.match(/<thinking>([\\s\\S]*?)<\\/thinking>/i);
+  const thinking = thinkingMatch?.[1]?.trim() || undefined;
+  text = text.replace(/<thinking>[\\s\\S]*?<\\/thinking>/gi, '').trim();
+  const fenceMatch = text.match(/```(?:json)?\\s*([\\s\\S]*?)\\s*```/i);
+  if (fenceMatch) text = fenceMatch[1].trim();
+
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+
+  let parsed: Record<string, unknown>;
+  try {
+    const value: unknown = JSON.parse(text.slice(start, end + 1));
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    parsed = value as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+
+  const toRecords = (value: unknown): Record<string, unknown>[] => {
+    if (Array.isArray(value)) {
+      return value.filter((item): item is Record<string, unknown> =>
+        Boolean(item) && typeof item === 'object' && !Array.isArray(item)
+      );
+    }
+    if (value && typeof value === 'object') {
+      return Object.entries(value as Record<string, unknown>).map(([key, item]) => {
+        if (item && typeof item === 'object' && !Array.isArray(item)) {
+          return { position: key, ...(item as Record<string, unknown>) };
+        }
+        return { position: key, prompt: item };
+      });
+    }
+    return [];
+  };
+
+  const candidates = toRecords(parsed.images).length > 0
+    ? toRecords(parsed.images)
+    : toRecords(parsed.pages);
+  const frames = candidates.map((item, arrayIndex): TwinTailStoryboardFrame | null => {
+    const prompts = item.prompts && typeof item.prompts === 'object'
+      ? item.prompts as Record<string, unknown>
+      : {};
+    const positiveValue =
+      item.positive_prompt ?? item.positive ?? item.prompt ?? item.tag ??
+      item.danbooru ?? prompts.positive_prompt ?? prompts.positive ?? prompts.prompt ??
+      item.nl ?? prompts.nl;
+    const negativeValue =
+      item.negative_prompt ?? item.negative ?? item.uc ??
+      prompts.negative_prompt ?? prompts.negative ?? prompts.uc;
+    const positive = typeof positiveValue === 'string' ? positiveValue.trim() : '';
+    if (!positive) return null;
+
+    const positionValue = item.position ?? item.page ?? item.id ?? item.paragraph;
+    const rawIndex = typeof item.index === 'number' ? item.index : Number(item.index);
+    const index = Number.isFinite(rawIndex) && rawIndex >= 0 ? Math.floor(rawIndex) : arrayIndex;
+    const captionValue = item.caption ?? item.title ?? item.description;
+    return {
+      ...(typeof positionValue === 'string' || typeof positionValue === 'number'
+        ? { position: String(positionValue) }
+        : {}),
+      positive,
+      negative: typeof negativeValue === 'string' ? negativeValue.trim() : '',
+      ...(typeof captionValue === 'string' && captionValue.trim()
+        ? { caption: captionValue.trim() }
+        : {}),
+      index,
+      raw: item,
+    };
+  }).filter((frame): frame is TwinTailStoryboardFrame => frame !== null);
+
+  if (frames.length === 0) return null;
+  return {
+    frames,
+    changes: parsed.changes,
+    ...(thinking ? { thinking } : {}),
+  };
+}
