@@ -581,7 +581,7 @@ export function ImageLightbox({
               </div>
               <div>
                 <span className="text-[var(--text-muted)] block">提示词模式</span>
-                <span>{recipe.promptMode === 'tags' ? 'Danbooru 标签' : '自然语言'}</span>
+                <span>{recipe.promptMode === 'tags' ? '仅 Tag' : 'Tag + 自然语言'}</span>
               </div>
             </div>
           </div>

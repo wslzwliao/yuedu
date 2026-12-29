@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  DEFAULT_PRESETS,
   DEFAULT_STRIP_TAGS,
   IMAGE_MODEL_PRESETS,
   isNaturalLanguageModel,
@@ -710,18 +711,22 @@ export function ConfigView(props: ConfigViewProps) {
                 )}
               </div>
 
-              <label className="block">
-                <span className="text-xs text-[var(--text-muted)] block mb-1">默认提示词模式</span>
-                <select
-                  value={openaiConfig.promptMode}
+              <label className="flex items-center justify-between gap-3 h-11 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] cursor-pointer">
+                <div className="min-w-0">
+                  <span className="text-xs text-[var(--text-primary)] font-medium block truncate">启用自然语言补充</span>
+                  <span className="text-[11px] text-[var(--text-muted)] block truncate">关闭为仅 Tag；开启为 Tag + 自然语言</span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={openaiConfig.promptMode === 'natural'}
                   onChange={(e) =>
-                    onSetOpenaiConfig({ ...openaiConfig, promptMode: e.target.value as PromptMode })
+                    onSetOpenaiConfig({
+                      ...openaiConfig,
+                      promptMode: e.target.checked ? 'natural' : 'tags',
+                    })
                   }
-                  className="w-full h-11 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
-                >
-                  <option value="tags">Danbooru 标签模式</option>
-                  <option value="natural">自然语言描述模式</option>
-                </select>
+                  className="w-4 h-4 accent-[var(--accent)] shrink-0"
+                />
               </label>
 
               <label className="block">
@@ -1210,6 +1215,21 @@ export function ConfigView(props: ConfigViewProps) {
                 <Plus className="w-3.5 h-3.5" />
                 <span>新建</span>
               </button>
+              {activePreset && DEFAULT_PRESETS.some((p) => p.id === activePreset.id) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const fresh = DEFAULT_PRESETS.find((p) => p.id === activePreset.id);
+                    if (!fresh) return;
+                    onSetPresets(presets.map((p) => (p.id === activePreset.id ? fresh : p)));
+                  }}
+                  title="将当前内置预设重置为最新版默认结构（包含生图规范与思维链拆分）"
+                  className="h-10 px-3 rounded-lg border border-[var(--border-hairline)] text-xs font-medium flex items-center gap-1"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>重置默认</span>
+                </button>
+              )}
               {activePreset && (
                 <button
                   type="button"
@@ -1306,9 +1326,9 @@ export function ConfigView(props: ConfigViewProps) {
                 当前预设启用的 <span className="font-mono-tabular text-[var(--text-secondary)]">system</span> 及通用{' '}
                 <span className="font-mono-tabular text-[var(--text-secondary)]">user/assistant</span> 条目会同步应用于<strong>手动选段生图、每章自动生图与翻页预生成</strong>；导入支持<strong>本应用预设 JSON</strong> 与<strong>酒馆（SillyTavern）预设 JSON（可逐条勾选）</strong>。可用变量：
                 <span className="font-mono-tabular text-[var(--text-secondary)]">
-                  {' {{selection}}'} 选中/窗口正文 · {'{{context}}'} 前后文 · {'{{characters}}'} 匹配角色卡 · {'{{style}}'} 画风方案 · {'{{mode}}'} 提示词模式
+                  {' {{selection}}'} 选中/窗口正文 · {'{{context}}'} 前后文 · {'{{characters}}'} 匹配角色卡 · {'{{chapter_cast}}'} 本章已出现角色（隐藏参考） · {'{{style}}'} 画风方案 · {'{{mode}}'} 提示词模式
                 </span>
-                （支持 <span className="font-mono-tabular text-[var(--text-secondary)]">{'{{#nl}}...{{/nl}}'}</span> / <span className="font-mono-tabular text-[var(--text-secondary)]">{'{{^nl}}...{{/nl}}'}</span> 按自然语言/Tag 模式切换）
+                （支持 <span className="font-mono-tabular text-[var(--text-secondary)]">{'{{#nl}}...{{/nl}}'}</span> / <span className="font-mono-tabular text-[var(--text-secondary)]">{'{{^nl}}...{{/nl}}'}</span> 按是否启用自然语言切换）
               </p>
 
               {(() => {
@@ -1382,8 +1402,8 @@ export function ConfigView(props: ConfigViewProps) {
                           className="h-9 px-2 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
                         >
                           <option value="all">全部模式</option>
-                          <option value="tags">仅 Tag 模式</option>
-                          <option value="natural">仅自然语言</option>
+                          <option value="tags">仅关闭自然语言时（纯 Tag）</option>
+                          <option value="natural">仅启用自然语言时（Tag+NL）</option>
                         </select>
                         <div className="flex items-center gap-0.5 shrink-0">
                           <button
@@ -1708,21 +1728,21 @@ export function ConfigView(props: ConfigViewProps) {
                     </div>
 
                     <div className="grid grid-cols-2 gap-3">
-                      <label className="block">
-                        <span className="text-xs text-[var(--text-muted)] block mb-1">适配提示词风格</span>
-                        <select
-                          value={
-                            scheme.preferredPromptMode ||
-                            (isNaturalLanguageModel(scheme.model) ? 'natural' : 'tags')
+                      <label className="flex items-center justify-between gap-2 h-10 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] cursor-pointer">
+                        <span className="text-xs text-[var(--text-secondary)] truncate">启用自然语言（Tag+NL）</span>
+                        <input
+                          type="checkbox"
+                          checked={
+                            (scheme.preferredPromptMode ||
+                              (isNaturalLanguageModel(scheme.model) ? 'natural' : 'tags')) === 'natural'
                           }
                           onChange={(e) =>
-                            updateScheme({ preferredPromptMode: e.target.value as PromptMode })
+                            updateScheme({
+                              preferredPromptMode: (e.target.checked ? 'natural' : 'tags') as PromptMode,
+                            })
                           }
-                          className="w-full h-10 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
-                        >
-                          <option value="tags">Tag 标签（NAI 4.5 / V3）</option>
-                          <option value="natural">自然语言（NAI 5 推荐）</option>
-                        </select>
+                          className="w-4 h-4 accent-[var(--accent)] shrink-0"
+                        />
                       </label>
 
                       <label className="block">

@@ -332,6 +332,43 @@ export async function hydrateDatabase(): Promise<HydratedState> {
     await db.put('kv', true, 'builtInPresetsV3Seeded');
   }
 
+  const presetsV4Seeded = await db.get('kv', 'builtInPresetsV4Seeded');
+  if (!presetsV4Seeded && Array.isArray(mergedPresets) && mergedPresets.length > 0) {
+    const defaultById = new Map(DEFAULT_PRESETS.map((p) => [p.id, p]));
+    let changed = false;
+    const oldBuiltInIds = new Set([
+      'blk-sys-role', 'blk-spec-tags', 'blk-spec-natural', 'blk-cot', 'blk-context', 'blk-output',
+      'blk-dir-role', 'blk-dir-checklist', 'blk-dir-mode-tags', 'blk-dir-mode-natural', 'blk-dir-context', 'blk-dir-output',
+      'blk-ten-role', 'blk-ten-checklist', 'blk-ten-mode-tags', 'blk-ten-mode-natural', 'blk-ten-context', 'blk-ten-output',
+      'blk-sb-identity', 'blk-sb-confirm', 'blk-sb-prefill', 'blk-sb-adult', 'blk-sb-sys-role', 'blk-sb-spec-tags', 'blk-sb-spec-natural', 'blk-sb-cot', 'blk-sb-context', 'blk-sb-output',
+    ]);
+    mergedPresets = mergedPresets.map((preset) => {
+      const replacement = defaultById.get(preset.id);
+      if (!replacement) return preset;
+      const alreadyHasV4Spec = preset.blocks.some((b) =>
+        ['blk-spec-v45', 'blk-dir-spec', 'blk-ten-spec', 'blk-sb-spec'].includes(b.id)
+      );
+      if (alreadyHasV4Spec) return preset;
+      const onlyOldBuiltInBlocks =
+        preset.blocks.length > 0 && preset.blocks.every((b) => oldBuiltInIds.has(b.id));
+      if (!onlyOldBuiltInBlocks) return preset;
+      changed = true;
+      return replacement;
+    });
+    const existingIds = new Set(mergedPresets.map((p) => p.id));
+    const additions = DEFAULT_PRESETS.filter((p) => !existingIds.has(p.id));
+    if (additions.length > 0) {
+      mergedPresets = [...mergedPresets, ...additions];
+      changed = true;
+    }
+    if (changed) {
+      await db.put('kv', mergedPresets, 'presets');
+    }
+    await db.put('kv', true, 'builtInPresetsV4Seeded');
+  } else if (!presetsV4Seeded) {
+    await db.put('kv', true, 'builtInPresetsV4Seeded');
+  }
+
   return {
     books: sortedBooks,
     illustrations: sortedIllustrations,

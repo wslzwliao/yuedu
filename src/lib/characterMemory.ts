@@ -90,3 +90,40 @@ export function renderCharacterMemoryContext(records:CharacterMemoryRecord[]):st
     r.history?'经历：'+r.history:'',r.status?'当前状态：'+r.status:'',
   ].filter(Boolean).join('\n')).join('\n\n');
 }
+
+export function getChapterCastRecords(
+  records: CharacterMemoryRecord[],
+  chapterIndex: number,
+  limit = 24
+): CharacterMemoryRecord[] {
+  if (!Number.isFinite(chapterIndex)) return [];
+  return records
+    .filter(
+      (r) =>
+        r.lastSeenChapter === chapterIndex ||
+        r.revisions.some((rev) => rev.chapterIndex === chapterIndex)
+    )
+    .sort((a, b) => b.lastSeenAt - a.lastSeenAt)
+    .slice(0, Math.max(1, Math.min(60, limit)));
+}
+
+/**
+ * 仅给 AI 使用的隐藏「本章已出现角色」线索（不写入正文，不在阅读器显示）。
+ * 严禁作为必须入画名单，只用于代词/称呼指代核对与防重复建卡。
+ */
+export function formatChapterCastHint(
+  records: CharacterMemoryRecord[],
+  chapterIndex: number,
+  limit = 24
+): string {
+  const list = getChapterCastRecords(records, chapterIndex, limit);
+  if (list.length === 0) return '';
+  const items = list.map((r) =>
+    r.aliases.length > 0 ? `${r.name}（别名：${r.aliases.slice(0, 4).join('/')}）` : r.name
+  );
+  return [
+    '【本章已出现角色（隐藏参考｜仅用于识别代词/称呼指代与防重复建卡；未在目标正文出场严禁画入）】',
+    items.join('、'),
+  ].join('\n');
+}
+

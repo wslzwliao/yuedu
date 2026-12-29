@@ -301,7 +301,9 @@ export const localAiPlugin: LocalAiPlugin = {
       '不得把上下文中其他时间发生的动作、服饰或环境拼接到当前画面；不得编造正文没有依据的可见事实。',
       '提取画面主体、人物数量、动作、表情、服饰、环境、光线和镜头构图。',
       '输出简洁、具体、适合图像生成模型的英文正向提示词，不输出质量词、负面提示词或解释。',
-      request.promptMode === 'tags' ? '优先使用清晰的英文标签与短语。' : '使用自然流畅、连贯的英文画面描述。',
+      request.promptMode === 'tags'
+        ? '仅使用清晰的英文 Danbooru 标签（逗号分隔），不要输出自然语言整句。'
+        : '以英文 Danbooru 标签（逗号分隔）为主，并可附加 1-2 句精炼连贯的英文自然语言描述动作、光影与氛围。',
     ].join('\n');
     const disableThinking = settings.disableThinking !== false;
     const isQwenModel = /qwen/i.test(settings.model);

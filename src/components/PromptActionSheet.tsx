@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, Languages, Loader2, Plus, Replace, Sparkles, Trash2, X } from 'lucide-react';
 import {
+  buildCharCaptionsInstruction,
   compilePresetMessages,
   ensureSelectionInMessages,
   joinPromptParts,
-  matchCharactersInText,
   parseLlmPromptOutput,
   resolveDimensions,
   splitFullPrompt,
+  splitMatchedCharacters,
+  STRICT_SCENE_BOUNDARY_INSTRUCTION,
 } from '../lib/promptBuilder';
 import type {
   AspectPreset,
@@ -31,7 +33,11 @@ import {
   type ExtractedCharacterDraft,
 } from '../lib/characterExtractor';
 import { loadCharacterMemory, loadKV, saveCharacterMemory } from '../lib/db';
-import { upsertCharacterMemory } from '../lib/characterMemory';
+import {
+  formatChapterCastHint,
+  upsertCharacterMemory,
+  type CharacterMemoryRecord,
+} from '../lib/characterMemory';
 import { buildDirectRawPrompt } from '../lib/directRawPrompt';
 import { hasChineseChars, translatePromptText, translateRawTextForPrompt } from '../lib/translator';
 import { localAiPlugin, type LocalAiSettings } from '../lib/localAiPlugin';
@@ -137,7 +143,23 @@ export function PromptActionSheet({
   const [readyTargetKey, setReadyTargetKey] = useState<string | null>(null);
   const [llmLoading, setLlmLoading] = useState(false);
   const [error, setError] = useState('');
+  const [memoryRecords, setMemoryRecords] = useState<CharacterMemoryRecord[]>([]);
   const autoExtractKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!target) {
+      setMemoryRecords([]);
+      return;
+    }
+    let alive = true;
+    void loadCharacterMemory().then((store) => {
+      if (!alive) return;
+      setMemoryRecords(store.records.filter((r) => r.bookId === target.book.id));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [target?.book.id, target?.chapter.id]);
 
   const availableCharacters = useMemo(() => {
     if (!target) return [];
@@ -241,12 +263,15 @@ export function PromptActionSheet({
       resolvedCharIds = target.initialCharacterIds;
       setSelectedCharIds(resolvedCharIds);
     } else {
-      const matched = matchCharactersInText(
-        `${nextSelection}\n${contextSnippet}`,
+      const { direct, contextCandidates: ctxCandidates } = splitMatchedCharacters(
+        nextSelection,
+        contextSnippet,
         characters,
         target.book.id
       );
-      resolvedCharIds = matched.map((c) => c.id);
+      const initialMatched =
+        direct.length > 0 ? direct : /[她他]/.test(nextSelection) ? ctxCandidates : [];
+      resolvedCharIds = initialMatched.map((c) => c.id);
       setSelectedCharIds(resolvedCharIds);
     }
     if (target.initialUseDirectRaw && matchedScheme) {
@@ -293,8 +318,20 @@ export function PromptActionSheet({
     [availableCharacters, selectedCharIds]
   );
 
+  const contextCandidateCharacters = useMemo(() => {
+    if (!target || !contextSnippet.trim()) return [];
+    const selectedSet = new Set(selectedCharIds);
+    return splitMatchedCharacters(rawSelection, contextSnippet, characters, target.book.id)
+      .contextCandidates.filter((c) => !selectedSet.has(c.id));
+  }, [target, contextSnippet, rawSelection, characters, selectedCharIds]);
+
   const currentSourceSignature = `${rawSelection.trim()}\n__WISH__\n${userWish.trim()}`;
   const sourceDirty = Boolean(positivePrompt.trim()) && currentSourceSignature !== lastExtractedSignature;
+
+  const chapterCastHint = useMemo(() => {
+    if (!target) return '';
+    return formatChapterCastHint(memoryRecords, target.chapter.index);
+  }, [memoryRecords, target]);
 
   const compiledMessages = useMemo(() => {
     if (!activePreset || !activeScheme || !target) return [];
@@ -305,30 +342,44 @@ export function PromptActionSheet({
         selection: rawSelection,
         context: contextSnippet,
         matchedCharacters: chosenCharacters,
+        contextCandidates: contextCandidateCharacters,
+        chapterCastHint,
         scheme: activeScheme,
       }),
       rawSelection,
-      { contextSnippet, userWish, matchedCharacters: chosenCharacters }
+      {
+        contextSnippet,
+        userWish,
+        matchedCharacters: chosenCharacters,
+        contextCandidates: contextCandidateCharacters,
+        chapterCastHint,
+      }
     );
     const wish = userWish.trim();
-    const syncGuide = buildCharacterSyncInstruction(availableCharacters, promptMode);
+    const charSlotGuide = buildCharCaptionsInstruction(activeScheme.model, promptMode);
+    const syncGuide = buildCharacterSyncInstruction(availableCharacters, promptMode, {
+      priorityIds: [...chosenCharacters, ...contextCandidateCharacters].map((c) => c.id),
+      memoryRecords,
+      chapterIndex: target.chapter.index,
+    });
     return [
       ...base,
       {
         role: 'system' as const,
         content: [
-          '场景提取要求：请直接围绕【目标正文】提炼英文绘图提示词（上下文仅用于确认人称指代与角色外观连续性）。',
+          STRICT_SCENE_BOUNDARY_INSTRUCTION,
           ...(wish
             ? [
                 '【最高优先级画面指令｜用户明确指定】',
                 wish,
               ]
             : []),
+          ...(charSlotGuide ? [charSlotGuide] : []),
           ...(syncGuide ? [syncGuide] : []),
         ].join('\n'),
       },
     ];
-  }, [activePreset, activeScheme, target, promptMode, rawSelection, contextSnippet, chosenCharacters, availableCharacters, userWish]);
+  }, [activePreset, activeScheme, target, promptMode, rawSelection, contextSnippet, chosenCharacters, contextCandidateCharacters, chapterCastHint, availableCharacters, memoryRecords, userWish]);
 
   const enqueueNow = useCallback(
     (
@@ -491,25 +542,47 @@ export function PromptActionSheet({
                   selection: rawSelection,
                   context: contextSnippet,
                   matchedCharacters: chosenCharacters,
+                  contextCandidates: contextCandidateCharacters,
+                  chapterCastHint,
                   scheme: activeScheme,
                 }),
                 rawSelection,
-                { contextSnippet, userWish, matchedCharacters: chosenCharacters }
+                {
+                  contextSnippet,
+                  userWish,
+                  matchedCharacters: chosenCharacters,
+                  contextCandidates: contextCandidateCharacters,
+                  chapterCastHint,
+                }
               ),
               {
                 role: 'system' as const,
                 content: [
-                  '场景提取要求：请直接围绕【目标正文】提炼英文绘图提示词（上下文仅用于确认人称指代与角色外观连续性）。',
+                  STRICT_SCENE_BOUNDARY_INSTRUCTION,
                   ...(userWish.trim() ? [`【最高优先级画面指令｜用户明确指定】\n${userWish.trim()}`] : []),
                   '请直接输出有效的英文绘图提示词或符合要求的 JSON，不要输出拒绝语或多余解释。',
                 ].join('\n'),
               },
             ]
           : undefined;
+        const localCharLines = [
+          ...(chosenCharacters.length > 0
+            ? [
+                '【本段直接出场角色】',
+                ...chosenCharacters.map((c) => (c.note?.trim() ? `${c.name}（${c.note.trim()}）: ${c.appearanceTags}` : `${c.name}: ${c.appearanceTags}`)),
+              ]
+            : []),
+          ...(contextCandidateCharacters.length > 0
+            ? [
+                '【前后文候选角色（仅用于确认代词/称呼，未在本段出场禁止画入）】',
+                ...contextCandidateCharacters.map((c) => (c.note?.trim() ? `${c.name}（${c.note.trim()}）: ${c.appearanceTags}` : `${c.name}: ${c.appearanceTags}`)),
+              ]
+            : []),
+        ].join('\n');
         const localResult = await localAiPlugin.generatePrompt(localAiSettings, {
           selection: rawSelection,
           context: contextSnippet,
-          characters: chosenCharacters.map((c) => `${c.name}: ${c.appearanceTags}`).join('\n'),
+          characters: localCharLines,
           style: activeScheme?.name || '',
           userWish: userWish.trim(),
           promptMode,

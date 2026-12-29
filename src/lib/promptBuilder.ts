@@ -16,13 +16,18 @@ export function isV4PlusModel(model: string): boolean {
   return lower.includes('nai-diffusion-4') || lower.includes('nai-diffusion-5');
 }
 
-export function buildCharCaptionsInstruction(model: string): string {
+export function buildCharCaptionsInstruction(model: string, promptMode: PromptMode = 'tags'): string {
   if (!isV4PlusModel(model)) return '';
+  const useNl = promptMode === 'natural';
   return [
-    '【NovelAI V4/V5 原生多角色独立槽位（可选，推荐用于双人及以上画面）】',
-    '若画面中有多个明确角色，除将场景/人数/景别/光影/互动放在 `positive` 外，还可在 JSON 中额外返回 `charCaptions` 数组（最多 6 人）：',
-    '"charCaptions": [{ "name": "角色原名", "caption": "girl/boy, 外观, 服装, 表情, 视线, 动作（可使用 source#/target#/mutual# 绑定）", "negative": "" }]',
-    '注意：`characters` 仍仅用于同步新角色或永久外貌变化；单人或简单画面可省略 `charCaptions`。',
+    '【NovelAI V4/V5 Base + 原生多角色独立槽位（推荐用于单人精细构图及双人及以上画面）】',
+    '将全局人数/景别/机位焦点/场景/光影/共享动作放在 `positive`' +
+      (useNl ? '（可选将全局英文自然语言句子写入 `nl` 或自然衔接在 `positive` 末尾）' : '（当前关闭自然语言，不要输出任何 `nl` 字段）') +
+      '，并将画面内每个完整可见个体（从左到右、从上到下）放入 `charCaptions` 数组（最多 6 人）：',
+    useNl
+      ? '"charCaptions": [{ "name": "角色原名", "caption": "girl/boy, 外观, 服装状态, 表情, 视线, 姿势动作, 相对位置（仅当双方都在 charCaptions 时使用 source#/target#/mutual#）", "nl": "简短精炼的英文自然语言，描述该角色当前可见外观、服饰层次、光影、神态与精确动作", "negative": "" }]'
+      : '"charCaptions": [{ "name": "角色原名", "caption": "girl/boy, 外观, 服装状态, 表情, 视线, 姿势动作, 相对位置（仅当双方都在 charCaptions 时使用 source#/target#/mutual#）", "negative": "" }]',
+    '注意：Base 不写单个角色的固定外貌/服装/个人动作；`characters` 仅用于同步新角色或永久外貌变化（不含瞬态动作/表情）。',
   ].join('\n');
 }
 
@@ -104,16 +109,67 @@ export interface CompiledMessage {
   content: string;
 }
 
+const GENERIC_CHARACTER_ALIASES = new Set([
+  '公主', '皇子', '殿下', '王爷', '师姐', '师妹', '师兄', '师弟', '师傅', '师父', '师尊',
+  '宗主', '掌门', '长老', '小姐', '姑娘', '少爷', '公子', '夫人', '妻子', '丈夫', '女孩',
+  '少女', '女人', '男孩', '少年', '男人', '丫头', '小丫头', '大人', '前辈', '晚辈', '兄台',
+  '道友', '朋友', '兄弟', '姐姐', '妹妹', '哥哥', '弟弟', '母亲', '父亲', '爷爷', '奶奶',
+  '主人', '仆人', '侍女', '护卫', '陛下', '皇后', '妃子', '太后', '太子', '世子', '阁下',
+  '仙子', '圣女', '妖女', '魔女', '娘子', '相公', '夫君', '老婆', '老公', '女友', '男友',
+  '她', '他', '它', '自己', '对方', '那人', '此人', '女子', '男子',
+]);
+
+export function isGenericCharacterAlias(term: string): boolean {
+  const clean = term.trim();
+  if (!clean || clean.length <= 1) return true;
+  return GENERIC_CHARACTER_ALIASES.has(clean);
+}
+
+export const STRICT_SCENE_BOUNDARY_INSTRUCTION = [
+  '【严格出图范围｜优先级最高】',
+  '1. 主画面唯一来源：本张图的镜头、地点、时间光线、人物站位、动作、表情、道具，只能取自【目标正文】。',
+  '2. 辅助信息唯一用途：【前后文语境】、【前后文候选角色】与【本章已出现角色（隐藏参考）】仅限两项用途——① 判断【目标正文】里的代词或称呼（如「她」「他」「公主」「那位」）具体指哪位角色并防重复建卡；② 补全【目标正文】未明说、但在物理上仍延续的基础状态（当前穿着的服饰、所在房间/屋外天色、手里正拿着的物品）。',
+  '3. 严禁入画的内容：',
+  '   - 禁止把前后文里发生过的其他动作、其他事件、其他场景，或未在【目标正文】出场的候选角色/本章名单角色画进画面；',
+  '   - 禁止把引号对白中提到的往事、回忆、第三方人物（如长辈、敌人、他人）画进画面，也不要画对话框或文字气泡；',
+  '   - 忽略心理活动、推测、评价和比喻喻体（如「觉得……」「像蚂蚁一样」），只保留当下真实可见的视觉要素。',
+  '4. 先自检再输出：先确认【目标正文】实际出场的角色名单与唯一可见动作，再输出英文绘图提示词；只给实际出场角色注入对应外观特征。',
+].join('\n');
+
+function formatCharacterLine(c: CharacterCard): string {
+  const note = c.note?.trim();
+  return note ? `- ${c.name}（${note}）：${c.appearanceTags}` : `- ${c.name}：${c.appearanceTags}`;
+}
+
 export function matchCharactersInText(
   text: string,
   characters: CharacterCard[],
   bookId: string
 ): CharacterCard[] {
+  if (!text) return [];
   return characters.filter((char) => {
     if (char.bookId && char.bookId !== bookId) return false;
-    const keys = [char.name, ...char.aliases].map((k) => k.trim()).filter(Boolean);
+    const primary = char.name.trim();
+    const safeAliases = char.aliases
+      .map((k) => k.trim())
+      .filter((k) => k && !isGenericCharacterAlias(k));
+    const keys = [primary, ...safeAliases].filter(Boolean);
     return keys.some((k) => text.includes(k));
   });
+}
+
+export function splitMatchedCharacters(
+  selection: string,
+  context: string,
+  characters: CharacterCard[],
+  bookId: string
+): { direct: CharacterCard[]; contextCandidates: CharacterCard[] } {
+  const direct = matchCharactersInText(selection, characters, bookId);
+  const directIds = new Set(direct.map((c) => c.id));
+  const contextCandidates = context
+    ? matchCharactersInText(context, characters, bookId).filter((c) => !directIds.has(c.id))
+    : [];
+  return { direct, contextCandidates };
 }
 
 function renderPresetTemplate(
@@ -137,15 +193,41 @@ export function compilePresetMessages(params: {
   selection: string;
   context: string;
   matchedCharacters: CharacterCard[];
+  contextCandidates?: CharacterCard[];
+  chapterCastHint?: string;
   scheme: ImageScheme;
 }): CompiledMessage[] {
-  const { preset, promptMode, selection, context, matchedCharacters, scheme } = params;
+  const {
+    preset,
+    promptMode,
+    selection,
+    context,
+    matchedCharacters,
+    contextCandidates = [],
+    chapterCastHint = '',
+    scheme,
+  } = params;
 
+  const sections: string[] = [];
+  if (matchedCharacters.length > 0) {
+    sections.push(
+      `【本段直接出现的角色（优先入画）】\n${matchedCharacters.map(formatCharacterLine).join('\n')}`
+    );
+  }
+  if (contextCandidates.length > 0) {
+    sections.push(
+      `【前后文候选角色（仅用于识别代词/称呼指代；未在目标正文出场禁止画入）】\n${contextCandidates.map(formatCharacterLine).join('\n')}`
+    );
+  }
+  const hasChapterCastVar = preset.blocks.some(
+    (b) => b.enabled && /\{\{\s*chapter_cast\s*\}\}/.test(b.content)
+  );
+  if (chapterCastHint && !hasChapterCastVar) {
+    sections.push(chapterCastHint);
+  }
   const charactersText =
-    matchedCharacters.length > 0
-      ? matchedCharacters
-          .map((c) => `- ${c.name}：${c.appearanceTags}`)
-          .join('\n')
+    sections.length > 0
+      ? sections.join('\n\n')
       : '（本段未匹配到固定角色卡，请根据正文描写提取）';
 
   const styleHint = scheme.name || '';
@@ -154,8 +236,9 @@ export function compilePresetMessages(params: {
     selection,
     context: context || '（无额外上下文）',
     characters: charactersText,
+    chapter_cast: chapterCastHint || '（本章暂无已记录角色）',
     style: styleHint || '无固定画风词',
-    mode: promptMode === 'tags' ? 'Danbooru 标签模式' : '自然语言描述模式',
+    mode: promptMode === 'tags' ? '仅 Tag 模式（关闭自然语言）' : 'Tag + 自然语言模式（已启用自然语言）',
   };
 
   return orderPresetBlocks(preset)
@@ -248,16 +331,18 @@ export function parseLlmPromptOutput(
         positive_prompt?: unknown;
         prompt?: unknown;
         tag?: unknown;
+        nl?: unknown;
         negative?: unknown;
         negative_prompt?: unknown;
         aspect?: unknown;
+        size?: unknown;
         index?: unknown;
         paragraphIndex?: unknown;
         charCaptions?: unknown;
         char_captions?: unknown;
         characters?: unknown;
       };
-      const positive =
+      const basePositive =
         typeof parsed.positive === 'string'
           ? parsed.positive.trim()
           : typeof parsed.positive_prompt === 'string'
@@ -267,13 +352,23 @@ export function parseLlmPromptOutput(
               : typeof parsed.tag === 'string'
                 ? parsed.tag.trim()
                 : '';
+      const baseNl = typeof parsed.nl === 'string' ? parsed.nl.trim() : '';
+      const positive =
+        basePositive && baseNl && !basePositive.includes(baseNl)
+          ? `${basePositive}, ${baseNl}`
+          : basePositive || baseNl;
       const negative =
         typeof parsed.negative === 'string'
           ? parsed.negative.trim()
           : typeof parsed.negative_prompt === 'string'
             ? parsed.negative_prompt.trim()
             : '';
-      const aspectRaw = typeof parsed.aspect === 'string' ? parsed.aspect.toLowerCase() : '';
+      const aspectRaw =
+        typeof parsed.aspect === 'string'
+          ? parsed.aspect.toLowerCase()
+          : typeof parsed.size === 'string'
+            ? parsed.size.toLowerCase()
+            : '';
       const aspect: AspectPreset | undefined =
         aspectRaw === 'portrait' || aspectRaw === 'landscape' || aspectRaw === 'square'
           ? aspectRaw
@@ -340,6 +435,8 @@ export function ensureSelectionInMessages(
     contextSnippet?: string;
     userWish?: string;
     matchedCharacters?: CharacterCard[];
+    contextCandidates?: CharacterCard[];
+    chapterCastHint?: string;
   }
 ): CompiledMessage[] {
   const selection = rawSelection.trim();
@@ -358,20 +455,24 @@ export function ensureSelectionInMessages(
   if (hasSelectionInUserTurn) return messages;
 
   const chars = options?.matchedCharacters || [];
+  const contextCandidates = options?.contextCandidates || [];
+  const chapterCastHint = options?.chapterCastHint?.trim() || '';
   const context = options?.contextSnippet?.trim() || '';
   const wish = options?.userWish?.trim() || '';
   const appendedContent = [
     ...(chars.length > 0
+      ? [`【本段直接出现的角色（优先入画）】\n${chars.map(formatCharacterLine).join('\n')}`]
+      : []),
+    ...(contextCandidates.length > 0
       ? [
-          `【本段角色外观参考】\n${chars
-            .map((c) => `- ${c.name}：${c.appearanceTags}`)
-            .join('\n')}`,
+          `【前后文候选角色（仅用于识别代词/称呼指代；未在目标正文出场禁止画入）】\n${contextCandidates.map(formatCharacterLine).join('\n')}`,
         ]
       : []),
+    ...(chapterCastHint ? [chapterCastHint] : []),
     `【本次必须围绕的目标正文（优先级最高，请严格依此段画面提炼）】\n${selection}`,
     ...(context
       ? [
-          `【前后文参考（仅用于确认人称指代与角色外观连续性，勿改选其他场景）】\n${context}`,
+          `【前后文参考（仅用于确认人称指代与角色延续状态，勿把其中其他动作或场景画入）】\n${context}`,
         ]
       : []),
     ...(wish ? [`【用户画面要求（高权重）】\n${wish}`] : []),

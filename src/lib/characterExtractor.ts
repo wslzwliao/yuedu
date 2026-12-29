@@ -1,5 +1,7 @@
 import type { CharacterCard, PromptMode } from '../types';
 import { closeTruncatedJson } from './responseRecovery';
+import { isGenericCharacterAlias } from './promptBuilder';
+import type { CharacterMemoryRecord } from './characterMemory';
 
 export interface ExtractedCharacterDraft {
   name: string;
@@ -28,7 +30,7 @@ export function buildCharacterExtractionMessages(params: {
 
   const formatInstruction =
     promptMode === 'natural'
-      ? 'appearanceTags 请用简短的英文自然语言短语概括外貌、发型发色、瞳色、年龄感与常见服饰。'
+      ? 'appearanceTags 请以英文 Danbooru 标签为主（逗号分隔，如 1girl, silver hair, blue eyes, navy cape），可按需补充简短英文自然语言短语描述固定外貌与常见服饰。'
       : 'appearanceTags 请用英文 Danbooru 标签（逗号分隔），如 1girl, silver hair, blue eyes, navy cape。';
 
   return [
@@ -118,18 +120,69 @@ export function parseExtractedCharacters(
   return results;
 }
 
+export interface CharacterSyncRankOptions {
+  priorityIds?: Iterable<string>;
+  memoryRecords?: CharacterMemoryRecord[];
+  chapterIndex?: number;
+  limit?: number;
+}
+
+/**
+ * 与记忆召回一致的排序策略：
+ * 1) 本段直接命中与前后文候选角色最优先
+ * 2) 已锁定角色优先
+ * 3) 离当前章节最近出场的角色优先（再按最近更新时间戳）
+ */
+export function rankCharactersForSync(
+  existingCharacters: CharacterCard[],
+  options: CharacterSyncRankOptions = {}
+): CharacterCard[] {
+  const limit = Math.max(1, Math.min(100, options.limit ?? 30));
+  if (existingCharacters.length <= limit) return existingCharacters;
+  const prioritySet = new Set(options.priorityIds || []);
+  const memByCharId = new Map<string, CharacterMemoryRecord>();
+  for (const r of options.memoryRecords || []) {
+    const prev = memByCharId.get(r.characterId);
+    if (!prev || r.lastSeenAt > prev.lastSeenAt) {
+      memByCharId.set(r.characterId, r);
+    }
+  }
+  const hasChapter = typeof options.chapterIndex === 'number' && Number.isFinite(options.chapterIndex);
+  const currentCh = hasChapter ? (options.chapterIndex as number) : 0;
+
+  return [...existingCharacters]
+    .sort((a, b) => {
+      const pa = prioritySet.has(a.id) ? 0 : 1;
+      const pb = prioritySet.has(b.id) ? 0 : 1;
+      if (pa !== pb) return pa - pb;
+      const ma = memByCharId.get(a.id);
+      const mb = memByCharId.get(b.id);
+      const la = ma?.locked ? 0 : 1;
+      const lb = mb?.locked ? 0 : 1;
+      if (la !== lb) return la - lb;
+      if (hasChapter) {
+        const da = ma?.lastSeenChapter == null ? Number.MAX_SAFE_INTEGER : Math.abs(currentCh - ma.lastSeenChapter);
+        const db = mb?.lastSeenChapter == null ? Number.MAX_SAFE_INTEGER : Math.abs(currentCh - mb.lastSeenChapter);
+        if (da !== db) return da - db;
+      }
+      return (mb?.lastSeenAt || 0) - (ma?.lastSeenAt || 0);
+    })
+    .slice(0, limit);
+}
+
 export function buildCharacterSyncInstruction(
   existingCharacters: CharacterCard[],
-  promptMode: PromptMode
+  promptMode: PromptMode,
+  options?: CharacterSyncRankOptions
 ): string {
   const formatHint =
     promptMode === 'natural'
-      ? '英文自然语言短语（外貌、发型发色、瞳色、年龄感与当前服饰）'
+      ? '英文 Danbooru 标签（逗号分隔）为主，可附带简短英文自然语言细节（外貌、发型发色、瞳色、年龄感与常服）'
       : '英文 Danbooru 标签（逗号分隔，如 1girl, silver hair, blue eyes, navy cape）';
+  const ranked = rankCharactersForSync(existingCharacters, options);
   const summary =
-    existingCharacters.length > 0
-      ? existingCharacters
-          .slice(0, 30)
+    ranked.length > 0
+      ? ranked
           .map(
             (c) =>
               `- ${c.name}${c.aliases.length > 0 ? `（别名：${c.aliases.join('/')}）` : ''}：${c.appearanceTags}`
@@ -142,8 +195,9 @@ export function buildCharacterSyncInstruction(
     '请在返回 JSON 对象时额外包含可选字段 "characters"（数组，若无新角色且已有角色外貌无变化则省略或返回 []）：',
     `1. 若正文出现尚未录入且有明确视觉描写的命名角色（忽略路人），新增一条；appearanceTags 使用${formatHint}。`,
     '2. 若已有角色在本次正文中出现新的外貌、发型、服饰等变化，请结合原特征输出**最新且完整**的 appearanceTags（保留未变的发色/瞳色等固有特征，以最新描写替换已变化部分）。',
-    '3. 若已有角色外貌无变化，请勿重复输出。',
-    '格式示例："characters": [{"name":"角色全名","aliases":["简称"],"appearanceTags":"最新完整英文外貌","gender":"明确时填写","personality":"稳定性格","history":"明确经历","status":"当前状态","note":"简短中文说明"}]',
+    '3. 若某角色出现新的**高辨识度专有称呼/昵称/专属头衔**（如简称、道号、「狐族公主」），请补入 aliases；禁止把「公主、师姐、丫头、殿下、妻子、姑娘、大人」等泛称写进 aliases，人物关系（如「刘桑的妻子」「狐族公主」）请写进 note。',
+    '4. 若已有角色外貌和称呼都无变化，请勿重复输出。',
+    '格式示例："characters": [{"name":"角色全名","aliases":["专属简称/头衔"],"appearanceTags":"最新完整英文外貌","gender":"明确时填写","personality":"稳定性格","history":"明确经历","status":"当前状态","note":"简短中文说明与人物关系"}]',
     'personality、history、status、gender 仅在正文明确提供依据时填写；不得推测或把暂时行为当成稳定性格。',
     `已有角色档案参考：\n${summary}`,
   ].join('\n');
@@ -183,7 +237,9 @@ export function parseCharacterUpdatesFromRaw(
     const appearanceTags = typeof rec.appearanceTags === 'string' ? rec.appearanceTags.trim() : '';
     if (!name || !appearanceTags) continue;
     const aliases = Array.isArray(rec.aliases)
-      ? rec.aliases.map((a) => (typeof a === 'string' ? a.trim() : '')).filter(Boolean)
+      ? rec.aliases
+          .map((a) => (typeof a === 'string' ? a.trim() : ''))
+          .filter((a) => a && !isGenericCharacterAlias(a))
       : [];
     const note = typeof rec.note === 'string' ? rec.note.trim() : '';
     const gender = typeof rec.gender === 'string' ? rec.gender.trim() : '';
@@ -258,7 +314,7 @@ export function mergeCharacterDrafts(
 
     if (match) {
       const mergedAliases = Array.from(new Set([...match.aliases, ...draft.aliases])).filter(
-        (a) => a !== match.name
+        (a) => a !== match.name && !isGenericCharacterAlias(a)
       );
       const tagsChanged = draft.appearanceTags.trim() !== match.appearanceTags.trim();
       const aliasesChanged = mergedAliases.length !== match.aliases.length;

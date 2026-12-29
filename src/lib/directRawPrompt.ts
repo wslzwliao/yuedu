@@ -180,7 +180,8 @@ export function scoreFemaleSceneParagraph(
   let hardBlockHit: GroupHitResult | null = null;
 
   const maskedForNegative = maskWhitelistTerms(clean, activeLexicon.whitelistTerms);
-  const scoringText = stripNonVisualClausesForScoring(clean);
+  const dialogueFree = stripDialogueQuotes(clean);
+  const scoringText = stripNonVisualClausesForScoring(dialogueFree);
 
   for (const group of activeLexicon.groups) {
     const rule = getGroupRule(group, profile);
@@ -258,17 +259,25 @@ export function scoreFemaleSceneParagraph(
     return fail('偏向男性角色', negativeFromGroups, 0, negativeFromGroups);
   }
 
-  // Skip pure bare dialogue lines with zero visual cue unless paired with a female character card
-  const dialogueMatches = clean.match(/[“"「『][^”"」』]*[”"」』]/g) || [];
-  const dialogueChars = dialogueMatches.reduce((sum, s) => sum + s.length, 0);
-  const dialogueRatio = clean.length > 0 ? dialogueChars / clean.length : 0;
-  const strippedDialogue = clean.replace(/[“"「『][^”"」』]*[”"」』]/g, '').trim();
-  const isBareDialogue = strippedDialogue.length < 8;
+  // Compute dialogue coverage accurately including unclosed/orphan/nested quotes
+  const dialogueFreeCompactLen = dialogueFree.replace(/[，。！？；：、…\s]/g, '').length;
+  const cleanCompactLen = clean.replace(/[“”"「」『』‘’，。！？；：、…\s]/g, '').length;
+  const dialogueChars = Math.max(0, cleanCompactLen - dialogueFreeCompactLen);
+  const dialogueRatio = cleanCompactLen > 0 ? dialogueChars / cleanCompactLen : 0;
+  const isBareDialogue = dialogueFreeCompactLen < 8;
   if (isBareDialogue && positiveNonGateTotalHits === 0 && directFemaleCards.length === 0) {
     return fail('纯对白无画面描写', negativeFromGroups, 0, negativeFromGroups);
   }
+  // Long monologue/dialogue with minimal visual narration must be skipped even with a female card or 1 weak cue (e.g. "微笑")
+  if (
+    dialogueRatio > 0.72 &&
+    (dialogueFreeCompactLen < 12 || (positiveNonGateTotalHits <= 1 && dialogueFreeCompactLen < 24))
+  ) {
+    return fail('长对白无实质画面描写', negativeFromGroups, 0, negativeFromGroups);
+  }
 
-  let positiveRaw = Math.min(clean.length, 200) * 0.45 + positiveFromGroups;
+  // Score length strictly on narration outside dialogue quotes (never reward long spoken monologues)
+  let positiveRaw = Math.min(dialogueFree.length, 200) * 0.45 + positiveFromGroups;
 
   // Reward rich multi-aspect descriptions (e.g. body + clothing + pose + atmosphere + custom positive groups)
   const comboBonus =
@@ -277,18 +286,15 @@ export function scoreFemaleSceneParagraph(
 
   positiveRaw += directFemaleCards.length * 160;
   positiveRaw += contextFemaleCards.length * 45;
-  if (clean.includes('“') || clean.includes('"') || clean.includes('「')) {
-    positiveRaw += 15;
-  }
   if (maleMatches.length > femaleGateHitCount + 1 && directFemaleCards.length === 0) {
     positiveRaw -= 90;
   }
   if (isBareDialogue) {
-    positiveRaw -= 60;
-  } else if (dialogueRatio > 0.85 && positiveNonGateTotalHits === 0) {
+    positiveRaw -= 100;
+  } else if (dialogueRatio > 0.85 && positiveNonGateTotalHits <= 1) {
     positiveRaw -= 120;
-  } else if (dialogueRatio > 0.72 && positiveNonGateTotalHits <= 1 && directFemaleCards.length === 0) {
-    positiveRaw -= 75;
+  } else if (dialogueRatio > 0.72 && positiveNonGateTotalHits <= 1) {
+    positiveRaw -= 80;
   }
 
   const positiveScore = Math.round(positiveRaw);
@@ -478,18 +484,48 @@ export function extractPassingExcerptNearPronoun(
 }
 
 /**
- * 精简提示词片段中的纯引号对白噪音（仅当保留的非对白叙述足够长时才剔除），减少出图文字气泡。
+ * 精简提示词片段与本地正向评分中的对白噪音：
+ * - 成对引号（含中文弯引号、直引号、角引号、单引号与嵌套引号）
+ * - 段落末尾未闭合的左引号（如 `胡翠儿看着太阳，“我们再不回去……`）
+ * - 段落开头孤立的右引号（如 `……回去吧。”胡翠儿微笑。`）
+ * - 中文圆括号旁注与【传音/心声/旁白/系统】标签
+ * 绝不把长对话原封不动退回；严禁用于负分/硬拦截违禁词检测。
  */
 export function stripDialogueQuotes(text: string): string {
-  const withoutQuotes = text
-    .replace(/[“"「『][^”"」』]*[”"」』]/g, ' ')
+  if (!text) return '';
+  let out = text;
+  // 1) Remove paired quotes (loop a few times to peel nested quotes cleanly)
+  for (let pass = 0; pass < 3; pass += 1) {
+    const next = out
+      .replace(/“[^“”]*”/g, ' ')
+      .replace(/「[^「」]*」/g, ' ')
+      .replace(/『[^『』]*』/g, ' ')
+      .replace(/‘[^‘’]*’/g, ' ')
+      .replace(/"[^"]*"/g, ' ');
+    if (next === out) break;
+    out = next;
+  }
+  // 2) Remove orphan closing quote prefix (truncated from middle of previous dialogue)
+  out = out.replace(/^[^“”"「」『』‘’]{0,160}[”」』’]/g, ' ');
+  // 3) Remove unclosed opening quote tail (missing closing quote at end of paragraph/selection)
+  out = out.replace(/[“「『‘"][^“”"「」『』‘’]*$/g, ' ');
+  // 4) Remove short parenthetical inner notes / tagged voiceover blocks
+  out = out
+    .replace(/（[^（）]{1,40}）/g, ' ')
+    .replace(/【(?:传音|心声|内心|系统|旁白|提示|注)[^】]{0,60}】/g, ' ');
+  // 5) Clean dangling spaces and punctuation
+  const cleaned = out
     .replace(/[ \t]+/g, ' ')
-    .replace(/\s*([，。！？；、])\s*/g, '$1')
+    .replace(/\s*([，。！？；、：])\s*/g, '$1')
     .replace(/[，、]{2,}/g, '，')
-    .replace(/^[，、。\s]+/, '')
+    .replace(/；{2,}/g, '；')
+    .replace(/([。！？；])[，、]+/g, '$1')
+    .replace(/[，、]+([。！？；])/g, '$1')
+    .replace(/^[，、；：。\s]+/, '')
+    .replace(/[，、；：]+$/, '')
     .trim();
-  if (withoutQuotes.length >= 16) return withoutQuotes;
-  return text.trim();
+  const substantiveLen = cleaned.replace(/[，。！？；：、…\s]/g, '').length;
+  return substantiveLen >= 2 ? cleaned : '';
 }
 
 /**

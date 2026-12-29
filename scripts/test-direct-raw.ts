@@ -17,6 +17,15 @@ import {
   extractTagHintsFromText,
   normalizeVisualSceneLexicon,
 } from '../src/lib/visualSceneLexicon';
+import {
+  compilePresetMessages,
+  isGenericCharacterAlias,
+  parseLlmPromptOutput,
+  splitMatchedCharacters,
+  STRICT_SCENE_BOUNDARY_INSTRUCTION,
+} from '../src/lib/promptBuilder';
+import { rankCharactersForSync } from '../src/lib/characterExtractor';
+import { formatChapterCastHint, type CharacterMemoryRecord } from '../src/lib/characterMemory';
 import type { CharacterCard, ImageScheme } from '../src/types';
 
 const characters: CharacterCard[] = [
@@ -502,6 +511,241 @@ const orderedPick = pickBestFemaleScene({
   lexicon: lex,
 });
 assert.equal(orderedPick?.index, 0, 'should stop at first passing candidate in reading order');
+
+// 20. Unclosed/orphan/nested quote stripping, strict dialogue scoring, safety-in-quotes, and alias splitting
+assert.equal(
+  stripDialogueQuotes('胡翠儿看着渐渐西沉的太阳，“我们再不回去，只怕你的那位美丽妻子会以为你与我私奔去了，干着急呢。'),
+  '胡翠儿看着渐渐西沉的太阳'
+);
+assert.equal(
+  stripDialogueQuotes('我们再不回去吧。”胡翠儿微笑看着远方。'),
+  '胡翠儿微笑看着远方。'
+);
+assert.equal(
+  stripDialogueQuotes('“他说‘别动’，然后笑了。”她轻轻放下茶盏（心里一紧）。'),
+  '她轻轻放下茶盏。'
+);
+// Long monologue with matched female card + single weak cue ("微笑") MUST be rejected
+const foxCard: CharacterCard = {
+  id: 'c-fox',
+  name: '胡翠儿',
+  aliases: ['狐族公主', '公主', '妻子'],
+  appearanceTags: '1girl, fox ears, red hair, amber eyes',
+  note: '狐族公主',
+};
+const monologue =
+  '胡翠儿微笑，“那个时候，爷爷也还是一个小伙子，天晦星噩普萨乃是我族强敌，当年的几位长老察知他在云梦泽下祭炼禹鼎，又深知他丹成之后，我族多半会有灭族之祸，于是悄悄将消息放出，让一直在替秦皇嬴政寻找第九只禹鼎的洞真剑派前去找他麻烦。”';
+const monologueScore = scoreFemaleSceneParagraph(monologue, [foxCard], [], lex, 'sfw');
+assert.equal(monologueScore.eligible, false, `long dialogue should be skipped: ${JSON.stringify(monologueScore)}`);
+// Prohibited term inside quotes MUST still hard-block
+assert.equal(
+  scoreFemaleSceneParagraph('她站在月光洒满的窗边微笑，“你就是个未成年，别乱跑。”长发随晚风轻轻摇曳，精致锁骨泛着微光。', [foxCard], [], lex, 'sfw').eligible,
+  false
+);
+// Generic aliases must be ignored while distinctive aliases match; direct vs context split cleanly
+assert.equal(isGenericCharacterAlias('公主'), true);
+assert.equal(isGenericCharacterAlias('妻子'), true);
+assert.equal(isGenericCharacterAlias('狐族公主'), false);
+const splitRes = splitMatchedCharacters(
+  '这位狐族公主看着渐渐西沉的太阳。',
+  '林晚晴还在屋内等候。另一位公主也走了进来。',
+  [foxCard, characters[0]],
+  'b1'
+);
+assert.deepEqual(splitRes.direct.map((c) => c.id), ['c-fox']);
+assert.deepEqual(splitRes.contextCandidates.map((c) => c.id), ['c-girl']);
+// A text containing only generic "公主" must NOT match foxCard
+assert.equal(
+  splitMatchedCharacters('那位公主转身离开了。', '', [foxCard], 'b1').direct.length,
+  0
+);
+assert.ok(STRICT_SCENE_BOUNDARY_INSTRUCTION.includes('严禁入画'));
+
+// 21. rankCharactersForSync follows memory recall priority: priorityIds -> locked -> closest chapterIndex -> newest lastSeenAt -> cap
+{
+  const makeCard = (id: string, name = id): CharacterCard => ({
+    id,
+    name,
+    aliases: [],
+    appearanceTags: '1girl',
+    note: '',
+  });
+  const makeMem = (
+    characterId: string,
+    lastSeenChapter: number,
+    lastSeenAt: number,
+    locked = false
+  ): CharacterMemoryRecord => ({
+    id: `m-${characterId}`,
+    bookId: 'b1',
+    characterId,
+    name: characterId,
+    aliases: [],
+    appearance: '1girl',
+    personality: '',
+    history: '',
+    status: '',
+    locked,
+    lastSeenChapter,
+    lastSeenAt,
+    revisions: [],
+  });
+  const pool = Array.from({ length: 35 }, (_, i) => makeCard(`c${i}`));
+  const mems: CharacterMemoryRecord[] = [
+    makeMem('c34', 1, 100, false), // priorityId
+    makeMem('c33', 1, 100, true), // locked
+    makeMem('c32', 11, 100, false), // dist 1 from ch 10 (older)
+    makeMem('c31', 9, 200, false), // dist 1 from ch 10 (newer)
+    makeMem('c30', 15, 500, false), // dist 5 from ch 10
+  ];
+  const rankedTop5 = rankCharactersForSync(pool, {
+    priorityIds: ['c34'],
+    memoryRecords: mems,
+    chapterIndex: 10,
+    limit: 5,
+  });
+  assert.deepEqual(
+    rankedTop5.map((c) => c.id),
+    ['c34', 'c33', 'c31', 'c32', 'c30']
+  );
+  const rankedDefault = rankCharactersForSync(pool, {
+    priorityIds: ['c34'],
+    memoryRecords: mems,
+    chapterIndex: 10,
+  });
+  assert.equal(rankedDefault.length, 30);
+  assert.equal(rankedDefault[0].id, 'c34');
+  assert.equal(rankedDefault[1].id, 'c33');
+  assert.equal(rankedDefault[2].id, 'c31');
+  assert.equal(rankedDefault[3].id, 'c32');
+  assert.equal(rankedDefault[4].id, 'c30');
+}
+
+// 22. Hidden chapter cast hint, {{#nl}} toggle, and Base/charCaptions nl merging
+{
+  const chMems: CharacterMemoryRecord[] = [
+    {
+      id: 'm1',
+      bookId: 'b1',
+      characterId: 'c-girl',
+      name: '林晚晴',
+      aliases: ['晚晴'],
+      appearance: 'long silver hair',
+      personality: '',
+      history: '',
+      status: '',
+      locked: false,
+      lastSeenChapter: 5,
+      lastSeenAt: 200,
+      revisions: [],
+    },
+    {
+      id: 'm2',
+      bookId: 'b1',
+      characterId: 'c-boy',
+      name: '陈轩',
+      aliases: [],
+      appearance: 'short black hair',
+      personality: '',
+      history: '',
+      status: '',
+      locked: false,
+      lastSeenChapter: 9,
+      lastSeenAt: 300,
+      revisions: [
+        { id: 'r1', at: 150, chapterIndex: 5, source: 'reader', summary: '', changes: {} },
+      ],
+    },
+    {
+      id: 'm3',
+      bookId: 'b1',
+      characterId: 'c-other',
+      name: '路人甲',
+      aliases: [],
+      appearance: 'brown hair',
+      personality: '',
+      history: '',
+      status: '',
+      locked: false,
+      lastSeenChapter: 2,
+      lastSeenAt: 100,
+      revisions: [],
+    },
+  ];
+  const hint = formatChapterCastHint(chMems, 5);
+  assert.ok(hint.includes('林晚晴'));
+  assert.ok(hint.includes('陈轩'));
+  assert.ok(!hint.includes('路人甲'));
+  assert.ok(hint.includes('未在目标正文出场严禁画入'));
+  assert.equal(formatChapterCastHint(chMems, 99), '');
+
+  const legacyPreset = {
+    id: 'p-legacy',
+    name: 'legacy',
+    description: '',
+    blocks: [
+      {
+        id: 'b1',
+        title: 'spec',
+        role: 'system' as const,
+        enabled: true,
+        modeFilter: 'all' as const,
+        content: '{{#nl}}NL_ON{{/nl}}{{^nl}}NL_OFF{{/nl}}',
+      },
+      {
+        id: 'b2',
+        title: 'ctx',
+        role: 'user' as const,
+        enabled: true,
+        modeFilter: 'all' as const,
+        content: '{{characters}}\n{{selection}}',
+      },
+    ],
+  };
+  const tagsMsgs = compilePresetMessages({
+    preset: legacyPreset,
+    promptMode: 'tags',
+    selection: '她坐在窗边。',
+    context: '',
+    matchedCharacters: [],
+    chapterCastHint: hint,
+    scheme,
+  });
+  assert.equal(tagsMsgs[0].content, 'NL_OFF');
+  assert.ok(tagsMsgs[1].content.includes('林晚晴'));
+
+  const nlMsgs = compilePresetMessages({
+    preset: legacyPreset,
+    promptMode: 'natural',
+    selection: '她坐在窗边。',
+    context: '',
+    matchedCharacters: [],
+    chapterCastHint: hint,
+    scheme,
+  });
+  assert.equal(nlMsgs[0].content, 'NL_ON');
+
+  const parsedHybrid = parseLlmPromptOutput(
+    JSON.stringify({
+      positive: '1girl, medium shot, sunset',
+      nl: 'Warm evening light falls across the window.',
+      size: 'landscape',
+      charCaptions: [
+        {
+          name: '林晚晴',
+          caption: 'girl, silver hair, amber eyes, smile, looking at viewer',
+          nl: 'She rests her chin softly on her hand.',
+          negative: '',
+        },
+      ],
+    })
+  );
+  assert.ok(parsedHybrid.positive.includes('1girl, medium shot, sunset'));
+  assert.ok(parsedHybrid.positive.includes('Warm evening light'));
+  assert.equal(parsedHybrid.aspect, 'landscape');
+  assert.equal(parsedHybrid.charCaptions?.length, 1);
+  assert.ok(parsedHybrid.charCaptions?.[0].caption.includes('She rests her chin'));
+}
 
 console.log(
   `SFW/NSFW 双分组评分与纯简体性违禁词测试通过（共 ${seenProhibited.size} 个违禁词，${PROHIBITED_TYPE_IDS.length} 类）：`,

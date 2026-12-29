@@ -19,7 +19,12 @@ import {
 } from './characterExtractor';
 import { saveIllustration, loadCharacterMemory, saveCharacterMemory, loadKV } from './db';
 import { localAiPlugin, type LocalAiSettings } from './localAiPlugin';
-import { recallCharacterMemories, renderCharacterMemoryContext, upsertCharacterMemory } from './characterMemory';
+import {
+  formatChapterCastHint,
+  recallCharacterMemories,
+  renderCharacterMemoryContext,
+  upsertCharacterMemory,
+} from './characterMemory';
 import { createRunRecord, finishRunRecord, loadRunHistory, saveRunHistory } from './runHistory';
 import { compressImageDataUrl } from './imageCompress';
 import {
@@ -27,9 +32,10 @@ import {
   combineFullPrompt,
   compilePresetMessages,
   ensureSelectionInMessages,
-  matchCharactersInText,
   parseLlmPromptOutput,
   resolveDimensions,
+  splitMatchedCharacters,
+  STRICT_SCENE_BOUNDARY_INSTRUCTION,
 } from './promptBuilder';
 import { applyOutputReplaceRules, stripCustomXmlTags, transformNovelText } from './textEngine';
 import { prepareReaderPromptMessages } from './auditFilterReaderAdapter';
@@ -231,11 +237,18 @@ class ImageQueueManager {
       if (fallbackText && scheme && endpoint) {
         const latestCharacters = this.charactersProvider();
         const activeCharacters = latestCharacters.length > 0 ? latestCharacters : characters;
-        const matchedChars = matchCharactersInText(
-          `${fallbackText}\n${task.contextSnippet || ''}`,
+        const { direct: directFallback, contextCandidates: ctxFallback } = splitMatchedCharacters(
+          fallbackText,
+          task.contextSnippet || '',
           activeCharacters,
           book.id
         );
+        const matchedChars =
+          directFallback.length > 0
+            ? directFallback
+            : /[她他]/.test(fallbackText)
+              ? ctxFallback
+              : [];
         const promptMode: PromptMode =
           scheme.preferredPromptMode ||
           (isNaturalLanguageModel(scheme.model) ? 'natural' : openaiConfig?.promptMode || 'tags');
@@ -363,12 +376,15 @@ class ImageQueueManager {
       const activeCharacters = latestCharacters.length > 0 ? latestCharacters : characters;
       const scopedCharacters = activeCharacters.filter((c) => !c.bookId || c.bookId === book.id);
 
-      const matchedChars = matchCharactersInText(
-        `${rawSelection}\n${contextSnippet}`,
+      const { direct: matchedChars, contextCandidates } = splitMatchedCharacters(
+        rawSelection,
+        contextSnippet,
         activeCharacters,
         book.id
       );
       const memoryStore = await loadCharacterMemory();
+      const bookMemoryRecords = memoryStore.records.filter((r) => r.bookId === book.id);
+      const chapterCastHint = formatChapterCastHint(bookMemoryRecords, chapter.index);
       const memoryContext = renderCharacterMemoryContext(
         recallCharacterMemories(memoryStore, book.id, chapter.index, 20)
       );
@@ -391,10 +407,18 @@ class ImageQueueManager {
                   selection: rawSelection,
                   context: contextSnippet,
                   matchedCharacters: matchedChars,
+                  contextCandidates,
+                  chapterCastHint,
                   scheme,
                 }),
                 rawSelection,
-                { contextSnippet, userWish: userWishText, matchedCharacters: matchedChars }
+                {
+                  contextSnippet,
+                  userWish: userWishText,
+                  matchedCharacters: matchedChars,
+                  contextCandidates,
+                  chapterCastHint,
+                }
               ),
               ...(memoryContext.trim()
                 ? [{
@@ -405,19 +429,31 @@ class ImageQueueManager {
               {
                 role: 'system' as const,
                 content: [
-                  '场景提取要求：请直接围绕【本次选中的正文片段】提炼画面提示词（前后文仅用于确认人称指代与角色外观连续性）。',
+                  STRICT_SCENE_BOUNDARY_INSTRUCTION,
                   ...(userWishText ? [`用户个人喜好与额外要求（请优先遵循）：${userWishText}`] : []),
                   '请直接输出有效的英文绘图提示词或符合要求的 JSON，不要输出拒绝语或多余解释。',
                 ].join('\n'),
               },
             ]
           : undefined;
+        const localCharLines = [
+          ...(matchedChars.length > 0
+            ? [
+                '【本段直接出场角色】',
+                ...matchedChars.map((c) => (c.note?.trim() ? `${c.name}（${c.note.trim()}）: ${c.appearanceTags}` : `${c.name}: ${c.appearanceTags}`)),
+              ]
+            : []),
+          ...(contextCandidates.length > 0
+            ? [
+                '【前后文候选角色（仅用于确认代词/称呼，未在本段出场禁止画入）】',
+                ...contextCandidates.map((c) => (c.note?.trim() ? `${c.name}（${c.note.trim()}）: ${c.appearanceTags}` : `${c.name}: ${c.appearanceTags}`)),
+              ]
+            : []),
+        ].join('\n');
         const localResult = await localAiPlugin.generatePrompt(localAiSettings, {
           selection: rawSelection,
           context: [contextSnippet, memoryContext ? `【角色连续性记忆】\n${memoryContext}` : ''].filter(Boolean).join('\n'),
-          characters: matchedChars.map((character) =>
-            `${character.name}: ${character.appearanceTags}`
-          ).join('\n'),
+          characters: localCharLines,
           style: scheme.name,
           userWish: userWishText,
           promptMode,
@@ -435,6 +471,8 @@ class ImageQueueManager {
           selection: rawSelection,
           context: contextSnippet,
           matchedCharacters: matchedChars,
+          contextCandidates,
+          chapterCastHint,
           scheme,
         });
 
@@ -446,6 +484,8 @@ class ImageQueueManager {
           contextSnippet,
           userWish: userWishText,
           matchedCharacters: matchedChars,
+          contextCandidates,
+          chapterCastHint,
         });
 
         if (memoryContext.trim()) {
@@ -455,17 +495,21 @@ class ImageQueueManager {
           });
         }
 
-        const charSlotGuide = buildCharCaptionsInstruction(scheme.model);
+        const charSlotGuide = buildCharCaptionsInstruction(scheme.model, promptMode);
         compiledMessages.push({
           role: 'system',
           content: [
-            '场景提取要求：请直接围绕【本次选中的正文片段】提炼画面提示词（前后文仅用于确认人称指代与角色外观连续性，不要改选上下文中的其他场景）。',
+            STRICT_SCENE_BOUNDARY_INSTRUCTION,
             ...(userWishText
               ? [`用户个人喜好与额外要求（请优先遵循）：${userWishText}`]
               : []),
             '务必直接输出有效英文绘图提示词，不要返回空内容、拒绝语或多余解释。',
             ...(charSlotGuide ? [charSlotGuide] : []),
-            buildCharacterSyncInstruction(scopedCharacters, promptMode),
+            buildCharacterSyncInstruction(scopedCharacters, promptMode, {
+              priorityIds: [...matchedChars, ...contextCandidates].map((c) => c.id),
+              memoryRecords: bookMemoryRecords,
+              chapterIndex: chapter.index,
+            }),
           ].join('\n'),
         });
 
@@ -527,7 +571,8 @@ class ImageQueueManager {
             {
               role: 'system',
               content: [
-                `你是轻小说插画提示词师。请直接围绕【选中正文】提炼英文画面提示词（上下文仅用于确认人称与外貌连续性），${modeHint}。`,
+                STRICT_SCENE_BOUNDARY_INSTRUCTION,
+                `你是轻小说插画提示词师。请严格依此规则输出，${modeHint}。`,
                 ...(userWishText ? [`用户个人喜好：${userWishText}`] : []),
                 '严禁返回空内容或解释。',
               ].join('\n'),
@@ -536,11 +581,14 @@ class ImageQueueManager {
               role: 'user',
               content: [
                 ...(matchedChars.length > 0
-                  ? [`【角色外观】\n${matchedChars.map((c) => `${c.name}: ${c.appearanceTags}`).join('\n')}`]
+                  ? [`【本段直接出现的角色（优先入画）】\n${matchedChars.map((c) => (c.note?.trim() ? `${c.name}（${c.note.trim()}）: ${c.appearanceTags}` : `${c.name}: ${c.appearanceTags}`)).join('\n')}`]
+                  : []),
+                ...(contextCandidates.length > 0
+                  ? [`【前后文候选角色（仅用于确认代词/称呼，未在本段出场禁止画入）】\n${contextCandidates.map((c) => (c.note?.trim() ? `${c.name}（${c.note.trim()}）: ${c.appearanceTags}` : `${c.name}: ${c.appearanceTags}`)).join('\n')}`]
                   : []),
                 `【本次目标正文（优先级最高）】\n${rawSelection}`,
                 ...(contextSnippet
-                  ? [`【前后文参考（仅用于确认人称与外貌连续性）】\n${contextSnippet}`]
+                  ? [`【前后文参考（仅用于确认人称与延续状态，勿把其中其他动作或场景画入）】\n${contextSnippet}`]
                   : []),
               ]
                 .join('\n\n')
@@ -657,11 +705,18 @@ class ImageQueueManager {
       if (fallbackText && scheme && endpoint) {
         const latestCharacters = this.charactersProvider();
         const activeCharacters = latestCharacters.length > 0 ? latestCharacters : characters;
-        const matchedChars = matchCharactersInText(
-          `${fallbackText}\n${task.contextSnippet || ''}`,
+        const { direct: directErr, contextCandidates: ctxErr } = splitMatchedCharacters(
+          fallbackText,
+          task.contextSnippet || '',
           activeCharacters,
           book.id
         );
+        const matchedChars =
+          directErr.length > 0
+            ? directErr
+            : /[她他]/.test(fallbackText)
+              ? ctxErr
+              : [];
         const promptMode: PromptMode =
           scheme.preferredPromptMode ||
           (isNaturalLanguageModel(scheme.model) ? 'natural' : openaiConfig?.promptMode || 'tags');
