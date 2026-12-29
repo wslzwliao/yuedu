@@ -1,6 +1,3 @@
-import type { CharacterCard } from '../types';
-import type { ExtractedCharacterDraft } from './characterExtractor';
-import { isGenericCharacterAlias } from './promptBuilder';
 import type { PipelineMessage } from './requestPipeline';
 import type { ReaderRequestContext, ReaderRequestHook } from './readerRequestAdapter';
 
@@ -43,8 +40,9 @@ export function isTwinTailBaiBaiImageRequest(messages: PipelineMessage[]): boole
   const hasBaiBaiRole = /你是严谨的剧情画面规划与生图提示词编写员|你是严谨的漫画分镜师与生图提示词编写员/.test(text);
   const hasReadonlyBundle = /<readonly_story_source>[\s\S]*?【角色固定外貌库】[\s\S]*?---\s*目标正文[｜|]/.test(text);
   const hasBaiBaiImageTool = /输出配套的视觉分镜与生图 JSON|positive_prompt|char_captions/i.test(text);
-  return (hasCompanionHeader && (hasBaiBaiRole || hasReadonlyBundle)) ||
-    (hasReadonlyBundle && (hasBaiBaiRole || hasBaiBaiImageTool));
+  // Match TwinTail's own classifier: the dedicated BaiBai-Image role prompt is sufficient.
+  return hasBaiBaiRole || (hasCompanionHeader && hasReadonlyBundle) ||
+    (hasReadonlyBundle && hasBaiBaiImageTool);
 }
 export function buildTwinTailIllustrationCompatibilityMessage(): string {
   return [
@@ -59,6 +57,58 @@ export function buildTwinTailIllustrationCompatibilityMessage(): string {
     '只有原预设明确要求 yuedu 单图提示词格式时，才使用 positive/positive_prompt、negative/negative_prompt、aspect、index、charCaptions/char_captions 等字段。',
     '不要输出完整思考过程；若原预设要求 thinking 标签，仅保留简短的结构核查摘要。',
   ].join('\n');
+}
+
+/** OpenAI-compatible carrier used only when yuedu's TwinTail tool transport option is enabled. */
+export function buildTwinTailStoryboardTool(): Record<string, unknown> {
+  return {
+    type: 'function',
+    function: {
+      name: 'submit_story_output',
+      description: 'Submit the complete BaiBai-Image storyboard result. Put the original JSON object, including images/pages and changes, as a JSON string in response. Do not omit or rewrite any storyboard fields.',
+      parameters: {
+        type: 'object',
+        properties: {
+          response: {
+            type: 'string',
+            description: 'The complete original storyboard JSON object serialized as a string, including all images/pages and changes fields.',
+          },
+        },
+        required: ['response'],
+        additionalProperties: false,
+      },
+    },
+  };
+}
+
+const TWIN_TAIL_TOOL_TRANSPORT_MARKER = '[Yuedu × TwinTail submit_story_output transport]';
+
+/** Add the carrier instruction without changing the preset's inner JSON schema. */
+export function prepareTwinTailToolTransportMessages(messages: PipelineMessage[]): PipelineMessage[] {
+  if (messages.some((message) => typeof message.content === 'string' && message.content.includes(TWIN_TAIL_TOOL_TRANSPORT_MARKER))) {
+    return messages;
+  }
+  const instruction = [
+    TWIN_TAIL_TOOL_TRANSPORT_MARKER,
+    '当前请求提供了 submit_story_output 工具。请通过该工具提交完整结果，response 参数必须是原预设要求的完整 JSON 对象字符串。',
+    'response 内部必须原样保留 images/pages、changes 及每个分镜的全部字段；不要改成单图格式，不要省略角色槽位或状态变更。',
+    '不要在工具外输出分镜正文；如果模型端无法调用该工具，则直接输出原预设要求的 JSON 对象。',
+  ].join('\n');
+  const systemIndex = messages.findIndex((message) => message.role === 'system' || message.role === 'developer');
+  if (systemIndex >= 0) {
+    const next = [...messages];
+    const target = next[systemIndex];
+    next[systemIndex] = {
+      ...target,
+      content: typeof target.content === 'string'
+        ? target.content + '\n\n' + instruction
+        : Array.isArray(target.content)
+          ? [...target.content, { type: 'text', text: instruction }]
+          : String(target.content ?? '') + '\n\n' + instruction,
+    };
+    return next;
+  }
+  return [{ role: 'system', content: instruction }, ...messages];
 }
 
 export function prepareTwinTailIllustrationMessages(
@@ -117,6 +167,16 @@ export interface TwinTailStoryboardResult {
   thinking?: string;
 }
 
+export function validateTwinTailStoryboard(result: TwinTailStoryboardResult | null): string | null {
+  if (!result || result.frames.length === 0) {
+    return '双马尾分镜输出无法解析，请检查模型是否完整返回 images/pages JSON；本次不会降级为单张图片。';
+  }
+  if (result.frames.length > 4) {
+    return `双马尾分镜一次最多生成 4 帧，模型返回了 ${result.frames.length} 帧；请缩短正文范围后重试。`;
+  }
+  return null;
+}
+
 /**
  * Parse BaiBai-Image's multi-frame envelope without forcing it through
  * parseLlmPromptOutput (which intentionally models one yuedu queue task).
@@ -163,10 +223,15 @@ export function parseTwinTailStoryboardOutput(raw: string, allowNl = true): Twin
     return [];
   };
 
-  const candidates = toRecords(parsed.images).length > 0
-    ? toRecords(parsed.images)
-    : toRecords(parsed.pages);
-  const frames = candidates.map((item, arrayIndex): TwinTailStoryboardFrame | null => {
+  const imageCandidates = toRecords(parsed.images);
+  const candidates = imageCandidates.length > 0 ? imageCandidates : toRecords(parsed.pages);
+  const selectedSource = imageCandidates.length > 0 ? parsed.images : parsed.pages;
+  if (Array.isArray(selectedSource) && selectedSource.some((item) =>
+    !item || typeof item !== 'object' || Array.isArray(item)
+  )) {
+    return null;
+  }
+  const mappedFrames = candidates.map((item, arrayIndex): TwinTailStoryboardFrame | null => {
     const prompts = item.prompts && typeof item.prompts === 'object'
       ? item.prompts as Record<string, unknown>
       : {};
@@ -175,7 +240,7 @@ export function parseTwinTailStoryboardOutput(raw: string, allowNl = true): Twin
       item.danbooru ?? prompts.positive_prompt ?? prompts.positive ?? prompts.prompt;
     const nlValue = allowNl ? (item.nl ?? prompts.nl) : undefined;
     const tag = typeof tagValue === 'string' ? tagValue.trim() : '';
-    const nl = allowNl && typeof nlValue === 'string' ? nlValue.trim() : '';
+    const nl = typeof nlValue === 'string' ? nlValue.trim() : '';
     const positive = tag && nl && !tag.includes(nl) ? `${tag}, ${nl}` : tag || nl;
     const negativeValue =
       item.negative_prompt ?? item.negative ?? item.uc ??
@@ -198,9 +263,10 @@ export function parseTwinTailStoryboardOutput(raw: string, allowNl = true): Twin
       index,
       raw: item,
     };
-  }).filter((frame): frame is TwinTailStoryboardFrame => frame !== null);
-
-  if (frames.length === 0) return null;
+  });
+  // Do not silently drop malformed frames and queue an incomplete storyboard.
+  if (mappedFrames.length === 0 || mappedFrames.some((frame) => frame === null)) return null;
+  const frames = mappedFrames as TwinTailStoryboardFrame[];
   return {
     frames,
     changes: parsed.changes,
@@ -234,144 +300,4 @@ export function extractTwinTailStoryboardToolOutput(toolCalls: unknown[]): strin
     }
   }
   return null;
-}
-
-function asNonEmptyString(value: unknown): string | undefined {
-  if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim();
-  return trimmed || undefined;
-}
-
-function toAliasList(value: unknown, ownName: string): string[] {
-  const rawList = Array.isArray(value)
-    ? value
-    : typeof value === 'string'
-      ? value.split(/[,，、;；]+/)
-      : [];
-  const lowerName = ownName.trim().toLowerCase();
-  const seen = new Set<string>();
-  const aliases: string[] = [];
-  for (const item of rawList) {
-    if (typeof item !== 'string') continue;
-    const clean = item.trim();
-    if (!clean || clean.toLowerCase() === lowerName || isGenericCharacterAlias(clean)) continue;
-    const key = clean.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    aliases.push(clean);
-  }
-  return aliases;
-}
-
-/**
- * Convert TwinTail storyboard `changes` metadata into yuedu's standard
- * ExtractedCharacterDraft[] so character cards and continuity memory stay in sync.
- * Supports:
- * - `{ characters: [...] }`
- * - `[ { name, appearance / appearanceTags, aliases, gender, personality, history, status, note } ]`
- * - `{ "角色名": { appearance / appearanceTags, ... } | "tags string" }`
- */
-export function extractCharacterDraftsFromStoryboardChanges(
-  changes: unknown,
-  existingCharacters: CharacterCard[]
-): ExtractedCharacterDraft[] {
-  if (!changes || typeof changes !== 'object') return [];
-
-  let entries: Array<{ fallbackName?: string; item: unknown }> = [];
-  if (Array.isArray(changes)) {
-    entries = changes.map((item) => ({ item }));
-  } else {
-    const obj = changes as Record<string, unknown>;
-    if (Array.isArray(obj.characters)) {
-      entries = obj.characters.map((item) => ({ item }));
-    } else if (obj.characters && typeof obj.characters === 'object') {
-      entries = Object.entries(obj.characters as Record<string, unknown>).map(([k, item]) => ({
-        fallbackName: k,
-        item,
-      }));
-    } else {
-      const reservedMetaKeys = new Set(['summary', 'note', 'notes', 'version', 'scene', 'time', 'location']);
-      entries = Object.entries(obj)
-        .filter(([k]) => !reservedMetaKeys.has(k.trim().toLowerCase()))
-        .map(([k, item]) => ({ fallbackName: k, item }));
-    }
-  }
-
-  const drafts: ExtractedCharacterDraft[] = [];
-  const seenNames = new Set<string>();
-
-  for (const { fallbackName, item } of entries) {
-    if (typeof item === 'string') {
-      const name = fallbackName?.trim() || '';
-      const appearanceTags = item.trim();
-      if (!name || !appearanceTags || isGenericCharacterAlias(name)) continue;
-      const key = name.toLowerCase();
-      if (seenNames.has(key)) continue;
-      seenNames.add(key);
-      const matched = existingCharacters.find(
-        (c) =>
-          c.name.trim().toLowerCase() === key ||
-          c.aliases.some((a) => a.trim().toLowerCase() === key)
-      );
-      drafts.push({
-        name: matched?.name || name,
-        aliases: [],
-        appearanceTags,
-        note: '',
-        ...(matched ? { matchedExistingId: matched.id } : {}),
-      });
-      continue;
-    }
-
-    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-    const rec = item as Record<string, unknown>;
-    const name =
-      asNonEmptyString(rec.name) ||
-      asNonEmptyString(rec.character) ||
-      asNonEmptyString(rec.title) ||
-      asNonEmptyString(fallbackName) ||
-      '';
-    if (!name || isGenericCharacterAlias(name)) continue;
-
-    const appearanceTags =
-      asNonEmptyString(rec.appearanceTags) ||
-      asNonEmptyString(rec.appearance_tags) ||
-      asNonEmptyString(rec.appearance) ||
-      asNonEmptyString(rec.tags) ||
-      asNonEmptyString(rec.visual) ||
-      '';
-    const gender = asNonEmptyString(rec.gender);
-    const personality = asNonEmptyString(rec.personality);
-    const history = asNonEmptyString(rec.history) || asNonEmptyString(rec.background);
-    const status = asNonEmptyString(rec.status) || asNonEmptyString(rec.state);
-    const note = asNonEmptyString(rec.note) || asNonEmptyString(rec.summary) || '';
-    const aliases = toAliasList(rec.aliases ?? rec.alias, name);
-
-    if (!appearanceTags && !gender && !personality && !history && !status && !note) continue;
-
-    const key = name.toLowerCase();
-    if (seenNames.has(key)) continue;
-    seenNames.add(key);
-
-    const matched = existingCharacters.find(
-      (c) =>
-        c.name.trim().toLowerCase() === key ||
-        c.aliases.some((a) => a.trim().toLowerCase() === key) ||
-        aliases.some((a) => a.toLowerCase() === c.name.trim().toLowerCase())
-    );
-
-    drafts.push({
-      name: matched?.name || name,
-      aliases,
-      appearanceTags,
-      note,
-      ...(gender ? { gender } : {}),
-      ...(personality ? { personality } : {}),
-      ...(history ? { history } : {}),
-      ...(status ? { status } : {}),
-      ...(matched ? { matchedExistingId: matched.id } : {}),
-    });
-  }
-
-  return drafts;
 }

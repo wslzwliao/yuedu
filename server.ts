@@ -10,9 +10,10 @@ import net from 'net';
 import os from 'os';
 import path from 'path';
 import { extractProviderResponse } from './src/lib/requestPipeline.ts';
+import { validateNativeCharacterSlotCompatibility } from './src/lib/imageEndpointCompatibility.ts';
 import { buildProviderRequest, type ProviderProtocol } from './src/lib/providerProtocols.ts';
-import { prepareReaderRequest, finalizeReaderResponse, registerReaderRequestHook } from './src/lib/readerRequestAdapter.ts';
-import { extractTwinTailStoryboardToolOutput, isTwinTailBaiBaiImageRequest, twinTailIllustrationRequestHook } from './src/lib/twintailIllustrationAdapter.ts';
+import { prepareReaderRequest, finalizeReaderResponse, registerReaderRequestHook, prepareProviderRequestBody } from './src/lib/readerRequestAdapter.ts';
+import { buildTwinTailStoryboardTool, extractTwinTailStoryboardToolOutput, isTwinTailBaiBaiImageRequest, prepareTwinTailToolTransportMessages, twinTailIllustrationRequestHook } from './src/lib/twintailIllustrationAdapter.ts';
 import { fileURLToPath } from 'url';
 
 dotenv.config();
@@ -1104,6 +1105,9 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       maxTokens = 1200,
       reasoningEffort = '',
       jsonMode = false,
+      twinTailToolTransportEnabled = false,
+      twinTailStoryboardRequest = false,
+      twinTailPreparedBody,
     } = req.body ?? {};
 
     if (typeof baseUrl !== 'string' || !baseUrl.trim()) {
@@ -1253,6 +1257,14 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       attempt: 0,
     });
     let requestMessages = preparedRequest.messages;
+    const isTwinTailStoryboardRequest = twinTailStoryboardRequest === true ||
+      (preparedRequest.taskKind === 'illustration-prompt' &&
+        isTwinTailBaiBaiImageRequest(requestMessages as unknown as Parameters<typeof isTwinTailBaiBaiImageRequest>[0]));
+    const useTwinTailToolTransport = twinTailToolTransportEnabled === true && isTwinTailStoryboardRequest;
+    const twinTailTools = useTwinTailToolTransport ? [buildTwinTailStoryboardTool()] : undefined;
+    if (useTwinTailToolTransport) {
+      requestMessages = prepareTwinTailToolTransportMessages(requestMessages as unknown as import('./src/lib/requestPipeline.ts').PipelineMessage[]) as unknown as Record<string, unknown>[];
+    }
 
     const baseMaxTokens = Number.isFinite(Number(maxTokens))
       ? Math.min(Math.max(64, Number(maxTokens)), 8192)
@@ -1332,6 +1344,9 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
           attempt,
         });
         requestMessages = attemptPreparation.messages;
+        if (useTwinTailToolTransport) {
+          requestMessages = prepareTwinTailToolTransportMessages(requestMessages as unknown as import('./src/lib/requestPipeline.ts').PipelineMessage[]) as unknown as Record<string, unknown>[];
+        }
       }
 
       const attemptMaxTokens =
@@ -1355,16 +1370,43 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
         temperature: reqTemperature,
         maxTokens: attemptMaxTokens,
         reasoningEffort: normalizedEffort,
-        jsonMode: jsonMode === true,
+        jsonMode: jsonMode === true && !twinTailTools,
+        ...(twinTailTools ? { tools: twinTailTools, toolChoice: 'auto' } : {}),
       });
       endpoint = providerRequest.endpoint;
       logTarget = safeTargetUrl(endpoint);
+      const suppliedPreparedBody = twinTailPreparedBody && typeof twinTailPreparedBody === 'object'
+        && !Array.isArray(twinTailPreparedBody)
+        ? twinTailPreparedBody as Record<string, unknown>
+        : null;
+      const outgoingProviderBody: Record<string, unknown> = suppliedPreparedBody
+        ? { ...suppliedPreparedBody }
+        : providerRequest.body;
+      // If the upstream response is empty/truncated, retain TwinTail's prepared
+      // instructions but raise only the protocol's token budget for this retry.
+      if (suppliedPreparedBody && attempt > 0) {
+        if (typeof outgoingProviderBody.max_tokens === 'number') outgoingProviderBody.max_tokens = attemptMaxTokens;
+        if (typeof outgoingProviderBody.max_output_tokens === 'number') outgoingProviderBody.max_output_tokens = attemptMaxTokens;
+        if (outgoingProviderBody.generationConfig && typeof outgoingProviderBody.generationConfig === 'object') {
+          const generationConfig = outgoingProviderBody.generationConfig as Record<string, unknown>;
+          if (typeof generationConfig.maxOutputTokens === 'number') generationConfig.maxOutputTokens = attemptMaxTokens;
+        }
+      }
+      const hostPreparedRequest = prepareProviderRequestBody(outgoingProviderBody, {
+        protocol: providerProtocol,
+        model: logModel,
+        targetUrl: endpoint,
+        attempt,
+        taskKind: preparedRequest.taskKind,
+        stream: outgoingProviderBody.stream === true,
+        caller: 'yuedu-reader-proxy',
+      });
       const upstream = await safeFetch(
         endpoint,
         {
           method: 'POST',
           headers: providerRequest.headers,
-          body: JSON.stringify(providerRequest.body),
+          body: JSON.stringify(hostPreparedRequest.body),
         },
         60000
       );
@@ -1491,8 +1533,7 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       // payload as content for yuedu's existing storyboard queue; never
       // unwrap tool calls for unrelated reader tasks or other plugins.
       const twinTailStoryboardOutput =
-        preparedRequest.taskKind === 'illustration-prompt' &&
-        isTwinTailBaiBaiImageRequest(requestMessages as unknown as Parameters<typeof isTwinTailBaiBaiImageRequest>[0])
+        isTwinTailStoryboardRequest
           ? extractTwinTailStoryboardToolOutput(lastToolCalls)
           : null;
       if (twinTailStoryboardOutput) {
@@ -1958,6 +1999,16 @@ app.post('/api/proxy/image', async (req: Request, res: Response) => {
       customExtraFields,
       charCaptions,
     } = req.body ?? {};
+
+    const slotCompatibilityError = validateNativeCharacterSlotCompatibility(
+      String(payloadFormat),
+      String(model),
+      charCaptions,
+    );
+    if (slotCompatibilityError) {
+      res.status(400).json({ error: slotCompatibilityError });
+      return;
+    }
 
     if (typeof endpointUrl !== 'string' || !endpointUrl.trim()) {
       recordApiLog({

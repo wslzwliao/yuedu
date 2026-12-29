@@ -1,5 +1,5 @@
 export type AppTab = 'shelf' | 'gallery' | 'logs' | 'config';
-export type ConfigSection = 'endpoints' | 'presets' | 'schemes' | 'characters' | 'rules' | 'cleaning' | 'visual-lexicon' | 'audit' | 'local-ai' | 'system';
+export type ConfigSection = 'endpoints' | 'presets' | 'schemes' | 'characters' | 'rules' | 'cleaning' | 'visual-lexicon' | 'audit' | 'local-ai' | 'twintail' | 'system';
 export type ReaderTheme =
   | 'paper'
   | 'parchment'
@@ -113,6 +113,8 @@ export interface IllustrationRecipe {
   storyboardFrameIndex?: number;
   storyboardFrameCount?: number;
   storyboardFrameLabel?: string;
+  /** Persisted rollback token for an explicitly applied TwinTail character review. */
+  twinTailCharacterChangeUndo?: unknown;
 }
 
 export interface Illustration {
@@ -159,6 +161,8 @@ export interface OpenAiConfig {
   customStripTags?: string;
   reasoningEffort?: ReasoningEffort;
   jsonMode?: boolean;
+  /** Use submit_story_output only for detected TwinTail BaiBai-Image requests. */
+  twinTailToolTransportEnabled?: boolean;
 }
 
 export interface PromptBlock {

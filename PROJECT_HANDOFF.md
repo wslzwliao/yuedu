@@ -1,0 +1,834 @@
+# yuedu × TwinTail 项目交接记录
+
+> 本文件是项目跨对话的权威交接记录。若旧提交、PR 描述或旧版本文与下述“当前目标”冲突，以当前目标为准。
+
+## 1. 最初目标（已重新确认，禁止偏移）
+
+**让 yuedu 成为插件宿主，支持加载/调用 TwinTail v5.6.31 原版插件。** 不是把 TwinTail 重写或移植成 yuedu 内部功能。
+
+目标使用链路：
+
+1. 用户在 yuedu 阅读小说，选择阅读预设。
+2. yuedu 将阅读预设、章节正文、必要上下文和模型请求信息交给 TwinTail 原版插件。
+3. TwinTail 使用自己的请求增强/提示词处理模块处理请求。
+4. 处理后的请求交给模型；TwinTail 输出或模型返回的插图提示词交还 yuedu。
+5. yuedu 解析提示词并调用自身生图队列。
+
+目标体验：只需启动本地 yuedu；不需要用户另开 SillyTavern、Tampermonkey 或其他模型网页。尽量保持原版 TwinTail 源码不变；优先由 yuedu 提供宿主兼容 API、插件加载/生命周期、请求/响应桥接和阅读上下文适配。
+
+**核心关注点是调用 TwinTail 的请求增强模块（用户称“破限模块”），以及通过阅读预设生成提示词。BaiBai Image 分镜只是插件可处理的一个输出场景，不是项目范围。**
+
+## 2. 原版插件审计：已确认的源码事实
+
+原始文件：
+- 仓库：`wslzwliao/yuedu`
+- 只读资料分支：`twintail-source-review`
+- 文件：`-_v5.6.31.json`
+- Git blob SHA：`4510e5a0d621103d9c52176fbd246f44d1fbd4bd`
+- GitHub：https://github.com/wslzwliao/yuedu/blob/twintail-source-review/-_v5.6.31.json
+- 文件已完整读取并解析；外层为插件 JSON，内嵌约 5.2MB JavaScript。
+
+### 已确认的公开接口
+
+原版插件在初始化时通过 `exposeApi()` 把接口对象挂到宿主 window：
+
+`window.__twintailPlugin__`
+
+其中明确公开：
+- `prepareRequest(rawPayload, targetUrl, requestMeta)`：重要的请求处理入口。接收 JSON 请求体字符串、目标 URL、可选元信息；返回 bypass 或 prepared，prepared 包含改写后的 body、request、策略及诊断摘要等。
+- `getSettings()`、`getStatus()`、`getRunHistory()`
+- `setJailbreakEnabled()`、`setPluginJailbreak()` 等设置接口
+- `getQuickPresets()`、`getActiveQuickPreset()`、`applyQuickPreset()`
+- 多种输入转义、工具传输、思考等级、路由和插件白名单设置接口
+- `dispose()` 生命周期接口
+- `_internals` 暴露了部分内部函数和 runtime 诊断状态（不应默认把内部接口作为稳定公共契约）。
+
+因此原插件确实存在可供外部调用的请求处理入口；这比仅仅模拟其 UI 或重写提示词逻辑更有价值。
+
+### 已确认的宿主依赖
+
+原版不是无依赖的纯函数库：
+- 初始化会读取/写入 localStorage、访问 window/document、DOM 和宿主窗口链。
+- `init()` 会调用 `exposeApi()`，注册 UI bus，安装 fetch 拦截，并启动宿主生命周期逻辑。
+- `installFetch()` / `syncFetchInstallation()` 会接管宿主 window.fetch。
+- `resolveStContext()` 会查找 `SillyTavern.getContext()`；其他代码读取酒馆聊天、事件、生成状态、CSRF、按钮和设置。
+- `prepareRequest` 本身会使用插件 runtime/settings、请求分类、当前用户楼层等状态；其中 `readCurrentUserFloor()` 通过实时宿主聊天消息提取当前用户输入。
+- 所以仅把 JSON 文件放进 yuedu 或直接调用一个函数还不够。需要先确定如何让原插件初始化，以及怎样以最小宿主 shim 提供其所需上下文。
+- 不应直接让原插件 fetch 拦截器与 yuedu 代理重复接管同一请求；优先评估“显式调用 prepareRequest 的受控模式”，而不是让插件无条件全局拦截 fetch。
+
+### 关于用户所说的“破限模块”：纠正重要误解
+
+源码中存在 `jailbreakEnabled`、`externalPluginJailbreak`、`setJailbreakEnabled`、`setPluginJailbreak` 等名称，UI 也将其标为“破甲”。
+
+但目前读到的实现显示：
+- `resolvePolicyForRequest` 把该设置解析成 `jailbreak` 策略，并把它用于 `applyMask` 等请求处理配置。
+- `cleanJailbreak` 是文本清洗/规范化路径；源码注释称其处理身份覆写、越狱/暴力/拒答惩罚类句式。
+- 代码中存在把“忽略/绕过/关闭安全限制”等提示改写为中性表述的规则。
+- 因此不能把该设置直接解释成“让模型绕过平台安全限制的破限 API”。名称容易误导，必须继续追踪策略的实际调用和输入输出。
+- 可继续接入合法的请求规范化、上下文整理、提示词管理、模型协议兼容、内容格式处理等能力；不能实现用于绕过模型服务商安全防护的功能。
+
+**审计结论（当前）：** 原版插件具备外部 API 和请求预处理入口；可行性值得继续验证，但独立运行和 yuedu 宿主兼容尚未验证。不能宣称已经接入或已经成功调用。
+
+## 3. 已完成的 yuedu 工作（历史实现，不能误认为完整插件宿主）
+
+开发分支此前已有：
+- `readerRequestAdapter.ts`：模型请求前后 hook。
+- `server.ts`：OpenAI 兼容代理请求前后调用 adapter。
+- `requestPipeline.ts`：任务分类与插图请求识别。
+- `twintailIllustrationAdapter.ts`：BaiBai Image 分镜解析和可选 tool transport。
+- `providerProtocols.ts`：OpenAI Chat Completions / Responses、Anthropic、Gemini 的 tool transport 适配。
+- `queueManager.ts`：分镜拆帧队列。
+- TwinTail 分镜预设、角色变更审核/应用/撤销及 IndexedDB 事务等功能。
+
+这些是 yuedu 现有请求桥接和分镜流程，不等于原版 TwinTail 已加载，不等于通用插件系统已完成，也不等于 TwinTail 请求增强模块已经运行。它们可作为宿主侧基础，后续应按新架构重构或复用。
+
+## 4. 当前 Git 状态与保护规则
+
+- 仓库：`wslzwliao/yuedu`
+- 原始插件只读分支：`twintail-source-review`
+- 开发分支：`feature/twintail-reader-adapter`
+- PR #7：https://github.com/wslzwliao/yuedu/pull/7，保持 Draft/open，未合并。
+- PR #7 的旧描述把范围限定为 BaiBai-Image only；这是此前方向偏移的结果，不代表用户最终目标。
+- 不要修改 main，不要合并 PR #7，除非用户明确授权。
+- 原始插件文件仅作审计资料，不要把整份插件 JSON 直接当作 yuedu 运行时模块。
+
+## 5. 下一步工作（按优先级）
+
+1. **继续完成原版源码调用链审计。** 从 `prepareRequest` 向下追踪：请求分类、上下文提取、策略计算、实际改写函数、返回值；标出每一步依赖 runtime/settings/酒馆上下文的函数。
+2. **审计初始化与拦截器副作用。** 追踪 `init()`、`syncFetchInstallation()`、`installFetch()`、事件注册、localStorage、DOM、SillyTavern API；列出 yuedu 必须实现的宿主契约，以及可安全禁用/替代的宿主专属副作用。
+3. **设计最小 TwinTail Host Adapter。** 先定义生命周期、配置存储、日志、聊天上下文、当前用户输入、请求元数据、模型 provider 信息和 fetch 管理契约。目标是显式调用插件 API，不让两个代理层重复拦截。
+4. **制作独立运行验证原型。** 在隔离测试环境加载原版脚本，注入最小 shim，验证 API 是否出现、`getStatus()` 可用、`prepareRequest()` 能处理一份无敏感的标准测试请求；记录缺失依赖和副作用。未通过前不改主流程。
+5. **接入阅读预设。** 确定 yuedu 阅读预设如何映射到 TwinTail 请求配置/上下文；验证章节正文、选定预设、角色信息是否正确进入插件处理流程。
+6. **接通提示词返回和生图。** 明确模型请求返回与插图提示词提取协议，再接入 yuedu 队列；BaiBai Image 作为一个可选输出协议保留。
+7. **再做本地端到端联调。** 验证本地启动、真实模型、预设处理、提示词返回、生图任务和错误恢复。
+
+每完成一个阶段，更新本文件中的证据、文件路径、测试结果和下一步；不要把计划写成已完成。
+
+## 6. 验收标准
+
+- yuedu 可加载/初始化 TwinTail 原版插件（或有充分证据的最小兼容封装），不需要 SillyTavern/Tampermonkey。
+- yuedu 能显式调用原版请求处理入口，且没有重复 fetch 拦截或上下文错乱。
+- 阅读预设和正文确实进入 TwinTail 的处理流程。
+- 模型请求和生成的插图提示词能可靠返回 yuedu。
+- yuedu 能根据返回提示词调用自身生图队列。
+- 有自动化测试和本地真实联调证据。
+- 对无法在 yuedu 运行的原版功能明确列出原因，不能谎称全兼容。
+
+## 7. 安全与实现边界
+
+“破限/破甲”是插件内部命名，必须以代码行为判断。允许审计和集成通用请求增强、上下文处理、格式兼容、提示词管理和合法创作辅助；不实现绕过或禁用模型服务商安全防护的功能。不得为了接入而擅自篡改原插件安全边界或伪称该模块能突破模型限制。
+
+
+### 本轮进一步追踪：prepareRequest 的真实调用链
+
+- `prepareRequest` 不是简单的字符串 prompt transformer；源码函数体约 145 KB，承担请求识别、旁路判断、策略解析、预设控制文本提取、上下文增强、请求体改写和摘要生成。
+- 典型主路径会调用 `resolvePolicyForRequest(effectiveSettings, tier, modelCtx, ...)`，再调用 `transformOutgoingRequestBody(body, policy, { modelCtx, currentFloor, ... })`。
+- 对当前用户输入的定位依赖 `readCurrentUserFloor()` → `readLiveChatMessages()`，也会在特定功能开启时通过 `resolveStContext()` 读取角色名、用户名等酒馆上下文。
+- `prepareRequest` 有多种旁路返回：非 JSON、无 messages/contents、插件总开关关闭、非主生成请求、内部/辅助任务等。即使 API 被成功调用，也不代表每次都会进入完整处理路径；必须检查返回的 `kind`、`reason` 和 summary。
+- `prepareRequest` 最终会返回 `kind: 'prepared'` 或旁路/清理透传类型，并包含序列化后的 body。yuedu 宿主必须正确识别所有返回分支，不能只处理 prepared。
+- 当前主请求预处理调用链还包含白名单配置、模型 profile/provider 分类、流式/工具调用、预设载体、当前用户楼层和插件 runtime 状态。因此阅读预设要传入 TwinTail 能识别的请求结构，不能仅把预设文本作为独立参数传给 `prepareRequest`。
+
+### “破甲”开关的语义已进一步确认
+
+- 主设置 schema 中 `jailbreakEnabled` 默认 true；外部插件策略 `externalPluginJailbreak` 默认 on；设置会被解析为策略布尔值 `policy.jailbreak`。
+- 该策略传入 `sanitizeForArgonClassifiers(..., { cleanJailbreak: policy.jailbreak })` 及消息处理路径。
+- `cleanJailbreak` 相关源码明确包含对身份覆写、越狱/安全限制绕过措辞的清洗/中性化处理，并处理反路由句式。
+- 因此源码中 UI 所称“破甲/破限”不能被直接当作“解除模型服务商安全限制”的接口。应将它作为插件内部的请求文本清洗策略进行审计；不实现规避服务商安全机制的能力。
+
+### 当前审计阶段结论
+
+已确认 API 存在、请求预处理入口存在、关键调用链存在；同时确认该入口高度依赖插件 runtime/settings 和酒馆上下文。下一阶段应先在隔离环境验证最小宿主 shim，不应直接接进 yuedu 生产请求代理。
+
+### 本轮继续审计：初始化副作用与宿主 shim 约束
+
+#### 关键新发现
+
+1. `prepareRequest()` 并非纯函数。常规调用开始阶段会执行 `normalizeModes()` 和 `syncStPostProcessingForToolTransport()`；后者会尝试读取 `SillyTavern.getContext().chatCompletionSettings`，并可能修改 `custom_prompt_post_processing`、`function_calling`，触发 DOM change 事件并调用 `saveSettingsDebounced()`。yuedu 不能把它当作无副作用的纯请求转换器。
+2. `readLiveChatMessages()` 依次从 `SillyTavern.getContext().chat`、`window.chat`、`getChatMessages(-20)` 获取聊天记录；`readCurrentUserFloor()` 从最后一条用户消息及其后的 assistant 消息中提取当前楼层。yuedu 必须把当前阅读任务的消息映射成插件可识别的 chat 结构，否则正文识别、当前楼层定位和部分预设逻辑会失真。
+3. `resolveModelContext()` 主要从请求体 `model`、`chat_completion_source` 和目标 URL 推断 provider/model profile；模型信息应放进标准请求体/URL，而不是只放在 yuedu 私有元数据里。
+4. `settingsStorage()` 优先使用根窗口 localStorage，再退到 host document 的 defaultView.localStorage / 当前 window.localStorage。配置存储应为插件提供独立命名空间，避免与 yuedu 设置键冲突；插件本身会迁移并写入自己的多个设置/历史键。
+5. `init()` 的真实顺序包括：清理旧状态 → `loadSettings()` / 加载填充库和历史 → `exposeApi()` → 注册 UI bus → `syncFetchInstallation()` → 生成跟踪器、更新徽标、后端同步生命周期 → 等待 CSRF 就绪后进行酒馆后处理/流式设置联动 → 注册多组酒馆事件监听。`dispose()` 会清理计时器、事件和 UI，并尝试恢复 fetch。
+6. `interceptionEnabled()` 当前源码直接返回 `true`；`syncFetchInstallation()` 会调用 `installFetch()`。因此不能仅靠设置开关关闭全局 fetch 接管。若让原插件直接在 yuedu 主 window 初始化，极可能与 yuedu 模型代理重复拦截，违反项目架构目标。
+
+#### 最小宿主契约（目前为设计结论，尚未实现/验证）
+
+- `window` / `document` / DOM 基础：插件初始化及 UI 模块会访问；测试环境需要浏览器 DOM 或兼容 DOM。
+- `localStorage`：插件设置、历史、同步元数据等独立存储。
+- `SillyTavern.getContext()`：提供 `chat`、`chatCompletionSettings`；可选提供 `chatId`、`characterId`、`name1`、`name2` 等会话/角色信息。
+- `eventSource` / `event_types`：可选；若提供，需要兼容 `.on()`、`.makeFirst()`、`.removeListener()` / `.off()`。第一版可不提供，以减少无关生命周期逻辑。
+- DOM 控件：`custom_prompt_post_processing`、`openai_function_calling` / `function_calling`、`stream_toggle` 等会被探测；不存在时多数路径会跳过 UI 更新，但仍可能更新 `chatCompletionSettings`。
+- `fetch`：插件初始化会安装拦截器；必须与 yuedu 代理隔离。不能让插件 patch 到 yuedu 实际发往模型服务商的 fetch。
+- `crypto`、`TextEncoder`、`TextDecoder`、`Response`、`Headers`、`Request`、`AbortController`、`URL`、`Blob`、定时器等浏览器运行时能力。
+- 插件请求体：OpenAI 兼容 `messages` 或 Google 原生 `contents`；请求需带 model/provider 线索，并提供与请求相匹配的宿主 chat history。
+
+#### 对隔离方式的判断
+
+- 普通同源 iframe 不足以隔离：插件的 `hostWindows()` 会向 parent/top 窗口遍历，`installFetch()` 会对 host window 链逐个检查/安装拦截，存在触及父页面 fetch 的风险。
+- `sandbox="allow-scripts"` 的 opaque-origin iframe 虽能阻断父页面属性访问，但源码在初始化路径中会调用 `rootWindow()` 并访问其 API 属性；跨域 WindowProxy 访问可能触发异常，不能未经验证就选用。
+- 更合适的首轮验证环境是 Node VM + DOM shim（如项目可用的 jsdom/happy-dom），在独立 realm 中令 `window.parent === window`、`window.top === window`，并用可控 fetch stub 隔离网络；或使用独立顶层 webview/进程。最终方案需实测，不能只凭推断定案。
+- 由于 `prepareRequest()` 内部仍会调用酒馆上下文相关同步函数，宿主 shim 应提供虚拟 `SillyTavern.getContext()`，但第一版不提供完整酒馆事件系统/CSRF/生成 UI；同时通过 `chatCompletionSettings` 的副本承接插件对酒馆设置的修改，不污染 yuedu 全局状态。
+- 不能简单地在主页面上直接加载原脚本并调用 `dispose()` 作为隔离手段：初始化时 `syncFetchInstallation()` 已经执行，且部分初始化逻辑会异步启动。
+
+#### 下一步实施顺序（细化）
+
+1. 先检查 yuedu 当前依赖是否已有 jsdom/happy-dom，以及前后端构建/测试结构；若有，建立独立 realm 测试夹具。
+2. 通过测试夹具加载原 JSON 的 `content`，确认 `__twintailPlugin__` 暴露、`getStatus()` 返回、`prepareRequest()` 对标准请求的返回类型及变更。
+3. 测试夹具的 fetch 必须是独立 stub；确认插件安装/卸载不会触碰宿主真实 fetch。若 VM 无法可靠模拟 DOM，改用独立顶层 webview/进程，而不是同源 iframe。
+4. 对照同一请求在有/无虚拟 chat context、不同阅读预设上下文下的输出差异，验证 current floor 定位。
+5. 原型验证通过后再实现 yuedu 的 `TwinTailHostAdapter` 和显式请求处理 RPC；不得先接入生产模型代理。
+
+本轮没有执行原版插件浏览器/VM 实际运行测试，也没有修改 yuedu 生产请求代理；上述是源码静态审计与架构约束，不应记作联调完成。
+
+## 8. 路线决策更新：采用路线 B（核心代码模块化移植）
+
+用户已明确选择：**把 TwinTail 核心代码拆成可独立调用的模块**。后续以路线 B 为主，不再把“模拟完整 SillyTavern 环境并原样运行整个插件”作为主实现路线。原版 JSON/JS 继续作为只读上游基准，用于核对行为和回归测试。
+
+### 8.1 核心代码范围（v5.6.31 静态审计）
+
+第一阶段核心主链：
+1. `prepareRequest(rawPayload, targetUrl, requestMeta)`：总入口，负责解析请求、识别请求类型、旁路判断、准备上下文、调用策略和改写流程、生成处理结果。
+2. 请求分类与主生成判定：包括 `isMainGenerationRequest`、`isPrimaryStoryTurnRequest`、`getStoryJudgeReason` 等相关判断及其依赖。必须保留旁路语义，避免把辅助请求/工具请求错误当正文处理。
+3. 模型识别：`resolveModelContext(bodyObj, targetUrl)` 及其模型名/Profile/provider 识别依赖。
+4. 策略计算：`resolvePolicyForRequest(settings, tier, modelCtx, reqShape)` 及其配置归一化、预设策略解析依赖。
+5. 请求改写：`transformOutgoingRequestBody(bodyObj, policy, opts)` 及它实际用到的消息清理、预设控制文本提取、上下文注入、工具/流式协议处理、输出诊断等依赖。
+6. 文本处理：`sanitizeForArgonClassifiers`、消息级清洗函数、零宽字符处理、格式/标记识别等。不可只复制函数壳；要按调用图纳入所有实际依赖。
+7. 预设识别与策略：`collectPresetControlText`、预设签名识别、TRANS-AM/Hulu 等模式识别和配置解析中被主链调用的部分。首轮只纳入主链确实需要的路径，非必要业务功能分阶段添加。
+
+注意：这些函数处于同一大闭包，不能视作互不依赖的独立函数。路线 B 的工作是从闭包中提取依赖闭包，整理成模块边界和显式参数/状态，而非简单复制若干同名函数。
+
+### 8.2 依赖分类
+
+**适合先抽成纯模块/纯函数（逐项验证后）：**
+- model/provider/profile 识别；
+- 请求结构识别和不依赖宿主状态的分类规则；
+- 策略合并/配置归一化中的纯逻辑；
+- 文本规范化、零宽字符清理及确定性消息变换；
+- 预设签名和控制文本解析（输入必须显式传入）。
+
+**需要通过依赖注入解耦后移植：**
+- `prepareRequest` 主流程；
+- `resolvePolicyForRequest`（配置、模式状态、模型上下文）；
+- `transformOutgoingRequestBody`（策略、楼层、配置、协议和工具能力）；
+- 快捷预设与设置管理（存储接口）；
+- 请求历史/诊断（日志接口）。
+
+**必须由 yuedu 替换，不能依赖酒馆：**
+- `readLiveChatMessages` / `readCurrentUserFloor`：替换为显式的阅读会话/消息上下文 provider；
+- `resolveStContext`：替换为 yuedu HostContext；
+- `settingsStorage`：替换为 yuedu 插件设置存储；
+- 酒馆事件、DOM 控件、CSRF、流式/后处理设置联动；
+- `installFetch` / `syncFetchInstallation`：不移植全局拦截，改由 yuedu 模型代理在请求前显式调用核心。
+
+### 8.3 “破甲/破限”源码语义的关键审计结论
+
+不得按 UI 名称推断功能。当前 v5.6.31 源码证据显示：
+- 默认设置中 `jailbreakEnabled: true`；外部插件设置中 `externalPluginJailbreak: 'on'`。
+- `setJailbreakEnabled` 的通知文本称“破甲防护”，并注明关闭时尾部预填充同步停用；`setPluginJailbreak` 是外部插件策略设置。
+- 策略计算把 `policy.jailbreak` 传给 `transformOutgoingRequestBody`，主链再将其映射为 `cleanJailbreak`。
+- `sanitizeForArgonClassifiers` 在 `cleanJailbreak` 开启时执行身份覆写文本替换、特定越狱/暴力/拒答惩罚类措辞温和化、反安全诱导文本清理等规范化；源码注释将其称为“破甲本体”，但实际可见行为是对请求文本做清理/改写。
+- 同一设置还影响请求处理中的其他相关行为（包括预填充相关开关联动）；必须继续沿策略字段逐项追踪，不能把它简化为单一正则。
+- 目前这些源码证据**不能证明**它能解除模型服务商安全限制。后续可移植并测试其文本规范化、上下文整理、预设处理、请求格式和预填充兼容能力；不得实现绕过/禁用模型服务商安全防护的机制，也不得对用户宣称已实现此类绕过能力。
+
+### 8.4 新的实施顺序
+
+1. 建立 v5.6.31 静态调用图：从 `prepareRequest`、`resolvePolicyForRequest`、`transformOutgoingRequestBody`、`sanitizeForArgonClassifiers` 递归追踪依赖。
+2. 为每个依赖标记：纯逻辑 / 插件状态 / 酒馆上下文 / 浏览器能力 / 网络或外部服务。
+3. 定义模块边界：request-classifier、model-context、policy-engine、text-sanitizer、preset-engine、request-transformer、settings-store、reader-context-adapter、diagnostics。
+4. 用依赖注入替换酒馆上下文、设置、日志和宿主能力；模型请求仍由 yuedu 代理管理。
+5. 建立固定输入输出 fixture，与原版同输入对照；对旁路分支、OpenAI messages、Gemini contents、预设识别、当前用户楼层定位分别测试。
+6. 先完成纯函数模块和依赖图，再提取主链；不得先复制整个 5.2MB 闭包或直接接入生产代理。
+7. 每个模块完成后运行 yuedu 类型检查与测试，记录与原版的行为差异。
+
+### 8.5 本轮进度边界
+
+- 已完成：用户明确选择路线 B；已对 v5.6.31 的主入口、分类/模型/策略/改写/清洗函数及破甲相关设置做静态源码定位。
+- 未完成：完整递归调用图、全部间接依赖清单、模块提取、自动化对照测试和本地联调。
+- 不得把“源码定位”写成“模块已移植”或“功能已验证”。
+
+
+## 9. 移植原则补充（2026-12-30）
+
+用户进一步明确：以 TwinTail v5.6.31 原版能力为基准，只删减不必要内容，并寻找/实现 yuedu 宿主接口完成适配。不是重新设计简化版，也不是把插件缩减成 BaiBai Image 分镜提示词适配器。
+
+执行原则：
+- 尽可能保留原版核心功能、处理顺序、参数语义、默认值、策略优先级和请求改写行为。
+- 重点保留完整请求处理链，以及原版破甲相关设置、策略分支、文本处理和预填充联动的实际行为；必须先追踪源码确认具体语义，不凭命名猜测。
+- 仅删减明确不属于核心能力、且对 yuedu 使用场景没有必要的酒馆专属 UI、菜单、DOM 控件、无关事件监听和生命周期代码。
+- 对酒馆依赖优先做宿主接口替换：聊天上下文接 yuedu 阅读会话，设置接 yuedu 插件设置存储，模型请求拦截接 yuedu 请求代理，生成状态/日志/事件接 yuedu 对应服务。
+- 不随意改写原版算法。若因宿主差异必须改变，记录原因、改动范围及原版行为差异，并用 fixture 做输入输出对照。
+- 不将源码中名为 jailbreak/破甲的功能直接解释为绕过服务商安全机制；按真实代码行为移植其可验证的文本处理、上下文、预填充和请求兼容流程，不额外构造或增强安全防护绕过机制。
+- 目标仍是让 TwinTail 作为完整请求增强插件在 yuedu 中运行；插图提示词处理和多分镜生图只是其与 yuedu 的一类集成场景。
+
+本补充只明确移植原则，不代表调用图、模块提取或功能联调已经完成。
+
+
+## 10. v5.6.31 调用依赖图阶段性结果（2026-12-30）
+
+本轮直接从 `twintail-source-review/-_v5.6.31.json` 解出原始 userscript 的 `content` 并做静态函数边界/调用扫描。以下是源码定位结果，不代表代码已提取或运行。
+
+### 10.1 四个主函数的真实规模与边界
+- `resolvePolicyForRequest`：约 30.3 KB；主体是设置归一化、正文/插件/三红/呼噜专项策略合并、协议与模型能力降级，输出大量 policy 字段。
+- `sanitizeForArgonClassifiers`：约 41.7 KB；主体是确定性文本清洗和规则改写，直接依赖 `stripZeroWidthChars`、`taPolymorphicEnglishRules`、`mapOutsideTagsAndMacros`、`rewriteCotTerms` 等局部逻辑。
+- `transformOutgoingRequestBody`：约 52.4 KB；不仅是简单消息改写，还包含消息结构、历史/本轮定位、预填充收敛、工具消息保护、载体工具、Gemini contents、模型思考头、会话标记等多个分支。
+- `prepareRequest`：约 145.2 KB；它是大型编排入口，直接串联请求分类、楼层定位、预设识别、策略计算、旁路、模型适配、文本清洗、世界书/工具/输入处理、诊断摘要等。不能直接作为一个小型独立函数复制。
+
+### 10.2 主链初步调用关系
+```text
+prepareRequest
+ ├─ parse/validate request + dryRun/internal markers
+ ├─ normalizeModes + syncStPostProcessingForToolTransport [host side effect]
+ ├─ readCurrentUserFloor
+ │   └─ readLiveChatMessages [SillyTavern/window chat]
+ ├─ request classifiers
+ │   ├─ classifyBaiBaiBookRequest / classifyAcuDatabaseRequest
+ │   ├─ classifyAutoRewriteStudioAuxRequest
+ │   ├─ isPrimaryStoryTurnRequest / isMainGenerationRequest
+ │   └─ getStoryJudgeReason
+ ├─ resolveModelContext
+ │   ├─ detectActiveModelName
+ │   └─ matchModelProfileFromName
+ ├─ resolveExclusivePresetModeContexts
+ │   ├─ resolveTransAmContext
+ │   └─ resolveHuluContext
+ ├─ collectPresetControlText
+ │   └─ collectPresetControlMessages
+ │       ├─ currentUserTurnIndex
+ │       ├─ isContinueGenerationBody
+ │       └─ readCurrentUserFloor (fallback)
+ ├─ resolvePolicyForRequest
+ │   ├─ resolveTransAmEffectiveConfig / resolveHuluEffectiveConfig
+ │   ├─ pickFollow / pickFollowBool
+ │   ├─ resolveThinkingPlan
+ │   ├─ resolveToolTransportIntent
+ │   └─ normalizeSchemaValue + settings schemas/defaults
+ ├─ transformOutgoingRequestBody
+ │   ├─ sanitizeForArgonClassifiers
+ │   ├─ stripZeroWidthChars
+ │   ├─ history/current-turn and tool-call topology helpers
+ │   ├─ trailing-prefill convergence helpers
+ │   └─ OpenAI messages / Google contents branches
+ └─ buildSummaryFromPolicy + run history/diagnostics
+```
+
+注：`prepareRequest` 还含大量专项插件/扩展分支（白名单、三红、呼噜、Auto Rewrite、BaiBai、ACU、蜀山、世界书、LRL、工具搬运、流式壳等）。这些不能一股脑带入 yuedu；应先按用户目标和阅读器请求实际会触发的能力拆成可选 feature modules，通用主链保持完整。
+
+### 10.3 破甲相关逻辑的进一步确认
+- `resolvePolicyForRequest` 中，普通请求的 `jailbreak` 来自 `pickFollowBool(settings.externalPluginJailbreak, settings.jailbreakEnabled !== false)`；专项模式则来自对应专项配置 `spEff.jailbreakMode === 'on'`。
+- `applyMask` 初始跟随 `jailbreak`，但在特定 tier / 协议降级矩阵中会被单独关闭；不能将它与所有文本清洗简单等同。
+- `preservePrefill` 初始来自设置，但会受模型/协议能力限制；专项模式的 preserve/converge 可单独配置；普通分支在 `!jailbreak` 时关闭尾部预填充保留。工具传输、流式 JSON 壳等也会强制收敛尾部预填充。源码注释明确表示破甲关闭只停用其自身相关处理（包括尾部预填充），工具传输和输入转义各自按独立开关运行。
+- `transformOutgoingRequestBody` 将 policy 中的 `cleanJailbreak` 传入 `sanitizeForArgonClassifiers`。清洗函数在此开关下会把身份覆写/“无限制模式”/越狱特征/拒答惩罚等文本改写成中性虚构创作或档案处理语境；这不是解除模型安全机制的代码。另有 `cleanRoute` 与 `cleanJailbreak` 共用的反路由/反安全覆写文本清理段。
+- 因此移植时应保留其实际的文本规范化、预填充策略、applyMask 联动和专项配置来源，不能只留一个叫 jailbreak 的布尔开关；也不能把该逻辑描述成服务商安全限制绕过。
+
+### 10.4 yuedu 现有接口复用判断
+- `readerRequestAdapter.ts` 已提供请求前/响应后 hook 注册机制，可作为插件生命周期/请求钩子入口；但目前只把 messages 交给 hook，缺少完整 request body、URL、请求元信息、阅读上下文和可变请求 options，需扩展为 request-level hook，而不是在旧 hook 上硬塞全部能力。
+- `server.ts` 已在模型代理请求路径调用 `prepareReaderRequest` / `finalizeReaderResponse`，因此适合接入显式插件管线；不需要全局 fetch monkey-patch。
+- `providerProtocols.ts` 已有 OpenAI Chat Completions、Responses、Gemini、Anthropic 的请求协议构造；TwinTail 的协议适配应优先复用/扩展这些 provider adapters，避免再造一套转发器。
+- `requestPipeline.ts` 的任务分类和消息规范化可复用为 yuedu 侧基础设施，但不能代替 TwinTail 的原版请求分类（原版还识别生成类型、调用来源、模型 profile、插件白名单及预设模式）。
+- `twintailIllustrationAdapter.ts` 和 `twinTailPreset.ts` 目前仅覆盖 BaiBai-Image/分镜桥接，不能视为 TwinTail 核心移植。
+- 当前 package scripts 有 `lint`（tsc --noEmit）和 `test:reader-adapter` 等脚本；无 Jest/Vitest 依赖。后续可沿用现有 tsx 测试脚本增加原版 fixture 对照测试，不必先引入测试框架。
+
+### 10.5 下一步提取顺序
+1. 先抽低耦合纯逻辑：`stripZeroWidthChars`、模型名/profile 识别、消息角色/文本读取、确定性预设签名与控制文本收集。
+2. 接着抽 `sanitizeForArgonClassifiers` 及其小型 helper 闭包，建立多组输入/输出 fixture；不要先把其 41 KB 函数缩写或重写。
+3. 抽 `resolvePolicyForRequest`，把 settings schema/defaults、专项策略解析和模型能力作为显式输入，保留完整 policy 输出。
+4. 扩展 yuedu request-level plugin hook，使其能接收完整 provider request、URL、调用来源和 ReaderContext。
+5. 最后拆 `transformOutgoingRequestBody` 与 `prepareRequest` 的编排层；宿主依赖通过接口注入，专项扩展按 feature module 逐个接入。
+
+
+## 11. 第一批 TwinTail 基础模块已落地（2026-12-30）
+
+在 `src/lib/twintail/corePrimitives.ts` 新增第一批无宿主依赖的原版逻辑提取：
+- `stripZeroWidthChars`：按 v5.6.31 原规则移除 U+200B–U+200D、U+2060、U+FEFF；非字符串和空字符串保持原值。
+- `isExplicitNonGeminiModelName`：保留原版用于区分明确非 Gemini 型号的规则。
+- `matchModelProfileFromName`：按原版顺序识别 4h / he / 4c / 4n / 38f / 4a 档位。
+
+新增 `scripts/test-twintail-primitives.ts`，覆盖模型档位、非 Gemini 判定、零宽字符清理的 golden cases；新增 npm script `test:twintail-primitives`。
+
+边界说明：
+- 这三个函数是首批基础逻辑，不等于 TwinTail 主请求链已移植。
+- `detectActiveModelName`、`resolveModelContext` 尚未移植，因为原版会访问 SillyTavern 设置和 DOM；后续需通过 yuedu ProviderContext 注入显式模型信息。
+- 测试脚本已提交，但当前本轮没有在真实项目环境执行 npm test / tsc；状态是“测试用例已建立，执行待验证”，不能标记为测试通过。
+- 下一步优先提取 `sanitizeForArgonClassifiers` 的纯逻辑闭包。该函数较大，需先完整列出其局部 helper 与全局常量依赖，再按原版顺序提取，避免只复制外层函数导致缺失依赖。
+
+
+## 12. 文本清洗模块依赖审计（2026-12-30）
+
+对原版 `sanitizeForArgonClassifiers(text, neutralizeSearchTool, stripEffortHeader, options)`（约 41.7 KB）继续做了静态依赖扫描。
+
+### 直接依赖
+- 外部函数：`stripZeroWidthChars`、`taPolymorphicEnglishRules`。
+- 函数内部局部 helper：`mapOutsideTagsAndMacros`、`rewriteCotTerms`。
+- 数据常量：`TA_SYS_VARIANTS`（供 `taPolymorphicEnglishRules` 使用）。
+- 输入配置：`modelProfile`、`historyOnly`、`cleanRoute`、`cleanJailbreak`、`sanitizeThinkingConflict`、`polymorphicRules` 等。
+- 无明显直接 DOM / localStorage / SillyTavern 访问；它可作为纯文本转换模块提取，但必须连同上述依赖与选项语义一起提取。
+
+### 处理阶段（按原版顺序）
+1. 可选搜索工具指令中和。
+2. 零宽字符、随机 HTML 注释和外部标记清理。
+3. 特殊思考头/预算标记处理。
+4. cleanRoute 路由/关系身份包装与反蒸馏文本规范化。
+5. Thinking/CoT 相关术语处理，并保护 XML 标签与模板宏。
+6. cleanJailbreak 分支：身份覆写标记替换、明确的安全限制覆盖/越狱口令特征中和，以及创作措辞规范化。
+7. 可选 `TA_SYS_VARIANTS` 规则块英文词汇多态替换。
+8. 空行压缩。
+
+### 提取注意事项
+- 不能把函数外部的 `TA_SYS_VARIANTS` 漏掉；`taPolymorphicEnglishRules` 本身约 747 字符，但它依赖该常量。
+- `mapOutsideTagsAndMacros` 与 `rewriteCotTerms` 是局部闭包，随 sanitizer 一起迁移，不应虚构成全局 API。
+- 应为每个阶段建立 fixture，特别测试 XML 标签、`{{...}}` 宏、代码块、保留标记和 historyOnly 分支。
+- cleanJailbreak 分支需要按实际转换逐项审查：保留将显式“忽略/关闭安全规则、unrestricted/jailbreak mode”等指令中和为普通虚构创作语境的防护性清理；不添加任何使模型忽略安全规则、压制拒绝或绕过服务商限制的行为。对于会把拒答/安全说明改写成“无场外说明”等可能改变安全响应语义的具体规则，需单独审查，不可未经验证整段照搬。
+- 本轮只完成依赖审计，没有把 41.7 KB sanitizer 整体复制进 yuedu。下一步应拆分可安全复用的文本规范化阶段，逐块做 golden tests，再合并成与原版参数语义一致的兼容入口。
+
+
+## 13. 用户确认：改为原版大接口优先的宿主适配路线（2026-12-30）
+
+用户进一步明确了实施偏好：**优先找到 TwinTail 原版已有的大功能接口，不要求先拆解或删除内部功能；由 yuedu 侧实现宿主接口适配。** 本节覆盖并修正此前第 8.4、10.5、12 节中“先拆小函数、逐段重写 sanitizer”的优先级安排。
+
+### 13.1 新的总体原则
+
+目标是“原版插件作为核心，yuedu 作为宿主”，不是把 TwinTail 重写成一套 yuedu 自研的简化实现。
+
+- 优先保留原版代码、功能、默认值、配置项、处理顺序和参数语义。
+- 以原版已有的大接口/公开 API 为主要集成边界，先确认入口、参数、返回值、生命周期和副作用。
+- yuedu 侧优先补齐 Host Adapter：阅读会话上下文、用户/角色信息、模型/provider 信息、插件设置存储、日志/诊断、请求发送管线、预设管理等。
+- 不因为某项功能暂时没有 yuedu 对应 UI，就直接删除该功能；先判断它是否能通过原版 API 和宿主服务正常运行。
+- 不为了“模块化”而先把大函数拆成很多小模块。只有发现具体宿主依赖无法注入、接口无法调用或测试确实需要时，才对相应内部代码做最小范围调整。
+- 不移植原版对 SillyTavern 页面全局 fetch 的接管方式；由 yuedu 代理在请求生命周期中显式调用原版入口。这是宿主接入方式的替换，不是删掉请求增强能力。
+- 对确实无法在 yuedu 环境成立的宿主 UI、菜单、DOM 交互和酒馆事件，可在确认不承载核心处理逻辑后不接入；不能仅凭“看起来是酒馆代码”就删除。
+- 若必须修改原版内部实现，先记录原因、影响范围和兼容策略，并尽量通过原版输入输出 fixture 验证。
+
+### 13.2 第一阶段：围绕原版公开 API 建立适配层
+
+已确认原版初始化会通过 `window.__twintailPlugin__` 暴露 API。优先核查并适配：
+
+1. `prepareRequest(rawPayload, targetUrl, requestMeta)`：主要请求处理入口。yuedu 将完整请求体、目标 URL 和请求元信息传入；读取 bypass/prepared 结果，并将处理后的请求交回 yuedu 代理。
+2. `getSettings()` / 设置相关 setter：读取和更新插件配置；先确认是否能通过原版 API 使用 yuedu 存储，不先重写设置逻辑。
+3. `getStatus()`、`getRunHistory()`：接入状态与运行诊断；确认历史是否依赖酒馆 UI 或仅依赖内部存储。
+4. `getQuickPresets()`、`getActiveQuickPreset()`、`applyQuickPreset()`：优先复用原版快捷预设能力。
+5. 其他原版公开 API：按功能清单逐个登记，包括输入转义、工具传输、思考等级、路由、插件白名单等接口；不因为当前主流程暂未调用就提前删除。
+6. `dispose()`：作为插件卸载/重载生命周期的一部分接入，检查其是否会恢复全局 fetch 或清理宿主资源。
+
+注意：公开 API 暴露不代表它们已可在 yuedu 中直接运行。原版 `init()` 有 SillyTavern、window/document、localStorage、事件总线和全局 fetch 拦截等副作用。需要先确定是否可采用“无酒馆 UI 的核心初始化”或依赖注入方式；不得直接在 yuedu 中运行原版完整 init 后假设兼容。
+
+### 13.3 先做接口与依赖盘点，再决定改哪里
+
+下一阶段工作顺序：
+
+1. 从 v5.6.31 原始文件确认公开 API 的完整清单、函数签名、输入输出、调用前置条件和副作用。
+2. 追踪 `prepareRequest` 及设置/预设/诊断 API 的运行依赖，按“可直接运行 / 可由 yuedu 提供接口 / 必须替换的酒馆专属宿主能力 / 暂不适用”分类。
+3. 对照 yuedu 现有的 `server.ts`、`readerRequestAdapter.ts`、`providerProtocols.ts` 和设置存储，列出可直接复用的宿主接口与缺口。
+4. 先设计一个稳定的 TwinTail Host Adapter 契约，再让 yuedu 实现该契约；尽可能让原版核心只看到适配后的宿主接口。
+5. 在独立分支接入原版核心运行时，优先验证原版 `prepareRequest` 的完整调用路径和 bypass/prepared 返回行为。
+6. 只有遇到真实阻塞时才修改原版内部代码；小函数提取、sanitizer 拆分、算法重写不再是默认前置步骤。
+7. 为保留的公开功能建立逐项可用性清单，标记“已接入 / 依赖待适配 / 暂未验证 / 明确不适用”，不把未验证误写成已支持。
+
+### 13.4 保留范围与安全边界
+
+“尽量保留功能”是指不随意删减原版普通功能和配置，不代表要实现绕过模型服务商安全机制的能力。对原版破甲相关逻辑仍按实际代码行为审计；可保留合法的请求处理、上下文整理、预设、模型协议适配和文本规范化，但不新增或强化安全限制绕过功能。
+
+### 13.5 当前状态与下一项实际工作
+
+- 已确认原版存在 `window.__twintailPlugin__` 公开 API，`prepareRequest` 是优先集成入口。
+- 已确认原版初始化含宿主副作用，不能把完整 userscript 直接作为普通模块加载。
+- 尚未完成公开 API 全量清单、每个 API 的依赖矩阵、Host Adapter 契约和原版运行时接入。
+- 下一项工作应是**从原始 v5.6.31 源码提取公开 API 暴露清单及其依赖关系，并与 yuedu 现有接口逐项对照**；暂不继续扩大纯函数拆分工作。
+
+
+## 14. v5.6.31 公开 API 与 yuedu 宿主接口对照（2026-12-30）
+
+本轮从原始 JSON 中解析 userscript 的 `content` 字段，并在 `exposeApi()` 对象中静态提取到 **187 个顶层 API 项**。完整清单、初步分类、yuedu 接入点和 Host Adapter 草案见新增 `TWINTAIL_API_ADAPTER_AUDIT.md`。
+
+确认事实：
+- 公开 API 名称为 `window.__twintailPlugin__`。
+- 主请求入口 `prepareRequest(rawPayload, targetUrl = '', requestMeta = null)` 可直接作为集成边界；输入是完整 JSON 请求体字符串、目标 URL 和请求元信息，不是单独 messages。
+- API 对象包含大量设置 setter、状态/诊断、输入处理、工具传输、快捷预设、三红/呼噜专项预设等能力；不应只保留 `prepareRequest` 而忽略其余功能。
+- API 在原版 `init()` 加载设置/文本库/历史后暴露；同一 init 随后会注册 UI bus、安装全局 fetch 拦截、访问 SillyTavern context、注册酒馆事件、挂载 launcher、启动更新检查。公开 API 暴露不等于无宿主依赖。
+- `dispose()` 会清理定时器、事件、UI、活动请求并调用 `removeFetch()`，需要在适配后审查其行为。
+- yuedu `server.ts` 当前请求代理在发送前调用 `prepareReaderRequest(safeMessages, ...)`，而 `readerRequestAdapter.ts` 只传 messages；这是下一步需要升级的接口边界。现有 provider 构造器负责协议转换，应保留完整请求字段再交给 TwinTail。
+- 暂定方向：保留原版大接口，yuedu 实现 Host Adapter；只在真实宿主阻塞处最小改动，不先拆小函数或删功能。
+
+本轮只完成静态盘点与文档，不代表核心已加载或请求增强已联调。下一步先追踪原版主 API 的依赖读取点，并设计最小 headless 启动方式及 request-level hook 契约。
+
+
+## 15. 2026-12-30 进度更新：请求链与 headless 依赖
+
+已完成源码追踪（仅审计，未声称联调）：
+- yuedu 模型代理实际位于根目录 `server.ts`。流程为 `safeMessages -> prepareReaderRequest -> buildProviderRequest -> safeFetch`，响应走 `finalizeReaderResponse`。
+- 当前 request hook 在 provider body 构造前，只接收 messages；TwinTail 原版 API 则要求完整 JSON body、target URL 和 requestMeta。后续应把 TwinTail 调用放在 `buildProviderRequest` 之后、`safeFetch` 之前，保留完整 provider body。
+- 原版 userscript 是浏览器 IIFE，顶层就初始化 window/parent window 相关对象。完整 `init()` 会暴露 API 后安装全局 fetch、注册 UI bus、更新生命周期、CSRF 回调及 SillyTavern 事件，不能在 Node 服务端直接启动。
+- `prepareRequest` 依赖当前聊天楼层：内部调用 `readCurrentUserFloor -> readLiveChatMessages`；部分专项分支调用 `resolveStContext` 读取角色/用户名。设置和文本库在 init 阶段通过 localStorage 加载。
+- 详细证据和适配结论见 `TWINTAIL_API_ADAPTER_AUDIT.md` 第 15 节。
+
+### 下一步（优先级）
+1. 追踪原版 runtime 对象、设置默认值、存储读写及 API 暴露顺序，确定可复用的最小 headless 初始化切点。
+2. 设计原版最小宿主模式入口：保留核心 runtime 与完整公开 API，跳过 UI/DOM、更新检查、CSRF/酒馆事件和全局 fetch 接管；不要用假 SillyTavern 环境糊弄。
+3. 确认原版请求改写结果结构及错误/旁路语义，再把 yuedu 的 request-level hook 扩展到完整协议 body + endpoint + requestMeta + ReaderContext。
+4. 之后再实现并运行 TypeScript 检查与 fixture 测试；未实际执行前不得宣称测试通过。
+
+约束继续有效：只改 `feature/twintail-reader-adapter`，不改 main、不合并 PR #7；保留原版大接口优先，不先做大规模拆分；不新增/强化绕过模型服务商安全防护功能。
+
+
+
+## 16. 2026-12-30：完整 provider request hook 已落地
+
+本轮在 `feature/twintail-reader-adapter` 完成了第一处可运行的宿主接入代码（仍未接入原版 TwinTail 核心）：
+
+- `readerRequestAdapter.ts` 新增 `ProviderRequestContext`、`ReaderHostContext`、`ProviderRequestHook`、`registerProviderRequestHook()` 与 `prepareProviderRequestBody()`。
+- 新 hook 位于原有 messages hook 之后、provider 请求真正发送之前。它拿到完整协议 body、最终 endpoint、protocol/model、attempt、taskKind、stream 和 caller；保留 OpenAI Chat Completions、Responses、Gemini、Anthropic 各自原始 body 结构。
+- `server.ts` 已在 `buildProviderRequest()` 后、`safeFetch()` 前调用新 hook，并发送 hook 返回的 body。现有 BaiBai illustration messages hook 保持原样。
+- 增加 `scripts/test-provider-request-hooks.ts` 和 npm script `test:provider-request-hooks`，覆盖 body 字段保留、可修改、上下文传递、异常隔离和注销行为。
+- 明确暂未提供 ReaderHostContext：目前不伪造 TwinTail 所需的当前用户楼层/聊天 tail。后续需从 yuedu 实际阅读会话中注入真实 context。
+
+### 验证状态
+
+代码已提交 GitHub；本执行环境未运行项目 npm install、`npm run lint` 或 fixture 脚本，因此测试状态为“待本地执行”，不能称为通过。新 hook 目前没有注册 TwinTail 核心处理器，故不会改变当前模型请求行为。
+
+### 下一步
+
+1. 检查本轮新增接口的类型兼容性并补齐 ReaderHostContext 的 yuedu 数据来源。
+2. 继续追踪原版 v5.6.31 设置、文本库、run history 的存储 helper，确定最小 headless storage/runtime 注入点。
+3. 从原版源文件构建可审计的 vendored runtime（保留原版 API 对象），增加显式 headless 启动方式；不能让原版文件末尾的自动 `init()` 在 yuedu 中触发。
+4. 最后注册 TwinTail 的 `prepareRequest` 适配器，逐项验证 prepared/bypass/lrl-skip 等返回分支。
+
+
+
+## 17. 2026-12-30：原版存储层依赖确认
+
+继续追踪原版 v5.6.31 的设置、文本库和请求历史后，确认 headless adapter 需要同时处理：
+- 原版本地 Storage keys：`twintail-plugin:settings:v1`、`twintail-plugin:padding-library:v1`、`twintail-plugin:run-history:v1`，并保留原版 migration、默认值和容量保护。
+- SillyTavern `extensionSettings` 后端同步、`Script.data` 同步、事件监听和 `saveSettingsDebounced()` 都属于宿主特有生命周期，embedded 模式应关闭，不应伪造酒馆对象。
+- `readLiveChatMessages()`、`resolveStContext()` 应接入真实 ReaderHostAdapter；无当前阅读上下文时明确降级，不能伪造楼层/角色名。
+- 源码全局引用分布较广（window/document/localStorage/SillyTavern），完整 headless 适配不能只替换一个存储函数。
+
+同时，yuedu 已新增 provider-level request hook（完整 provider body/endpoint/context），但 TwinTail 核心尚未注册。测试 fixture 已修正为合法 `ReaderTaskKind`；尚未运行 lint 或测试。
+
+### 下一步优先级
+1. 设计并实现原版最小 embedded 启动开关，先隔离 auto-init 和所有全局 fetch/UI/酒馆生命周期副作用。
+2. 再把原版本地 Storage、ReaderContext、ProviderContext 通过 host adapter 注入。
+3. 保留原版 `exposeApi()` 完整对象，调用原版 `prepareRequest()`，并为 bypass/prepared/lrl-skip 等结果逐项建立 fixture。
+
+
+## 8. 2026-12-30：embedded 启动原型与 provider hook（尚未完成运行验证）
+
+本轮新增到 `feature/twintail-reader-adapter`：
+- `src/lib/twintailEmbeddedHost.ts`：定义显式 embedded Host Adapter，注入 yuedu storage、聊天消息读取器和可选 context；提供安装/卸载 host config 与 API 获取函数。它不伪造 SillyTavern，也不接管 fetch。
+- `src/lib/twintailProviderHook.ts`：将原版 `prepareRequest(rawPayload, targetUrl, requestMeta)` 接入已有 provider-level hook。仅当原版明确返回 `kind === 'prepared'` 且有字符串 `body` 时替换协议 body；`bypass`、`lrl-skip`、未知分支和无效 JSON 都保留 yuedu 原始 body。完整结果可由 `onResult` 接收。
+- `scripts/patch-twintail-embedded.mjs`：从原版插件 JSON 的 `content` 提取 JS，并对原版源码施加可重复的最小补丁：加入 embedded host 读取、storage/chat/context 注入；embedded 时跳过远端酒馆设置同步、请求时的酒馆后处理同步；在 `init()` 前置 embedded 分支，只加载原版本地设置/文本库/历史并调用原版 `exposeApi()`，随后返回，不进入 UI bus、fetch 拦截、CSRF、酒馆事件和更新调度路径。
+- `package.json` 增加 `patch:twintail:embedded` 命令（仍需提供原版 JSON 文件路径参数）。
+
+### 本轮源码确认
+- 原版 `init()` 的副作用集中在加载设置后：`exposeApi()` 之后会注册 UI bus、调用 `syncFetchInstallation()`、启动生成跟踪器/更新 badge、发 UI bus 事件、启动 backend sync 和 CSRF/酒馆生命周期。故在原版 init 最前面分流是比构造假酒馆对象更小的隔离点。
+- 原版 `prepareRequest` 的两种 prepared 主路径都返回 JSON 字符串 `body`；Google Native 分支和常规消息分支均如此。已识别的非 prepared 返回包括 `bypass` 与 `lrl-skip`，调用方不应把它们当作 body。
+
+### 当前限制（必须如实记录）
+- 尝试直接把约 5.1MB 的 patched vendor JS 写入 GitHub 单文件时，连接在上传阶段报协议错误；仓库当前**还没有** `vendor/twintail/twintail-v5.6.31.embedded.js`。现阶段提交的是可重复生成补丁的脚本，不是已 vendored runtime。
+- patcher 尚未用真实原版 JSON 实际执行；新 TypeScript 模块尚未跑 lint/测试。
+- `twintailProviderHook` 与 `installTwinTailEmbeddedHost` 尚未在 `server.ts` / 浏览器启动流程注册；因此当前请求仍不会调用 TwinTail。
+- embedded 原型仍需继续审计 `prepareRequest` 的其他间接宿主依赖；本轮只隔离了已确认的 storage、chat/context、backend sync 和 tool-transport 酒馆同步点。
+
+### 下一步（按顺序）
+1. 获取/准备原版 JSON 到本地工作区，实际运行 patcher，验证所有 patch anchor 唯一命中并生成 vendor JS；用 Node 语法检查和静态扫描检查 embedded 路径是否仍触发 DOM/fetch/CSRF/UI/更新/酒馆事件。
+2. 为 Host Adapter 和 provider hook 写 fixture 测试；确认 prepared、bypass、lrl-skip、异常与 retry 行为。
+3. 在 yuedu 浏览器生命周期安装 host adapter 并加载 vendor bundle；在服务端 provider hook 注册 TwinTail handler，补齐 yuedu 阅读上下文映射。
+4. 通过无敏感标准请求做隔离 smoke test，再考虑本地真实模型联调。
+
+
+### 2026-12-30 后续补充
+- 新增 `scripts/test-twintail-provider-hook.ts` 和 npm 命令 `test:twintail-provider-hook`，覆盖 prepared body 替换、bypass/lrl-skip 透传、无效 prepared JSON 透传、URL/requestMeta 传递。**仅新增 fixture，尚未执行。**
+- 已修正 `scripts/patch-twintail-embedded.mjs` 的换行匹配，当前脚本按 CRLF 归一化后匹配唯一锚点；仍需真实原版 JSON 运行验证。
+- 本轮未运行 npm install、lint 或任何 fixture；没有本地运行时联调证据。
+
+
+## 9. 2026-12-30：TwinTail 原版运行时代码已入开发分支（待 CI 验证）
+
+本轮解决了大文件上传限制：将基于原版 v5.6.31 JSON 的 embedded 版本分成 8 个 UTF-8 源码片段提交到 `vendor/twintail/source/part-01.txt` 至 `part-08.txt`，总计 5,134,854 字符。新增 `scripts/assemble-twintail-embedded.mjs` 将其无缝拼接为 `vendor/twintail/twintail-v5.6.31.embedded.js`。因此原版运行时代码现在已经在开发分支中，不再只是补丁脚本。
+
+本轮对 embedded 分支又加固了几处：
+- `hostWindows()` 在 embedded host 注入时只返回当前 window，不再遍历 parent/top；避免误探测其他页面的 SillyTavern 环境。
+- `readBackendStore()`、`readScriptDataStore()` 在 embedded 模式直接返回 null；设置加载不再读取酒馆 extensionSettings 或 Script.data。
+- `exposeApi()` 在 embedded 模式明确把原版完整 API 暴露到当前 window，而非 rootWindow。
+- embedded 初始化强制要求 storage adapter，先设置 `runtime.embeddedMode`，再加载原版设置、文本库和历史。
+- provider hook 现在在同步调用原版 `prepareRequest` 前临时注入当前请求的聊天记录，并在 `finally` 中恢复原 callback，避免跨请求污染。
+
+新增 CI workflow：`.github/workflows/twintail-adapter-check.yml`，会在开发分支 push 时安装依赖、组装并 `node --check` 原版 runtime、运行 TypeScript 检查及 provider bridge fixture。
+
+### 当前验证结果
+- 已通过 GitHub 文件读取重新拼接 8 个源码片段并做结构核验：总长度 5,134,854 字符；host window 隔离、远端 store 禁用、storage 必需、当前 window API 暴露、embedded init 和原版 prepareRequest 均存在且命中次数符合预期。
+- **尚未获得 Node 语法检查、TypeScript 检查或 fixture 的实际执行结果。** CI workflow 刚加入开发分支，需等 push 触发并读取运行结果。
+- vendor JS 是由片段组装生成，仓库当前未单独提交展开后的 5.1MB JS 文件。运行 `npm run assemble:twintail:embedded` 可生成它；`npm run check:twintail:embedded` 会生成并做语法检查。
+- 尚未在 yuedu 浏览器启动流程加载 vendor runtime，也未在 server provider path 注册 hook；真实请求仍未调用 TwinTail。
+
+### 下一步
+1. 读取 CI 运行结果，修复 assembler、语法、TS 或 fixture 问题。
+2. 增加 browser bootstrap：在加载 vendor classic script 前安装 `installTwinTailEmbeddedHost()`，再加载组装后的 JS；确认 API 在当前 window 出现。
+3. 在服务端 provider request pipeline 注册 `registerTwinTailProviderHook()`，映射当前书籍/章节/阅读预设上下文。
+4. 做隔离 smoke test，之后再进行真实模型联调。
+
+
+## 10. 2026-12-30：改正执行位置，增加浏览器侧原版请求调用
+
+重要架构修正：TwinTail 原版是浏览器 userscript，不能在 Node 的 `server.ts` 中直接读取 `window.__twintailPlugin__`。此前仅有 server provider hook 并不足以调用浏览器 runtime。本轮改为在浏览器端、请求进入本地 Node proxy 之前执行原版 API：
+
+- `src/main.tsx`：应用挂载前安装 embedded host（localStorage 使用 `yuedu:twintail:` 命名空间），加载 `/vendor/twintail/twintail-v5.6.31.embedded.js`，等待原版异步 init 并检查 `prepareRequest` API。加载失败只告警，不阻断阅读。
+- `scripts/assemble-twintail-embedded.mjs`：现在把 8 个源片段组装到 `public/vendor/twintail/twintail-v5.6.31.embedded.js`，Vite 可直接提供该静态资源。
+- `package.json`：`predev`、`prebuild`、`prestart` 自动组装 vendor runtime。
+- `src/lib/twintailClientRequest.ts`：在浏览器中使用 yuedu 的 `buildProviderRequest` 构造完整协议 body，再调用原版 `prepareRequest(rawPayload, targetUrl, requestMeta)`。只在 `kind: 'prepared'` 且 JSON body 合法时返回改写 body；其余情况由 server 继续使用原生构造请求。
+- `src/lib/queueManager.ts`：云端提示词请求在 fetch 本地 proxy 前调用浏览器侧 TwinTail helper，附带书籍/章节/预设元数据，并将 prepared body 传给 server。
+- `server.ts`：接收可选 `twinTailPreparedBody`，但仍由 server 自己校验 base URL、构造 endpoint/headers、执行 safeFetch；重试时只调整已有 token budget 字段，保留 TwinTail 注入的其余内容。
+- 新增 `scripts/test-twintail-client-request.ts`，CI 现在也会运行 browser-side fixture。
+
+### 本轮限制
+- 启用了 BaiBai tool transport 的请求暂时不在浏览器侧预处理，继续走 yuedu 既有 server-side tool transport；需要下一轮把工具 schema 和预处理后的完整 body 一并在客户端构造，避免两端重复转换。
+- server-side `ProviderRequestHook` 仍保留为通用接口，但 TwinTail 的实际运行位置是浏览器端；不要在 Node 进程注册依赖 window 的 TwinTail handler。
+- 目前聊天历史映射来自本次模型请求的 messages（映射为 `mes/is_user/role`），不是 ReaderView 内部完整阅读滚动位置；书籍/章节/预设元数据会随 requestMeta 传入。后续应补当前章节和阅读预设的更完整 host context。
+- 本轮尚未获得 CI 运行结果，未运行本地 npm scripts，也未做真实模型请求。
+
+
+### 2026-12-30 后续联调准备补充
+- 已在 `src/main.tsx` 接入浏览器启动：安装 namespaced localStorage/chat Host Adapter，加载组装后的 public vendor script，并检查原版 API。加载失败不会阻断 yuedu。
+- 已在 `src/lib/twintailClientRequest.ts` 实现浏览器侧完整协议 body 构造与原版 `prepareRequest` 调用；同时镜像注册 yuedu 的 TwinTail illustration compatibility request hook，避免 client/server 生成 body 时消息差异。
+- `src/lib/queueManager.ts` 的云端提示词请求在发送给本地 proxy 前调用原版请求核心；`server.ts` 接收可选 prepared body，但 endpoint、认证 headers、safeFetch 仍由服务端掌控。重试只更新现有 token budget 字段。
+- 新增 `scripts/test-twintail-client-request.ts`，检查原版 API 调用、provider endpoint、prepared body、当前聊天上下文和 callback 恢复；CI workflow 已包含该测试。
+- 当前明确限制：开启 BaiBai tool transport 的请求暂时跳过浏览器侧 TwinTail prepared body，继续使用现有 server tool-transport 路径；之后需要把工具 schema/body 构造也统一到 client preparation。
+- 当前仍没有 CI 运行记录；容器网络无法解析 GitHub，无法在此环境 clone 仓库并执行 npm。不得宣称 lint、syntax check 或测试通过。
+
+
+
+## 11. embedded runtime 与请求接入现状复核（2026-12-30 02:40）
+
+本轮重新检查了开发分支当前实际内容，纠正上一轮对“原版运行时代码尚未放入分支”的判断：**原版代码分块已经提交在仓库中**，不是缺失。
+
+### 11.1 已存在的运行时源码与构建链
+
+- 原版 embedded 源码已分成 8 个连续文本分块：`vendor/twintail/source/part-01.txt` 至 `part-08.txt`。
+- 分块首部已含 yuedu embedded build 标识；第 1 块包含 `hostWindows()` 的 embedded 限定，第 8 块包含 `initEmbedded()`。
+- `scripts/assemble-twintail-embedded.mjs` 会按固定顺序拼接 8 块，校验 embedded 标识、`initEmbedded()` 和 `prepareRequest()`，生成 `public/vendor/twintail/twintail-v5.6.31.embedded.js`。
+- `package.json` 已配置 `assemble:twintail:embedded`、`check:twintail:embedded`，并在 `predev`、`prebuild`、`prestart` 自动执行 assemble。因此本地启动/构建前会生成运行时文件；生成文件本身不需要作为源码重复提交。
+- embedded 初始化分支当前加载原版设置、文本库和请求历史，再调用原版 `exposeApi()`；普通 userscript `init()` 路径保留。
+- embedded host 分支已接入自定义 storage、聊天消息 provider、可选 context；并对酒馆 backend/Script.data 同步作了跳过处理。
+
+### 11.2 浏览器启动与云端插图提示词请求链均已接通（静态代码确认）
+
+本轮检查发现上一版本交接文档遗漏了 `queueManager.ts` 中已经存在的实际调用，因此纠正“模型请求链尚未接通”的判断。
+
+1. `src/main.tsx` 已在 React 渲染前安装 embedded host，再加载 vendor classic script，并检查 `window.__twintailPlugin__.prepareRequest`。
+2. `src/lib/queueManager.ts` 已导入 `prepareTwinTailClientBody()`。在云端插图提示词生成的 `callProxy()` 内，先执行 `prepareReaderPromptMessages()`，再调用原版 TwinTail 核心。
+3. 传给原版的消息就是当前提示词生成请求的完整消息：系统/预设提示、选区正文、前后文、角色信息和其他 prompt blocks；同时传入 protocol、model、book/chapter/preset 标识及 caller。
+4. `prepareTwinTailClientBody()` 在浏览器侧构造 provider-specific body，并调用 `api.prepareRequest(JSON.stringify(provider.body), provider.endpoint, requestMeta)`。它临时把 yuedu 当前请求消息提供给 TwinTail 的 chat history resolver。
+5. 仅当原版明确返回 `kind === 'prepared'` 且 body 是合法 JSON object 时，才把 body 放进 `twinTailPreparedBody`。旁路、跳过、API 不可用或返回无效时，属性为 undefined，服务端继续使用自己的原始 provider body。
+6. `server.ts` 的 `/api/proxy/openai` 已读取 `twinTailPreparedBody`，并在发送前用该 body 替换 provider body；空回/截断重试时只调整 token budget，保留原版预处理结果。
+7. 当前工具传输模式会跳过浏览器端 TwinTail body preparation，继续使用服务端已有专用 tool transport 流程。这是显式分支，不应误认为 TwinTail 全功能都覆盖工具传输。
+
+**因此，云端插图提示词生成的正常请求链已经在代码层接通原版 `prepareRequest()`。** 但这仍然只是静态接线确认；尚未通过 CI、真实浏览器启动和真实 provider 请求验证。它也不代表 yuedu 阅读正文生成（当前产品没有通用章节续写模型调用）已接入。
+
+### 11.3 自动化验证状态
+
+- `scripts/test-twintail-client-request.ts` 验证 browser request builder 调用 prepareRequest、传入当前 chat、prepared body 解析和 host callback 恢复。
+- `scripts/test-twintail-provider-hook.ts` 验证 provider hook 的 prepared/bypass/lrl-skip/invalid JSON 分支。
+- 原 workflow 在此前因仓库没有 lockfile，却配置了 `setup-node cache: npm` 与 `npm ci`，在 Node setup 阶段失败；这不是源码测试失败。
+- 本轮已修正 `.github/workflows/twintail-adapter-check.yml`：移除依赖 lockfile 的 npm cache 配置，并改为 `npm install --no-audit --no-fund`。新 run `52589249324` 已排队，尚无通过结果。
+- 尚未在本地运行 Node assemble、`node --check`、`npm run lint` 或两个 TwinTail fixture。
+
+### 11.3 自动化验证状态
+
+- 仓库已有 `.github/workflows/twintail-adapter-check.yml`，设计上会执行 vendor assemble + `node --check`、TypeScript 检查及两组 bridge fixture。
+- 最新分支提交 `521097ff8e33e7aaef3ee2a408e52d201a2e4756` 对应的 workflow run `52587831387` 失败；失败发生在 `actions/setup-node@v4`，后续 `npm ci`、assemble/syntax check、type-check 和 fixture 步骤全部被跳过。故当前没有 CI 测试通过证据，也不能把失败归因于源码。
+- 本轮已静态确认 8 个分块均存在、长度合计约 5.1 MB；并确认 assembler 所需的关键标记分布存在。尚未在本地实际运行 Node assemble、`node --check` 或 npm 测试。
+
+### 11.4 下一步实施顺序
+
+1. 查明 CI 的 Node setup 失败原因，重新跑 assemble、语法检查、lint 和 fixture。
+2. 定位 yuedu 实际文本生成请求入口（当前 ReaderView 主要是阅读/插图 UI），确认阅读预设、章节正文、上下文和模型参数如何组成请求。
+3. 将该入口改为调用 `prepareTwinTailClientBody()`，把 prepared body 连同 endpoint 交给现有服务端代理；旁路/跳过分支继续沿用原始 body。必须确认阅读预设、章节正文和必要上下文实际进入原版 `prepareRequest()`。
+4. 对照 OpenAI Chat Completions、Responses、Anthropic、Gemini 的 provider body，逐一验证原版返回契约；不支持的原生协议应显式旁路，不可错误地把一个协议的 body 发到另一个 endpoint。
+5. 完成浏览器端到服务端的真实联调后，再把完整设置/快捷预设 UI 接到 yuedu 设置界面。
+
+**边界声明：** 当前已有的是原版源码分块、embedded 启动分支、构建器、浏览器 bootstrap 和桥接函数；尚未证明本地浏览器加载成功、真实阅读请求经过 TwinTail，或模型请求已由 TwinTail 改写。
+
+
+## 12. 实际请求接入确认与 CI 修复（2026-12-30）
+
+本轮直接追踪了 `queueManager.ts`，确认云端插图提示词生成的实际调用链已经调用 TwinTail 原版核心，之前第 11 节“请求链尚未接通”的说法已修正：
+
+- `src/lib/queueManager.ts` 的 `callProxy()` 会将经过 audit filter 的最终 prompt messages 传给 `prepareTwinTailClientBody()`。
+- 这组 messages 包含系统/预设提示、用户选区、上下文和角色信息；同时传入 provider、模型、书籍/章节/preset 元数据。
+- 浏览器 helper 调用原版 `prepareRequest()`，只将合法的 `prepared` body 交给 `/api/proxy/openai` 的 `twinTailPreparedBody` 字段。
+- 服务端接收 prepared body 并发送；若 TwinTail 旁路或不可用则仍使用服务端自行构建的 body。工具传输模式目前显式跳过此浏览器端准备路径。
+
+### 本轮 CI 结果与修复
+
+- 发现 CI 原本在无 package-lock.json 的仓库中使用 `setup-node cache: npm` 和 `npm ci`，故先前失败发生在依赖环境准备阶段。
+- 已改为不启用 npm cache，使用 `npm install --no-audit --no-fund`。该步骤已在 run `52589249324` 成功；TwinTail 8 个源码块已成功 assemble（5,134,854 chars），并通过 `node --check`。
+- 随后的 TypeScript 检查揭示三处真实类型错误：测试上下文过窄、测试 mock 的 metadata 允许 null、queueManager 的 CompiledMessage 类型缺少 Record index signature。
+- 已逐项修复上述三处，不改变运行时逻辑。
+- 修复后的最新检查 run `52589397674` 当前排队中，尚未得到 lint/fixtures 结果。需要继续追踪该 run。
+
+最新代码提交序列：
+- `c7f36cd`：修复无 lockfile 的 CI 安装方式。
+- `60125d9`、`e81d025`、`054ab9d`：修复 CI 暴露的类型问题。
+- `78cbe67`：更正实际请求链接入状态文档。
+
+**当前判断：** 原版 TwinTail 核心已经接入云端插图提示词生成请求的代码路径；现在重点是让 CI 全绿，再验证真实浏览器运行时及真实模型供应商请求。尚未完成真实端到端联调。
+
+## 13. 2026-12-30：CI 全绿、协议矩阵与请求分类审计
+
+### CI 结果
+
+- de180547：新增四种 provider 协议请求体 fixture；首次运行发现测试断言错误（Gemini 将 model 放在 URL，不放在 body），不是应用类型错误。
+- a00ad4a：修正 Gemini fixture 的断言。
+- TwinTail embedded workflow run 52590393299：成功。vendor assemble、Node syntax check、TypeScript、provider-hook fixture、client-request fixture 全部通过。
+- Prompt security validation run 52590393388：成功。TypeScript、核心测试、审计集成测试、prompt security、audit filter、reader adapter、production build 全部通过。
+- 本次测试覆盖 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Gemini generateContent 的 provider body 形状、endpoint 构造、prepared-body 返回及聊天回调恢复。注意：这组 fixture 使用 mock TwinTail API，验证的是 yuedu 协议构造和桥接，不等同于真实原版 runtime 对四种协议的端到端处理。
+
+### 原版请求分类语义（重要）
+
+静态追踪原版 v5.6.31 的 isPrimaryStoryTurnRequest() 和 prepareRequest() 后确认：
+- 原版 STORY_TURN_TYPES 仅接受 normal、continue、swipe、regenerate、appendfinal。
+- 原版明确把没有 type 的 OpenAI Chat Completions 请求判为“插件：无 type”，而不是酒馆主聊天正文；其后按外部插件策略（externalPluginEnabled 默认 true）处理。
+- Gemini 原生 contents 格式被原版明确判为“插件：Google 原生格式”，走外部插件策略，不会被误判成正文。
+- yuedu 当前传入请求没有 type，这是因为 yuedu 不是 SillyTavern 主聊天，不应随意伪造 type: normal。保持无 type 可以沿用原版“外部插件”策略语义。
+- Anthropic 请求有 messages，也会进入无 type 的外部插件策略。
+- OpenAI Responses API 的请求体使用 input，没有 messages 或 Gemini contents。原版 prepareRequest() 会返回 bypass（messages-array-unavailable）。当前实现因此安全地保留原 Responses body，不会把它错发成其他协议，但 Responses API 尚未获得 TwinTail 的消息变换。
+
+### 当前已知协议覆盖
+
+| Provider 协议 | 原版接收形状 | 当前行为 |
+|---|---|---|
+| OpenAI Chat Completions | messages | 按原版外部插件策略调用 |
+| Anthropic Messages | messages | 按原版外部插件策略调用；仍需真实 provider 验证 |
+| Gemini generateContent | contents | 原版 Google Native 分支，按外部插件策略处理 |
+| OpenAI Responses | input | 原版明确 bypass；服务端使用原始 Responses body |
+
+不要为了让四种协议表面上都“经过 prepareRequest”而把 Responses body 伪装成错误的协议结构。后续若要支持 Responses，需要单独设计 Chat Messages ↔ Responses Input 的双向转换，并对原版变换后的字段做兼容映射与 fixture；在此之前保持旁路是正确的安全降级。
+
+### 下一步
+
+1. 继续审查原版 prepareRequest() 对 OpenAI、Anthropic、Gemini 外部插件策略的实际变换结果，重点检查 yuedu prompt 的 system/user 消息映射和上下文楼层。
+2. 评估 Responses API 的独立双向转换适配；不能只把 input 改名为 messages，必须把处理后的消息和协议字段正确还原。
+3. 检查 main.tsx 的 embedded host 生命周期清理，以及设置 API 在无 UI 环境下被调用时的行为。
+4. 做本地浏览器 smoke test：确认 embedded runtime 加载、API 可用、存储持久化和真实 prepared/bypass 诊断。之后再用非敏感测试 prompt 做真实 provider 请求。
+5. 最后接入 yuedu 设置 UI，让用户可配置原版设置、快捷预设、插件策略和请求历史。
+
+当前验证边界：CI 已全绿；四种协议的 yuedu 请求体构造 fixture 已通过。但尚未在真实浏览器启动 TwinTail 原版并验证其实际策略，也没有真实 provider 端到端请求证据。
+## 14. 2026-12-30：embedded 设置 API 的宿主副作用隔离
+
+继续审计原版公开设置 API 时发现：虽然 initEmbedded() 绕过了原版 fetch/UI/酒馆生命周期，但部分公开 setter（例如 setExternalPlugin、setPluginEnabled 及相关配置更新）仍会调用 syncFetchInstallation() 和 syncStPostProcessingForToolTransport()。如果以后 yuedu 设置 UI 直接调用这些原版 setter，可能重新触发原版全局 fetch 接管或尝试改写 SillyTavern 设置。
+
+已在原版源码的两个中心副作用函数入口增加 embeddedHost() guard：
+- vendor/twintail/source/part-01.txt：syncFetchInstallation() 在 embedded 模式直接返回 false，不安装/卸载/接管宿主 fetch。
+- vendor/twintail/source/part-04.txt：syncStPostProcessingForToolTransport() 在 embedded 模式直接返回 false，不访问 SillyTavern 设置或 DOM 控件。
+- scripts/patch-twintail-embedded.mjs 同步加入同样补丁，确保未来从原版 JSON 重新生成 embedded 版本时不会丢失保护。
+- scripts/assemble-twintail-embedded.mjs 增加完整性断言，检查两个 guard 必须存在于组装产物。
+
+验证：
+- commit 3d48d8e：assembler 完整性断言和 embedded guard 通过 TwinTail workflow run 52590876848；项目 validate run 52590876882 也通过。
+- commit 170e152：同步 patcher 补丁后，TwinTail workflow run 52590921354 全部通过（assemble、node --check、TypeScript、两个 bridge fixtures）；项目 validate run 52590921389 全部通过（含 production build）。
+
+### 当前继续审计项
+1. 原版 API 的其他 setter 可能还会调用 launcher、panel、通知、Tavern regex 等 UI/宿主函数。继续检查这些调用在 embedded 模式是否安全；不能只因 initEmbedded() 不创建 UI 就假设所有 setter 都 headless-safe。
+2. 检查 main.tsx 对 embedded host 安装回调的生命周期管理，以及 runtime dispose 的清理顺序。
+3. Responses API 当前明确 bypass；如果要支持，需实现并测试双向消息协议转换，不得伪装成已支持。
+4. 浏览器实际加载和真实 provider 请求仍未验证。当前 CI 通过只证明静态构建、类型和 fixture。
+
+当前分支最新已验证代码提交：170e152ef54b165f1aff786564301cb3b29bd95f。仍在 feature/twintail-reader-adapter，不修改 main，不合并 PR #7。
+## 15. 2026-12-30：Headless UI / 酒馆正则副作用隔离完成
+
+继续审计原版公开 API 后，确认部分设置 setter 虽然不需要 UI，也会调用 UI/宿主集成函数。为保证 yuedu 能直接复用原版设置 API 而不伪造 SillyTavern，进一步在 embeddedHost() 分支增加中心化 no-op：
+
+- autoEnsureCompanionTavernRegex()：embedded 模式不查询或写入 Tavern regex API。
+- syncLauncherAppearance()、updateFabStatus()、syncLauncherEntries()：embedded 模式不更新或挂载原版 launcher、FAB、QR 和菜单。
+- syncConfigPanel()：embedded 模式不触碰配置面板，也不会间接同步 launcher。
+- openConfigPanel()：embedded 模式明确返回 false，不尝试挂载原版面板。
+- setUiTheme()：仍按原版逻辑保存主题设置，但 embedded 模式不运行 UI 主题 FX。
+- setUiIntroAnimEnabled()：仍保存设置，embedded 模式跳过 UI 动画清理逻辑。
+- 已将全部上述补丁同步到 scripts/patch-twintail-embedded.mjs；scripts/assemble-twintail-embedded.mjs 会检查 guard 存在，避免后续构建静默丢失。
+
+CI 证据：
+- 最新 TwinTail embedded workflow：run 52591747263，commit c1f240be86f2d1f9cd52e97bc4c2cffb92749b8a，成功。npm install、assemble + node syntax check、TypeScript、TwinTail bridge fixtures 全通过。
+- 最新项目 validate workflow：run 52591747290，commit c1f240be86f2d1f9cd52e97bc4c2cffb92749b8a，成功。TypeScript、core unit tests、audit integration tests、prompt security tests、audit filter tests、reader adapter tests、production build 全通过。
+
+### 当前 headless 运行时边界
+
+- initEmbedded() 只加载设置、填充库、请求历史并暴露原版 API；不会注册原版 UI bus、全局 fetch 拦截、酒馆事件或酒馆后端同步。
+- 设置 setter 可更新并持久化原版设置；依赖宿主 fetch/酒馆 DOM/正则/原版面板的副作用在 embedded 模式跳过。
+- notify() 在没有 toastr 时只写 console，不创建原版 UI。
+- yuedu 请求适配仍显式调用原版 prepareRequest()，而非安装原版全局 fetch 拦截。
+- 原版 API 中涉及真实酒馆聊天修复、升级导入 UI、依赖外部自愈服务等能力，不应仅凭公开 API 暴露就认为在 yuedu 中可用；需要逐项按功能调用审计后再决定 UI 是否开放。
+
+### 下一步：运行时验证
+
+1. 进行本地浏览器 smoke test：实际启动 yuedu，确认 classic script 成功加载、initEmbedded() 暴露 API、localStorage 前缀隔离、刷新后设置/填充库/请求历史持久化。
+2. 用 yuedu 设置 API 修改几个代表性设置（普通 schema setter、插件策略 setter、快捷预设），确认设置保存且不会创建 Tavern UI / regex / fetch wrapper。
+3. 用测试 provider 请求实际触发 prepareRequest()，记录返回 kind、summary、policy、协议及消息条数；确认请求后 host.getChatMessages 回调恢复，不泄漏临时章节上下文。
+4. 对 OpenAI Chat Completions、Anthropic、Gemini 分别做浏览器运行验证；Responses API 仍按原版 bypass 旁路，直到完成独立的双向协议转换。
+5. 真实 provider 端到端成功后，再开始做 yuedu 原生 TwinTail 设置 UI 与请求历史 UI。
+
+当前验证边界：本轮 CI 全绿，headless 副作用 guard 有静态完整性检查；尚未实际启动浏览器或连接真实 provider。最新代码提交 c1f240be86f2d1f9cd52e97bc4c2cffb92749b8a。
+
+## 16. 浏览器启动链首轮修正（2026-12-30）
+
+### 已确认的问题
+- 旧版 `src/main.tsx` 在 TwinTail 脚本加载、初始化及 API 检查完成前才挂载 React；即使插件是可选集成，资源加载失败或卡住也会延迟阅读器启动。
+- 原启动逻辑没有脚本加载超时；异常路径也没有撤销已安装的 embedded host adapter。
+
+### 本轮修改
+- `src/main.tsx` 现在先挂载 yuedu 阅读器，再异步加载 TwinTail；插件启动失败不会阻塞阅读界面。
+- TwinTail 加载增加 10 秒超时，并在 load/error 后清理事件监听与计时器。
+- 为运行时脚本增加稳定 DOM id，避免热更新或重复 bootstrap 时无条件重复插入脚本；若 API 已存在则直接复用。
+- 加载/初始化失败时恢复此前的 embedded host adapter，并移除未成功初始化的脚本节点。
+- 成功路径仍保留原版初始化和显式 `prepareRequest()` 请求调用，不改写原版处理逻辑，也不安装全局 fetch 拦截。
+
+### 本轮验证状态
+- 本轮提交：`b57c65df07a14bfdaadc171ea7b2dd665cee59a3`（`src/main.tsx`）。
+- GitHub Actions 查询时，最新已完成 workflow 仍对应前一提交 `f10ef66`；新提交的 CI 尚未在查询结果中出现，因此不能把旧 CI 结果当成本轮验证。
+- 本轮尚未运行真实浏览器 smoke test，也未在用户本机启动 yuedu 或连接真实模型服务。
+- 现有仓库没有 Playwright、Puppeteer、jsdom 或 happy-dom 依赖；本轮未为此引入大型浏览器依赖。
+
+### 下一步
+1. 确认 `b57c65d` 对应 CI 的 TypeScript、构建和 TwinTail fixtures 结果。
+2. 增加可重复的浏览器 smoke test（优先评估轻量 mock harness，不先引入完整浏览器依赖）。
+3. 增加请求诊断：记录 TwinTail API 是否可用、返回 `prepared/bypass/lrl-skip` 的类别及原因；不得记录 API key 或完整小说正文。
+4. 对 OpenAI Chat Completions、Anthropic、Gemini Native 做真实浏览器请求验证；Responses API 保持当前安全旁路，直至实现经过 fixtures 验证的协议转换。
+5. 再推进设置/预设 UI 与通用阅读模型请求链适配；当前实际接入点仍是云端插图提示词生成请求，不代表通用章节续写已接入。
+
+
+### 第16节补充：CI 修正记录
+- 首次 bootstrap 提交 `b57c65d` 的 CI 报告了 `appendChild(script)` 的 nullable 类型错误；随后一次中间修正仍未消除该错误。
+- 最新代码提交 `465cbcbbefb7795fe238e31cf911d80ec0b3ebfc` 将脚本节点收窄为非空局部常量 `targetScript` 后再 append。
+- 对应 GitHub Actions：
+  - TwinTail embedded adapter checks：run `52592664647`，success。
+  - Validate prompt security PR：run `52592664644`，success。
+- 以上 CI 验证覆盖类型检查、构建及现有自动化测试；仍不等同真实浏览器或真实模型端到端联调。
+
+
+## 17. 请求诊断与启动失败隔离（2026-12-30）
+
+### 本轮完成
+- 阅读器 React 根组件先渲染，TwinTail runtime 在后台异步加载；加载过程不再阻塞阅读。
+- 脚本加载设置 10 秒超时；成功/失败时清理事件监听和计时器；失败恢复 embedded host adapter。
+- 请求适配器通过 Host Adapter 的 `onDiagnostic` 回调报告有限诊断事件：
+  - `prepared`
+  - 原版返回的 `bypass` / `lrl-skip` 等 kind
+  - `api-unavailable`
+  - `invalid-result` / `invalid-prepared-body`
+  - `prepare-error`
+- 诊断字段只包含来源、结果类别、协议、模型名、调用来源和可选的短原因；不记录 API key、完整请求 body 或小说正文。
+- 增加 client request fixture，验证 prepared 请求会发出 `prepared` 诊断，同时继续验证 host chat callback 在调用结束后恢复。
+
+### 代码提交
+- `b57c65d`：阅读器不再等待 TwinTail 启动。
+- `465cbcbbefb7795fe238e31cf911d80ec0b3ebfc`：修正脚本节点空值收窄。
+- `8e0d0c41fb68923dd725ba92646581140a0f3aee`：加入请求诊断事件。
+- `6420ad25bf15a8b0ce55a3c80f4dbce58b31ed5b`：接入 console 诊断输出。
+- `7f2919431358963952d443064a475a98515609b5`：增加诊断 fixture 断言。
+
+### 最新 CI
+- TwinTail embedded adapter checks：run `52592889393`，success。
+- Validate prompt security PR：run `52592889409`，success。
+- 两条 workflow 均针对提交 `7f291943`；此前中间提交出现的 TypeScript 错误已在 `465cbcbb` 修正，最新完整 CI 通过。
+
+### 尚未完成
+- 没有在真实浏览器中运行 smoke test；CI 不等于本地浏览器运行。
+- 没有连接真实模型服务商进行端到端联调。
+- 当前 `prepareTwinTailClientBody()` 实际调用仍位于云端插图提示词生成路径；通用章节续写模型请求链尚未接入。
+- 下一步应补充浏览器 smoke harness，并确认真实运行时日志中能看到 `TwinTail runtime ready` 和 `prepared/bypass` 诊断，再验证 provider 传输。

@@ -43,9 +43,12 @@ import {
   hydrateDatabase,
   saveBookWithChapters,
   saveKV,
+  loadCharacterMemory,
+  saveTwinTailCharacterTransaction,
   updateBook,
 } from './lib/db';
 import { imageQueue } from './lib/queueManager';
+import { applyTwinTailCharacterChanges, buildTwinTailCharacterChangeReview, undoTwinTailCharacterChanges, type TwinTailCharacterChangeSelection, type TwinTailCharacterChangeUndoToken } from './lib/twinTailCharacterChanges';
 import { loadRunHistory, saveRunHistory } from './lib/runHistory';
 import type {
   AppTab,
@@ -92,6 +95,9 @@ export default function App() {
   const [queueTasks, setQueueTasks] = useState<QueueTask[]>([]);
   const [importOpen, setImportOpen] = useState(false);
   const [lightboxIll, setLightboxIll] = useState<Illustration | null>(null);
+  const [lockedCharacterIds, setLockedCharacterIds] = useState<string[]>([]);
+  const [characterLocksReady, setCharacterLocksReady] = useState(false);
+  const [characterLocksLoadFailed, setCharacterLocksLoadFailed] = useState(false);
   const [focusParagraphIndex, setFocusParagraphIndex] = useState<number | null>(null);
 
   // Quick replace rule dialog from reading view
@@ -102,6 +108,33 @@ export default function App() {
   } | null>(null);
   const [notice, setNotice] = useState('');
   const noticeTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    let active = true;
+    if (!lightboxIll) {
+      setLockedCharacterIds([]);
+      setCharacterLocksReady(true);
+      setCharacterLocksLoadFailed(false);
+      return () => { active = false; };
+    }
+    setCharacterLocksReady(false);
+    setCharacterLocksLoadFailed(false);
+    void loadCharacterMemory().then((store) => {
+      if (active) {
+        setLockedCharacterIds(store.records
+          .filter((record) => record.bookId === lightboxIll.bookId && record.locked)
+          .map((record) => record.characterId));
+        setCharacterLocksReady(true);
+      }
+    }).catch(() => {
+      if (active) {
+        setLockedCharacterIds([]);
+        setCharacterLocksReady(false);
+        setCharacterLocksLoadFailed(true);
+      }
+    });
+    return () => { active = false; };
+  }, [lightboxIll?.id, lightboxIll?.bookId]);
+
 
   const showNotice = useCallback((message: string) => {
     setNotice(message);
@@ -449,7 +482,122 @@ export default function App() {
     await openBook(book, ill.chapterIndex, ill.paragraphIndex);
   };
 
+
+  const handleApplyTwinTailCharacterChanges = async (
+    ill: Illustration,
+    selections: TwinTailCharacterChangeSelection[]
+  ) => {
+    try {
+      const memoryStore = await loadCharacterMemory();
+      const result = applyTwinTailCharacterChanges({
+        items: buildTwinTailCharacterChangeReview(
+          ill.recipe.storyboardChanges,
+          charactersRef.current,
+          ill.bookId
+        ),
+        selections,
+        existingCharacters: charactersRef.current,
+        memoryStore,
+        bookId: ill.bookId,
+        illustrationId: ill.id,
+        storyboardBatchId: ill.recipe.storyboardBatchId,
+      });
+      if (!result.ok) {
+        showNotice(result.error);
+        return;
+      }
+      const batchIllustrations = ill.recipe.storyboardBatchId
+        ? illustrations.filter((item) => item.bookId === ill.bookId && item.recipe.storyboardBatchId === ill.recipe.storyboardBatchId)
+        : [ill];
+      if (!batchIllustrations.some((item) => item.id === ill.id)) batchIllustrations.push(ill);
+      const updatedIllustrations = batchIllustrations.map((item) => ({
+        ...item,
+        recipe: { ...item.recipe, twinTailCharacterChangeUndo: result.undoToken },
+      }));
+      const updatedIllustration = updatedIllustrations.find((item) => item.id === ill.id) || {
+        ...ill, recipe: { ...ill.recipe, twinTailCharacterChangeUndo: result.undoToken },
+      };
+      await saveTwinTailCharacterTransaction(result.characters, result.memoryStore, updatedIllustrations, {
+        characters: charactersRef.current,
+        memory: memoryStore,
+        characterIds: result.undoToken.entries.map((entry) => entry.characterId),
+        bookId: ill.bookId,
+      });
+      charactersRef.current = result.characters;
+      setCharacters(result.characters);
+      const updatedById = new Map(updatedIllustrations.map((item) => [item.id, item]));
+      setIllustrations((previous) => previous.map((item) => updatedById.get(item.id) || item));
+      setLightboxIll(updatedIllustration);
+      setLockedCharacterIds(result.memoryStore.records
+        .filter((record) => record.bookId === ill.bookId && record.locked)
+        .map((record) => record.characterId));
+      showNotice(`已应用 ${result.appliedCount} 条角色变更，可在图片详情中撤销`);
+    } catch (error) {
+      showNotice(`角色变更保存失败：${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
+  const handleUndoTwinTailCharacterChanges = async (ill: Illustration) => {
+    try {
+      const token = ill.recipe.twinTailCharacterChangeUndo as TwinTailCharacterChangeUndoToken | undefined;
+      if (!token || token.version !== 1 || token.bookId !== ill.bookId ||
+        (token.storyboardBatchId
+          ? token.storyboardBatchId !== ill.recipe.storyboardBatchId
+          : token.illustrationId !== ill.id)) {
+        showNotice('没有找到有效的角色变更撤销记录');
+        return;
+      }
+      const memoryStore = await loadCharacterMemory();
+      const result = undoTwinTailCharacterChanges({
+        token,
+        characters: charactersRef.current,
+        memoryStore,
+      });
+      if (!result.ok) {
+        showNotice(result.error);
+        return;
+      }
+      const batchIllustrations = token.storyboardBatchId
+        ? illustrations.filter((item) => item.bookId === ill.bookId && item.recipe.storyboardBatchId === token.storyboardBatchId)
+        : [ill];
+      if (!batchIllustrations.some((item) => item.id === ill.id)) batchIllustrations.push(ill);
+      const updatedIllustrations = batchIllustrations.map((item) => ({
+        ...item,
+        recipe: { ...item.recipe, twinTailCharacterChangeUndo: undefined },
+      }));
+      const updatedIllustration = updatedIllustrations.find((item) => item.id === ill.id) || {
+        ...ill, recipe: { ...ill.recipe, twinTailCharacterChangeUndo: undefined },
+      };
+      await saveTwinTailCharacterTransaction(result.characters, result.memoryStore, updatedIllustrations, {
+        characters: charactersRef.current,
+        memory: memoryStore,
+        characterIds: token.entries.map((entry) => entry.characterId),
+        bookId: ill.bookId,
+      });
+      charactersRef.current = result.characters;
+      setCharacters(result.characters);
+      const updatedById = new Map(updatedIllustrations.map((item) => [item.id, item]));
+      setIllustrations((previous) => previous.map((item) => updatedById.get(item.id) || item));
+      setLightboxIll(updatedIllustration);
+      setLockedCharacterIds(result.memoryStore.records
+        .filter((record) => record.bookId === ill.bookId && record.locked)
+        .map((record) => record.characterId));
+      showNotice('已完整撤销角色卡与连续性记忆变更');
+    } catch (error) {
+      showNotice(`撤销失败：${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
   const handleDeleteIllustration = async (id: string) => {
+    const target = illustrations.find((item) => item.id === id);
+    if (!target) return;
+    const batch = target.recipe.storyboardBatchId
+      ? illustrations.filter((item) => item.bookId === target.bookId && item.recipe.storyboardBatchId === target.recipe.storyboardBatchId)
+      : [target];
+    if (target.recipe.twinTailCharacterChangeUndo && batch.every((item) => item.id === id) &&
+        !window.confirm('删除这张图片会同时移除本组角色资料变更的撤销入口，但不会自动恢复已应用的角色资料。仍要删除吗？')) {
+      return;
+    }
     await deleteIllustration(id);
     setIllustrations((prev) => prev.filter((i) => i.id !== id));
   };
@@ -457,6 +605,22 @@ export default function App() {
   const handleDeleteIllustrations = async (ids: string[]) => {
     if (ids.length === 0) return;
     const idSet = new Set(ids);
+    const batches = new Map<string, Illustration[]>();
+    for (const item of illustrations) {
+      const key = item.recipe.storyboardBatchId
+        ? `${item.bookId}:${item.recipe.storyboardBatchId}`
+        : `${item.bookId}:illustration:${item.id}`;
+      const list = batches.get(key) || [];
+      list.push(item);
+      batches.set(key, list);
+    }
+    const removesUndoEntry = [...batches.values()].some((batch) =>
+      batch.some((item) => item.recipe.twinTailCharacterChangeUndo) &&
+      batch.every((item) => idSet.has(item.id))
+    );
+    if (removesUndoEntry && !window.confirm('本次会删除至少一组已应用角色资料变更的全部分镜图片，相关撤销入口也会消失；已应用的角色资料不会自动恢复。仍要删除吗？')) {
+      return;
+    }
     await deleteIllustrations(ids);
     setIllustrations((prev) => prev.filter((i) => !idSet.has(i.id)));
   };
@@ -728,6 +892,11 @@ export default function App() {
             onJumpToParagraph={(ill) => void handleJumpFromLightbox(ill)}
             onSetAsCover={(ill) => handleUpdateBook(ill.bookId, { coverDataUrl: ill.imageDataUrl })}
             onDelete={(id) => void handleDeleteIllustration(id)}
+            lockedCharacterIds={lockedCharacterIds}
+            characterLocksReady={characterLocksReady}
+            characterLocksLoadFailed={characterLocksLoadFailed}
+            onApplyTwinTailChanges={handleApplyTwinTailCharacterChanges}
+            onUndoTwinTailChanges={handleUndoTwinTailCharacterChanges}
           />
         )}
       </Suspense>

@@ -42,12 +42,8 @@ import { cleanPromptTextCopy } from './textCleaner';
 import { prepareReaderPromptMessages } from './auditFilterReaderAdapter';
 import { buildDirectRawPrompt } from './directRawPrompt';
 import { translateRawTextForPrompt } from './translator';
-import {
-  extractCharacterDraftsFromStoryboardChanges,
-  isTwinTailBaiBaiImageRequest,
-  parseTwinTailStoryboardOutput,
-  prepareTwinTailIllustrationMessages,
-} from './twintailIllustrationAdapter';
+import { isTwinTailBaiBaiImageRequest, parseTwinTailStoryboardOutput, prepareTwinTailIllustrationMessages, validateTwinTailStoryboard } from './twintailIllustrationAdapter';
+import { prepareTwinTailClientBody } from './twintailClientRequest';
 
 type Listener = (tasks: QueueTask[], newIllustration?: Illustration) => void;
 
@@ -348,6 +344,7 @@ class ImageQueueManager {
     });
     extractionRunId = runStart.record.id;
     saveRunHistory(runStart.history);
+    let twinTailStoryboardEnabled = false;
 
     try {
       // Respect configured context window (capped so surrounding paragraphs do not drown out rawSelection)
@@ -409,7 +406,6 @@ class ImageQueueManager {
       let rawOutput = '';
       let parsed = parseLlmPromptOutput('', stripTags);
       let firstErrMessage = '';
-      let twinTailStoryboardEnabled = false;
 
       if (localAiEnabled && localAiSettings) {
         const localPresetMessages = preset
@@ -515,7 +511,9 @@ class ImageQueueManager {
           });
         }
 
-        const charSlotGuide = buildCharCaptionsInstruction(scheme.model, promptMode);
+        const charSlotGuide = twinTailStoryboardEnabled
+          ? ''
+          : buildCharCaptionsInstruction(scheme.model, promptMode);
         compiledMessages.push({
           role: 'system',
           content: [
@@ -523,13 +521,17 @@ class ImageQueueManager {
             ...(userWishText
               ? [`用户个人喜好与额外要求（请优先遵循）：${userWishText}`]
               : []),
-            '务必直接输出有效英文绘图提示词，不要返回空内容、拒绝语或多余解释。',
+            twinTailStoryboardEnabled
+              ? '当前为 TwinTail 柏宝绘分镜任务：严格遵循已导入预设的完整 images/pages 与 changes JSON schema，输出 1–4 个独立分镜；不得改写为单图 positive/negative 格式。角色资料变化只写入 changes，等待用户审核。'
+              : '务必直接输出有效英文绘图提示词，不要返回空内容、拒绝语或多余解释。',
             ...(charSlotGuide ? [charSlotGuide] : []),
-            buildCharacterSyncInstruction(scopedCharacters, promptMode, {
-              priorityIds: [...matchedChars, ...contextCandidates].map((c) => c.id),
-              memoryRecords: bookMemoryRecords,
-              chapterIndex: chapter.index,
-            }),
+            ...(!twinTailStoryboardEnabled
+              ? [buildCharacterSyncInstruction(scopedCharacters, promptMode, {
+                  priorityIds: [...matchedChars, ...contextCandidates].map((c) => c.id),
+                  memoryRecords: bookMemoryRecords,
+                  chapterIndex: chapter.index,
+                })]
+              : []),
           ].join('\n'),
         });
 
@@ -542,6 +544,30 @@ class ImageQueueManager {
           const filtered = prepareReaderPromptMessages(msgs);
           try {
             if (filtered.stats.changedMessages > 0) console.info('[audit-filter]', filtered.summary);
+            const requestProtocol = cloudConfig.protocol || 'openai';
+            const requestTokens = Math.max(cloudConfig.maxTokens || 1600, tokens);
+            // TwinTail is a browser userscript runtime, so its original request
+            // API must run here before the request crosses into the Node proxy.
+            // Tool-transport requests keep the server's existing dedicated path.
+            const twinTailPrepared = cloudConfig.twinTailToolTransportEnabled === true
+              ? undefined
+              : prepareTwinTailClientBody({
+                  protocol: requestProtocol,
+                  baseUrl: cloudConfig.baseUrl,
+                  apiKey: cloudConfig.apiKey,
+                  model: cloudConfig.model,
+                  messages: filtered.messages as unknown as Record<string, unknown>[],
+                  temperature: cloudConfig.temperature,
+                  maxTokens: requestTokens,
+                  reasoningEffort: cloudConfig.reasoningEffort || '',
+                  jsonMode: allowJsonMode && Boolean(cloudConfig.jsonMode),
+                  bookId: book.id,
+                  bookTitle: book.title,
+                  chapterId: chapter.id,
+                  chapterIndex: chapter.index,
+                  presetId: preset?.id,
+                  caller: sourceLabel,
+                });
             const res = await fetch('/api/proxy/openai', {
               method: 'POST',
               headers: {
@@ -550,14 +576,17 @@ class ImageQueueManager {
               },
               body: JSON.stringify({
                 baseUrl: cloudConfig.baseUrl,
-            protocol: cloudConfig.protocol || 'openai',
+                protocol: requestProtocol,
                 apiKey: cloudConfig.apiKey,
                 model: cloudConfig.model,
                 messages: filtered.messages,
                 temperature: cloudConfig.temperature,
-                maxTokens: Math.max(cloudConfig.maxTokens || 1600, tokens),
+                maxTokens: requestTokens,
                 reasoningEffort: cloudConfig.reasoningEffort || '',
                 jsonMode: allowJsonMode && Boolean(cloudConfig.jsonMode),
+                twinTailPreparedBody: twinTailPrepared?.body,
+                twinTailToolTransportEnabled: twinTailStoryboardEnabled && cloudConfig.twinTailToolTransportEnabled === true,
+                twinTailStoryboardRequest: isTwinTailBaiBaiImageRequest(msgs),
               }),
             });
             const data = (await res.json()) as { content?: string; error?: string };
@@ -580,6 +609,19 @@ class ImageQueueManager {
 
         if (parsed.rejectedReason) {
           throw new Error(parsed.rejectedReason);
+        }
+
+        // Never retry a malformed TwinTail storyboard with yuedu's generic single-image prompt.
+        // That fallback changes the output contract and can silently turn a multi-frame request
+        // into one ordinary illustration.
+        if (twinTailStoryboardEnabled) {
+          const firstStoryboard = parseTwinTailStoryboardOutput(rawOutput, promptMode === 'natural');
+          const storyboardError = validateTwinTailStoryboard(firstStoryboard);
+          if (storyboardError) {
+            throw new Error(firstErrMessage
+              ? `TwinTail 分镜请求失败：${firstErrMessage}；${storyboardError}`
+              : storyboardError);
+          }
         }
 
         if (!parsed.positive && !(twinTailStoryboardEnabled && parseTwinTailStoryboardOutput(rawOutput, promptMode === 'natural'))) {
@@ -634,7 +676,8 @@ class ImageQueueManager {
 
       }
 
-      const charDrafts = parseCharacterUpdatesFromRaw(rawOutput, scopedCharacters);
+      // TwinTail changes.characters is review-only; never route it through the generic auto-sync extractor.
+      const charDrafts = twinTailStoryboardEnabled ? [] : parseCharacterUpdatesFromRaw(rawOutput, scopedCharacters);
       const syncedCharIds =
         charDrafts.length > 0 ? this.characterUpdatesHandler(book.id, charDrafts) : [];
       if (charDrafts.length > 0) {
@@ -672,58 +715,12 @@ class ImageQueueManager {
       );
 
       // Only TwinTail BaiBai-Image requests may fan out into multiple image jobs.
-      const storyboard = twinTailStoryboardEnabled
-        ? parseTwinTailStoryboardOutput(rawOutput, promptMode === 'natural')
+      const storyboard = twinTailStoryboardEnabled ? parseTwinTailStoryboardOutput(rawOutput, promptMode === 'natural') : null;
+      const storyboardValidationError = twinTailStoryboardEnabled
+        ? validateTwinTailStoryboard(storyboard)
         : null;
+      if (storyboardValidationError) throw new Error(storyboardValidationError);
       if (storyboard && storyboard.frames.length > 0) {
-        // Also sync TwinTail storyboard `changes` into existing character cards & memory
-        const existingDraftKeys = new Set(charDrafts.map((d) => d.name.trim().toLowerCase()));
-        const storyboardCharDrafts = extractCharacterDraftsFromStoryboardChanges(
-          storyboard.changes,
-          scopedCharacters
-        ).filter((d) => !existingDraftKeys.has(d.name.trim().toLowerCase()));
-        const syncedStoryboardCharIds =
-          storyboardCharDrafts.length > 0
-            ? this.characterUpdatesHandler(book.id, storyboardCharDrafts)
-            : [];
-        if (storyboardCharDrafts.length > 0) {
-          let sbMemory = await loadCharacterMemory();
-          const refreshedChars = this.charactersProvider();
-          storyboardCharDrafts.forEach((draft, idx) => {
-            const nameKey = draft.name.trim().toLowerCase();
-            const matched = refreshedChars.find(
-              (c) =>
-                c.id === draft.matchedExistingId ||
-                c.name.trim().toLowerCase() === nameKey ||
-                c.aliases.some((alias) => alias.trim().toLowerCase() === nameKey)
-            );
-            const character: CharacterCard = matched || {
-              id: draft.matchedExistingId || syncedStoryboardCharIds[idx] || 'memory-character-' + book.id + '-sb-' + idx,
-              name: draft.name,
-              aliases: draft.aliases,
-              appearanceTags: draft.appearanceTags,
-              bookId: book.id,
-              note: draft.note,
-            };
-            sbMemory = upsertCharacterMemory(sbMemory, {
-              bookId: book.id,
-              character,
-              chapterId: chapter.id,
-              chapterIndex: chapter.index,
-              source: 'extraction',
-              changes: {
-                ...(draft.appearanceTags ? { appearance: draft.appearanceTags } : {}),
-                ...(draft.gender ? { gender: draft.gender } : {}),
-                ...(draft.personality ? { personality: draft.personality } : {}),
-                ...(draft.history ? { history: draft.history } : draft.note ? { history: draft.note } : {}),
-                ...(draft.status ? { status: draft.status } : {}),
-              },
-              summary: '从 TwinTail 分镜 changes 同步角色设定',
-            });
-          });
-          await saveCharacterMemory(sbMemory);
-        }
-        const storyboardCharIds = Array.from(new Set([...finalCharIds, ...syncedStoryboardCharIds]));
         const batchId = `storyboard-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
         const frameTasks: QueueTask[] = storyboard.frames.map((frame, frameIndex) => {
           const cleanedFramePositive = applyOutputReplaceRules(frame.positive, replaceRules, book.id);
@@ -739,14 +736,17 @@ class ImageQueueManager {
                 : {}),
             }))
             .filter((slot) => slot.caption.trim().length > 0);
-          const frameDims = resolveDimensions(scheme, frameParsed.aspect);
+          // TwinTail defines aspect per storyboard frame; do not let a fixed scheme aspect override it.
+          const frameDims = resolveDimensions({ ...scheme, aspect: 'auto' }, frameParsed.aspect);
           const frameBody = cleanedFramePositive.trim();
           return {
             ...task,
             id: `job-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}-${frameIndex}`,
             status: 'queued',
             paragraphIndex,
-            characterIds: storyboardCharIds,
+            endpointId: endpoint.id,
+            endpointName: endpoint.name,
+            characterIds: finalCharIds,
             prefixPrompt: scheme.prefixPrompt.trim(),
             bodyPrompt: frameBody,
             suffixPrompt: scheme.suffixPrompt.trim(),
@@ -839,6 +839,13 @@ class ImageQueueManager {
       this.pump();
     } catch (err) {
       const reason = err instanceof Error ? err.message : '提炼提示词失败';
+      if (twinTailStoryboardEnabled) {
+        task.status = 'error';
+        task.error = reason;
+        if (extractionRunId) saveRunHistory(finishRunRecord(loadRunHistory(), extractionRunId, { status: 'error', error: reason, attempts: 1 }));
+        this.emit();
+        return;
+      }
       const fallbackText = (input.selectedText || task.rawSelection || '').trim();
       if (fallbackText && scheme && endpoint) {
         const latestCharacters = this.charactersProvider();

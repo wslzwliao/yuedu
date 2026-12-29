@@ -1,0 +1,25 @@
+name: TwinTail embedded adapter checks
+
+on:
+  push:
+    branches:
+      - feature/twintail-reader-adapter
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  embedded-runtime:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Assemble and syntax-check vendored TwinTail
+        run: npm run check:twintail:embedded
+      - name: Type-check application
+        run: npm run lint
+      - name: Run TwinTail bridge fixtures
+        run: npm run test:twintail-provider-hook && npm run test:twintail-client-request

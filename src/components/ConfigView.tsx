@@ -130,6 +130,7 @@ const SECTION_TABS: Array<{ id: ConfigSection; label: string }> = [
   { id: 'visual-lexicon', label: '视觉词库' },
   { id: 'audit', label: '审核过滤' },
   { id: 'local-ai', label: '本地 AI 插件' },
+  { id: 'twintail', label: '双马尾接入' },
   { id: 'system', label: '系统更新' },
 ];
 
@@ -2582,6 +2583,89 @@ export function ConfigView(props: ConfigViewProps) {
       {section === 'local-ai' && <LocalAiPluginPanel />}
 
       {/* 7. Local Manual Git Update */}
+      {section === 'twintail' && (
+        <div className="space-y-6 pt-6">
+          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3">
+            <h2 className="text-base font-semibold">TwinTail / 双马尾原生适配</h2>
+            <p className="text-sm text-[var(--text-secondary)] leading-6">
+              yuedu 已内置适配双马尾 v5.6.31 的柏宝绘（BaiBai-Image）分镜协议，并直接运行原生适配代码，不执行酒馆脚本。无需安装 Tampermonkey，也无需打开酒馆或其他模型网页。
+            </p>
+            <p className="text-sm text-[var(--text-secondary)] leading-6">
+              已从你提供的 inkframe-presets 文件中单独集成「柏宝绘多分镜三层清单预设（TwinTail）」。其他预设不会被导入。yuedu 使用自己的模型接口和生图端点。
+            </p>
+          </section>
+
+          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold">内置分镜预设</h3>
+                <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                  {presets.some((preset) => preset.id === 'preset-twintail-storyboard')
+                    ? '预设已安装，可直接用于阅读配图。'
+                    : '当前配置尚未加载内置预设，请重新启动或刷新 yuedu 完成配置迁移。'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingPresetId('preset-twintail-storyboard');
+                  onSetActivePresetId('preset-twintail-storyboard');
+                }}
+                disabled={!presets.some((preset) => preset.id === 'preset-twintail-storyboard')}
+                className="h-9 px-3 rounded-lg bg-[var(--accent)] text-white text-xs font-medium disabled:opacity-40"
+              >
+                {activePresetId === 'preset-twintail-storyboard' ? '当前已启用' : '启用 TwinTail 预设'}
+              </button>
+            </div>
+            <p className="text-xs text-[var(--text-secondary)]">
+              启用后，从阅读页面生成插图时会按该预设规划 1–4 个分镜；每帧独立进入生图队列。你仍可在「提示词预设」中切换回其他预设。
+            </p>
+          </section>
+
+          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
+            <div>
+              <h3 className="text-sm font-semibold">工具传输增强</h3>
+              <p className="text-xs text-[var(--text-secondary)] mt-1">
+                仅对识别到的柏宝绘请求生效。启用后，yuedu 会向模型提供 submit_story_output 工具，接收完整分镜 JSON；关闭时仍可直接解析模型输出的 JSON 文本。
+              </p>
+            </div>
+            <label className="flex items-start gap-3 rounded-xl border border-[var(--border-hairline)] p-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={openaiConfig.twinTailToolTransportEnabled === true}
+                onChange={(e) => onSetOpenaiConfig({ ...openaiConfig, twinTailToolTransportEnabled: e.target.checked })}
+                className="mt-1 accent-[var(--accent)]"
+              />
+              <span className="min-w-0">
+                <span className="block text-sm font-medium text-[var(--text-primary)]">启用 submit_story_output 工具传输</span>
+                <span className="block text-xs text-[var(--text-secondary)] mt-1">仅影响云端模型请求。云端模型服务支持 Function Calling 时可开启；本地模型仍使用普通 JSON 文本输出。默认关闭，不影响已经能正常返回 JSON 的模型。</span>
+              </span>
+            </label>
+          </section>
+
+          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3">
+            <h3 className="text-sm font-semibold">在本地 yuedu 中使用</h3>
+            <ol className="list-decimal pl-5 space-y-2 text-sm text-[var(--text-secondary)]">
+              <li>在「接口与队列」配置用于提示词规划的模型接口。</li>
+              <li>在上方点击「启用 TwinTail 预设」，或在「提示词预设」中手动选择「柏宝绘多分镜三层清单预设（TwinTail）」。</li>
+              <li>在「接口与队列」和「画风方案」中配置实际生图服务、模型及参数。</li>
+              <li>从阅读页面发起插图任务。识别到 images/pages 后，每个分镜会拆成独立队列任务，按 P1、P2 等编号显示。</li>
+            </ol>
+          </section>
+
+          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-2">
+            <h3 className="text-sm font-semibold">当前适配范围</h3>
+            <ul className="list-disc pl-5 space-y-1.5 text-sm text-[var(--text-secondary)]">
+              <li>仅适配双马尾 v5.6.31 的柏宝绘请求识别、工具返回提取和 images/pages 多分镜队列，不移植脚本中与本项目无关的其他功能。</li>
+              <li>不要求安装或修改第三方脚本；普通 JSON 输出仍然可用，工具传输是可选项。</li>
+              <li>分镜 changes.characters[] 会保留在图片详情中，必须经过逐条审核确认后才会写入角色卡和连续性记忆。</li>
+              <li>生图由 yuedu 配置的图像端点执行；不会自动读取或运行酒馆中的 ComfyUI 工作流。</li>
+              <li>每帧的 char_captions 与 center 坐标需要 NovelAI 兼容端点和 NAI 4/4.5/5 模型；不支持的端点会明确报错，不会静默丢弃角色槽位。Latent 服务请使用其 NovelAI 兼容格式。</li>
+            </ul>
+          </section>
+        </div>
+      )}
+
       {section === 'system' && <SystemUpdatePanel />}
 
       {/* SillyTavern Preset Import Preview Modal */}
