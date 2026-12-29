@@ -17,6 +17,16 @@ function endpoint(base:string,path:string):string {
   if(clean.endsWith('/v1')||clean.endsWith('/v1beta'))return clean+path.replace(/^\/v1|^\/v1beta/,'');
   return clean+path;
 }
+function geminiSchema(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(geminiSchema);
+  if (!value || typeof value !== 'object') return value;
+  const source = value as Record<string, unknown>;
+  const result: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(source)) {
+    result[key] = key === 'type' && typeof item === 'string' ? item.toUpperCase() : geminiSchema(item);
+  }
+  return result;
+}
 function textOf(value:unknown):string {
   if(typeof value==='string')return value;
   if(!Array.isArray(value))return '';
@@ -199,7 +209,7 @@ export function buildProviderRequest(input:ProviderRequestInput):ProviderRequest
   const geminiDeclarations = (tools || []).flatMap((raw) => {
     const fn = raw?.function as Record<string, unknown> | undefined;
     if (raw?.type !== 'function' || typeof fn?.name !== 'string') return [];
-    return [{ name:fn.name, description:fn.description, parameters:fn.parameters }];
+    return [{ name:fn.name, description:fn.description, parameters:geminiSchema(fn.parameters) }];
   });
   if (geminiDeclarations.length) {
     body.tools = [{ functionDeclarations:geminiDeclarations }];
