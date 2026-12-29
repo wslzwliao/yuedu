@@ -5,7 +5,7 @@ import { closeTruncatedJson } from './responseRecovery.ts';
 export type ReaderTaskKind = 'chapter-generation' | 'character-extraction' | 'illustration-prompt' | 'text-analysis' | 'unknown';
 export interface PipelineMessage {
   role: string; content: unknown; name?: string; tool_call_id?: string;
-  tool_calls?: unknown[]; function_call?: unknown; [key: string]: unknown;
+  tool_calls?: unknown[]; function_call?: unknown;
 }
 export interface ResponseClassification {
   outcome: 'success' | 'empty' | 'refusal' | 'truncated' | 'tool-call' | 'error';
