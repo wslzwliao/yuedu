@@ -42,7 +42,7 @@ import { cleanPromptTextCopy } from './textCleaner';
 import { prepareReaderPromptMessages } from './auditFilterReaderAdapter';
 import { buildDirectRawPrompt } from './directRawPrompt';
 import { translateRawTextForPrompt } from './translator';
-import { isTwinTailBaiBaiImageRequest, parseTwinTailStoryboardOutput } from './twintailIllustrationAdapter';
+import { isTwinTailBaiBaiImageRequest, parseTwinTailStoryboardOutput, prepareTwinTailIllustrationMessages } from './twintailIllustrationAdapter';
 
 type Listener = (tasks: QueueTask[], newIllustration?: Illustration) => void;
 
@@ -446,6 +446,9 @@ class ImageQueueManager {
             ]
           : undefined;
         twinTailStoryboardEnabled = Boolean(localPresetMessages && isTwinTailBaiBaiImageRequest(localPresetMessages));
+        const preparedLocalMessages = localPresetMessages && twinTailStoryboardEnabled
+          ? prepareTwinTailIllustrationMessages(localPresetMessages, localAiSettings.model)
+          : localPresetMessages;
         const localCharLines = [
           ...(matchedChars.length > 0
             ? [
@@ -467,7 +470,7 @@ class ImageQueueManager {
           style: scheme.name,
           userWish: userWishText,
           promptMode,
-          ...(localPresetMessages && localPresetMessages.length > 1 ? { messages: localPresetMessages } : {}),
+          ...(preparedLocalMessages && preparedLocalMessages.length > 1 ? { messages: preparedLocalMessages } : {}),
         });
         rawOutput = localResult.text;
         parsed = parseLlmPromptOutput(rawOutput, stripTags, promptMode === 'natural');
