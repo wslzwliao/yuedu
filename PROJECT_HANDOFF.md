@@ -333,3 +333,19 @@ prepareRequest
 3. 抽 `resolvePolicyForRequest`，把 settings schema/defaults、专项策略解析和模型能力作为显式输入，保留完整 policy 输出。
 4. 扩展 yuedu request-level plugin hook，使其能接收完整 provider request、URL、调用来源和 ReaderContext。
 5. 最后拆 `transformOutgoingRequestBody` 与 `prepareRequest` 的编排层；宿主依赖通过接口注入，专项扩展按 feature module 逐个接入。
+
+
+## 11. 第一批 TwinTail 基础模块已落地（2026-12-30）
+
+在 `src/lib/twintail/corePrimitives.ts` 新增第一批无宿主依赖的原版逻辑提取：
+- `stripZeroWidthChars`：按 v5.6.31 原规则移除 U+200B–U+200D、U+2060、U+FEFF；非字符串和空字符串保持原值。
+- `isExplicitNonGeminiModelName`：保留原版用于区分明确非 Gemini 型号的规则。
+- `matchModelProfileFromName`：按原版顺序识别 4h / he / 4c / 4n / 38f / 4a 档位。
+
+新增 `scripts/test-twintail-primitives.ts`，覆盖模型档位、非 Gemini 判定、零宽字符清理的 golden cases；新增 npm script `test:twintail-primitives`。
+
+边界说明：
+- 这三个函数是首批基础逻辑，不等于 TwinTail 主请求链已移植。
+- `detectActiveModelName`、`resolveModelContext` 尚未移植，因为原版会访问 SillyTavern 设置和 DOM；后续需通过 yuedu ProviderContext 注入显式模型信息。
+- 测试脚本已提交，但当前本轮没有在真实项目环境执行 npm test / tsc；状态是“测试用例已建立，执行待验证”，不能标记为测试通过。
+- 下一步优先提取 `sanitizeForArgonClassifiers` 的纯逻辑闭包。该函数较大，需先完整列出其局部 helper 与全局常量依赖，再按原版顺序提取，避免只复制外层函数导致缺失依赖。
