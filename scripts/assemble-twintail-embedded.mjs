@@ -1,0 +1,24 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+const root = process.cwd();
+const sourceDir = path.join(root, 'vendor/twintail/source');
+const output = path.join(root, 'vendor/twintail/twintail-v5.6.31.embedded.js');
+const partNames = Array.from({ length: 8 }, (_, i) =>
+  `part-${String(i + 1).padStart(2, '0')}.txt`
+);
+
+const chunks = partNames.map((name) => {
+  const file = path.join(sourceDir, name);
+  if (!fs.existsSync(file)) throw new Error(`Missing TwinTail source chunk: ${file}`);
+  return fs.readFileSync(file, 'utf8');
+});
+const source = chunks.join('');
+if (!source.startsWith('/* TwinTail v5.6.31 yuedu embedded build')
+  || !source.includes('function initEmbedded()')
+  || !source.includes('function prepareRequest(')) {
+  throw new Error('Assembled TwinTail source failed integrity checks');
+}
+fs.mkdirSync(path.dirname(output), { recursive: true });
+fs.writeFileSync(output, source, 'utf8');
+console.log(`Assembled ${chunks.length} TwinTail source chunks (${source.length} chars): ${output}`);
