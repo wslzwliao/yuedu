@@ -665,7 +665,7 @@ class ImageQueueManager {
 
       // Only TwinTail BaiBai-Image requests may fan out into multiple image jobs.
       const storyboard = twinTailStoryboardEnabled ? parseTwinTailStoryboardOutput(rawOutput) : null;
-      if (storyboard && storyboard.frames.length > 1) {
+      if (storyboard && storyboard.frames.length > 0) {
         const batchId = `storyboard-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
         const frameTasks: QueueTask[] = storyboard.frames.map((frame, frameIndex) => {
           const cleanedFramePositive = applyOutputReplaceRules(frame.positive, replaceRules, book.id);
