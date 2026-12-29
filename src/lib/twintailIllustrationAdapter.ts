@@ -92,14 +92,14 @@ export function prepareTwinTailToolTransportMessages(messages: PipelineMessage[]
     '当前请求提供了 submit_story_output 工具。请通过该工具提交完整结果，response 参数必须是原预设要求的完整 JSON 对象字符串。',
     'response 内部必须原样保留 images/pages、changes 及每个分镜的全部字段；不要改成单图格式，不要省略角色槽位或状态变更。',
     '不要在工具外输出分镜正文；如果模型端无法调用该工具，则直接输出原预设要求的 JSON 对象。',
-  ].join('\\n');
+  ].join('\n');
   const systemIndex = messages.findIndex((message) => message.role === 'system' || message.role === 'developer');
   if (systemIndex >= 0) {
     const next = [...messages];
     const target = next[systemIndex];
     next[systemIndex] = {
       ...target,
-      content: typeof target.content === 'string' ? target.content + '\\n\\n' + instruction : instruction,
+      content: typeof target.content === 'string' ? target.content + '\n\n' + instruction : instruction,
     };
     return next;
   }
