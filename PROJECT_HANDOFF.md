@@ -98,3 +98,21 @@
 - 当前代码验证：Actions run [#52557405930](https://github.com/wslzwliao/yuedu/actions/runs/52557405930) 正在运行；此前两次尝试失败原因是 helper commit 未进入最终分支头，现已将 helper 正式补入分支并重新触发 CI，最终结果待确认。
 - 最新代码提交（helper 正式进入分支）：`bebf7a80577bcf436a0700a77da6ed366d1051fa`。
 - PR #7 仍为 Draft/open，未合并；PR 描述已补充只读审核预览能力。
+
+
+## 2026-12-30 补充：角色审核数据层核查与 CI 确认
+
+- 角色变更预览代码已完成测试，之前记录的 CI “进行中”状态已过时。
+- GitHub Actions run [#52557757822](https://github.com/wslzwliao/yuedu/actions/runs/52557757822) 已完成且结论为 success；验证提交为 `4ec87cae1332339aec99ec827cb5f7e3d099c9e9`。TypeScript check、核心测试、安全测试、reader adapter tests、生产构建全部通过。
+- 角色卡存储结构核查：
+  - `CharacterCard` 仅含 `name`、`aliases`、`appearanceTags`、`bookId`、`note`。
+  - 扩展资料有单独的 `CharacterMemoryRecord`：`gender`、`appearance`、`personality`、`history`、`status`、`locked`、`revisions`。
+  - `upsertCharacterMemory` 对已锁定记录会拒绝资料字段变更；修改历史目前只记录新值 `changes`，没有旧值快照，因此当前 revision 结构不足以安全撤销。
+  - IndexedDB 的 kv 层已有通用 `loadKV/saveKV`，角色记忆 key 的 localStorage 备份常量已存在，但当前 App 主状态尚未把角色记忆接入 hydrate / state / persistence。
+- 因此角色变更应用不能只更新 CharacterCard：必须同时接通 characterMemory 的加载和保存；必须在 revision 中增加修改前快照或独立 undo journal；遵守 locked；对歧义匹配必须要求人工选择；新角色必须由用户明确确认创建。模型返回 changes 不得自动写入。
+- 本轮没有提交不完整的写入功能，避免造成角色资料丢失或无法撤销。
+- 下一步实施顺序：
+  1. 将 characterMemory 接入 db hydration 与 App 持久化状态。
+  2. 增加带 before/after 快照的可撤销应用 helper 和单元测试。
+  3. 在图片详情中加入逐条确认/拒绝、歧义候选人工选择、新角色确认创建；锁定角色只允许查看/拒绝，不允许覆盖。
+  4. CI 全绿后再进行用户本机端到端联调；PR #7 继续保持 Draft/open，不合并、不修改 main。
