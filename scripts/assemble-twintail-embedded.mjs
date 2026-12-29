@@ -24,7 +24,9 @@ if (!source.startsWith('/* TwinTail v5.6.31 yuedu embedded build')
   || !source.includes('function updateFabStatus() {\n        if (embeddedHost()) return false;')
   || !source.includes('function syncLauncherEntries(options = {}) {\n        if (embeddedHost()) return false;')
   || !source.includes('function syncConfigPanel() {\n        if (embeddedHost()) return false;')
-  || !source.includes('function openConfigPanel() {\n        if (embeddedHost()) return false;')) {
+  || !source.includes('function openConfigPanel() {\n        if (embeddedHost()) return false;')
+  || !source.includes("const res = applySchemaSetting('uiTheme', preset.id, { ...options, updateFab: true, notice: `界面主题已切换为「${preset.name}」` });\n        if (embeddedHost()) return res;")
+  || !source.includes('before: v => {\n            if (embeddedHost()) return;\n            if (!v) {\n                stopAllUiThemeFx();')) {
   throw new Error('Assembled TwinTail source failed integrity checks');
 }
 fs.mkdirSync(path.dirname(output), { recursive: true });
