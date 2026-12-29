@@ -4,7 +4,7 @@ import {
   prepareReaderRequest,
   registerReaderRequestHook,
 } from '../src/lib/readerRequestAdapter';
-import { twinTailIllustrationRequestHook, parseTwinTailStoryboardOutput, extractTwinTailStoryboardToolOutput } from '../src/lib/twintailIllustrationAdapter';
+import { twinTailIllustrationRequestHook, parseTwinTailStoryboardOutput, extractTwinTailStoryboardToolOutput, prepareTwinTailIllustrationMessages } from '../src/lib/twintailIllustrationAdapter';
 import { parseLlmPromptOutput } from '../src/lib/promptBuilder';
 
 const messages = [
@@ -80,6 +80,15 @@ const twinTailResult = twinTailIllustrationRequestHook.beforeRequest!(
 assert.equal(twinTailResult.length, 2);
 assert.ok(String(twinTailResult[0].content).includes('images/pages'));
 assert.ok(String(twinTailResult[0].content).includes('changes'));
+
+// Local-model requests bypass the server proxy, so they must receive the same
+// narrowly-scoped TwinTail compatibility instruction before being sent.
+const localTwinTailMessages = prepareTwinTailIllustrationMessages(
+  twinTailMessages as Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
+  'local-test-model',
+);
+assert.ok(String(localTwinTailMessages[0].content).includes('[Yuedu × TwinTail illustration compatibility]'));
+assert.ok(String(localTwinTailMessages[0].content).includes('images/pages'));
 
 
 // yuedu's existing parser accepts TwinTail's legacy field aliases.
