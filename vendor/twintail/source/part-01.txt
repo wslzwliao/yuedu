@@ -5136,6 +5136,7 @@
 
     // 同时在初始化时尝试通过 TavernHelper 原生 API 自动检查/注册全局正则（<audit_check> 与 <latest_input> 独立默认启用，仅受总开关与只处理插件模式控制）
     function autoEnsureCompanionTavernRegex() {
+        if (embeddedHost()) return false;
         try {
             let getRx = typeof getTavernRegexes === 'function' ? getTavernRegexes : null;
             let updateRx = typeof updateTavernRegexesWith === 'function' ? updateTavernRegexesWith : null;
