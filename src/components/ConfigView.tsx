@@ -2588,10 +2588,34 @@ export function ConfigView(props: ConfigViewProps) {
           <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3">
             <h2 className="text-base font-semibold">TwinTail / 双马尾原生适配</h2>
             <p className="text-sm text-[var(--text-secondary)] leading-6">
-              这里集成的是双马尾 v5.6.31 中与柏宝绘（BaiBai-Image）有关的请求增强和多分镜协议，不是在 yuedu 里运行整份第三方脚本。你不需要安装 Tampermonkey，也不需要打开酒馆或其他模型网页。
+              yuedu 已内置适配双马尾 v5.6.31 的柏宝绘（BaiBai-Image）分镜协议，并直接运行原生适配代码，不执行酒馆脚本。无需安装 Tampermonkey，也无需打开酒馆或其他模型网页。
             </p>
             <p className="text-sm text-[var(--text-secondary)] leading-6">
-              你上传的 JSON 是酒馆脚本配置，主要负责识别模型请求、增强工具调用传输；它本身不是柏宝绘提示词预设，也不是生图 API。yuedu 会使用自己的模型接口、提示词预设和生图端点。
+              已从你提供的 inkframe-presets 文件中单独集成「柏宝绘多分镜三层清单预设（TwinTail）」。其他预设不会被导入。yuedu 使用自己的模型接口和生图端点。
+            </p>
+          </section>
+
+          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold">内置分镜预设</h3>
+                <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                  {presets.some((preset) => preset.id === 'preset-twintail-storyboard')
+                    ? '预设已安装，可直接用于阅读配图。'
+                    : '当前配置尚未加载内置预设，请重新启动或刷新 yuedu 完成配置迁移。'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onSetActivePresetId('preset-twintail-storyboard')}
+                disabled={!presets.some((preset) => preset.id === 'preset-twintail-storyboard')}
+                className="h-9 px-3 rounded-lg bg-[var(--accent)] text-white text-xs font-medium disabled:opacity-40"
+              >
+                {activePresetId === 'preset-twintail-storyboard' ? '当前已启用' : '启用 TwinTail 预设'}
+              </button>
+            </div>
+            <p className="text-xs text-[var(--text-secondary)]">
+              启用后，从阅读页面生成插图时会按该预设规划 1–4 个分镜；每帧独立进入生图队列。你仍可在「提示词预设」中切换回其他预设。
             </p>
           </section>
 
@@ -2620,7 +2644,7 @@ export function ConfigView(props: ConfigViewProps) {
             <h3 className="text-sm font-semibold">在本地 yuedu 中使用</h3>
             <ol className="list-decimal pl-5 space-y-2 text-sm text-[var(--text-secondary)]">
               <li>在「接口与队列」配置用于提示词规划的模型接口。</li>
-              <li>在「提示词预设」中配置柏宝绘兼容的分镜提示词规则。你上传的脚本 JSON 不包含完整的这套提示词预设。</li>
+              <li>在上方点击「启用 TwinTail 预设」，或在「提示词预设」中手动选择「柏宝绘多分镜三层清单预设（TwinTail）」。</li>
               <li>在「接口与队列」和「画风方案」中配置实际生图服务、模型及参数。</li>
               <li>从阅读页面发起插图任务。识别到 images/pages 后，每个分镜会拆成独立队列任务，按 P1、P2 等编号显示。</li>
             </ol>
@@ -2631,7 +2655,7 @@ export function ConfigView(props: ConfigViewProps) {
             <ul className="list-disc pl-5 space-y-1.5 text-sm text-[var(--text-secondary)]">
               <li>仅适配双马尾 v5.6.31 的柏宝绘请求识别、工具返回提取和 images/pages 多分镜队列，不移植脚本中与本项目无关的其他功能。</li>
               <li>不要求安装或修改第三方脚本；普通 JSON 输出仍然可用，工具传输是可选项。</li>
-              <li>分镜 changes 数据目前会随任务保留，自动同步更新角色卡的逻辑仍待完善。</li>
+              <li>分镜 changes.characters[] 会保留在图片详情中，必须经过逐条审核确认后才会写入角色卡和连续性记忆。</li>
               <li>生图由 yuedu 配置的图像端点执行；不会自动读取或运行酒馆中的 ComfyUI 工作流。</li>
             </ul>
           </section>
