@@ -7,8 +7,8 @@ const ADAPTER_MARKER = '[Yuedu × TwinTail illustration compatibility]';
  * Compatibility layer for TwinTail's BaiBai-Image preset family.
  *
  * This deliberately does not execute the userscript or rewrite its source. It
- * adds a small, provider-neutral output contract that matches yuedu's existing
- * prompt parser (positive/negative/aspect/index/charCaptions).
+ * preserves the preset's own BaiBai-Image storyboard envelope and maps it
+ * into yuedu's per-image queue tasks.
  */
 export function isTwinTailBaiBaiImageRequest(messages: PipelineMessage[]): boolean {
   const text = messages.map((message) => {
@@ -43,14 +43,7 @@ export function isTwinTailBaiBaiImageRequest(messages: PipelineMessage[]): boole
   return (hasCompanionHeader && (hasBaiBaiRole || hasReadonlyBundle)) ||
     (hasReadonlyBundle && (hasBaiBaiRole || hasBaiBaiImageTool));
 }
-
-function hasChatu8XmlProtocol(messages: PipelineMessage[]): boolean {
-  const text = messages.map((message) => typeof message.content === 'string' ? message.content : '').join('\n');
-  return /<剧情原文>/.test(text) &&
-    (/使用regex在文本中插入图片|<images>|image###/i.test(text));
-}
-
-export function buildTwinTailIllustrationCompatibilityMessage(): string {
+\nexport function buildTwinTailIllustrationCompatibilityMessage(): string {
   return [
     ADAPTER_MARKER,
     '你正在执行插图提示词生成任务。遵循当前预设的角色、画风和字段定义；本补充只约束结果质量，不覆盖预设的具体输出格式。',
@@ -68,7 +61,6 @@ export function buildTwinTailIllustrationCompatibilityMessage(): string {
 export const twinTailIllustrationRequestHook: ReaderRequestHook = {
   beforeRequest(messages, context: ReaderRequestContext) {
     if (context.taskKind !== 'illustration-prompt') return messages;
-    if (hasChatu8XmlProtocol(messages)) return messages;
     if (!isTwinTailBaiBaiImageRequest(messages)) return messages;
 
     const alreadyInjected = messages.some((message) =>
