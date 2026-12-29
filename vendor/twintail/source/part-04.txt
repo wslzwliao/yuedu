@@ -9427,6 +9427,7 @@
     }
 
     function syncLauncherEntries(options = {}) {
+        if (embeddedHost()) return false;
         if (runtime.settings.entryFloatingEnabled !== false) {
             if (!runtime.launcher || !runtime.launcher.isConnected) {
                 mountFallbackLauncher();
