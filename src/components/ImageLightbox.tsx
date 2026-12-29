@@ -19,6 +19,7 @@ import { joinPromptParts, splitFullPrompt } from '../lib/promptBuilder';
 import { loadKV } from '../lib/db';
 import type { LocalAiSettings } from '../lib/localAiPlugin';
 import { hasChineseChars, translatePromptText, translateRawTextForPrompt } from '../lib/translator';
+import { buildTwinTailCharacterChangeReview } from '../lib/characterExtractor';
 
 export type LightboxRegenerateMode = 'direct' | 'thinking';
 
@@ -130,6 +131,7 @@ export function ImageLightbox({
   const storyboardChangesText = recipe.storyboardChanges === undefined
     ? ''
     : JSON.stringify(recipe.storyboardChanges, null, 2) || String(recipe.storyboardChanges);
+  const characterChangeReview = buildTwinTailCharacterChangeReview(recipe.storyboardChanges, characters, illustration.bookId);
   const charNames = illustration.characterIds
     .map((id) => characters.find((c) => c.id === id)?.name)
     .filter(Boolean);
@@ -591,8 +593,36 @@ export function ImageLightbox({
                       查看本组 changes 原始数据
                     </summary>
                     <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-muted)]">
-                      原样保留，尚未自动应用到角色卡。确认原预设的 changes 字段结构后再启用自动同步。
+                      以下为待审核预览，不会自动修改角色卡。只有唯一精确匹配才标记为已有角色；有歧义的匹配必须人工处理。
                     </p>
+                    {characterChangeReview.length > 0 && (
+                      <div className="mt-2 space-y-2">
+                        <div className="text-[11px] font-medium text-[var(--text-secondary)]">
+                          角色资料变更预览（{characterChangeReview.length}）
+                        </div>
+                        {characterChangeReview.map((item, index) => (
+                          <div key={`${item.name}-${index}`} className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-xs font-medium">{item.name}</span>
+                              <span className="text-[10px] text-[var(--text-muted)]">
+                                {item.matchStatus === 'matched'
+                                  ? `精确匹配：${item.matchCandidates[0]?.name || '已有角色'}`
+                                  : item.matchStatus === 'ambiguous'
+                                    ? `匹配有歧义：${item.matchCandidates.map((candidate) => candidate.name).join('、')}`
+                                    : '新角色候选'}
+                              </span>
+                            </div>
+                            {item.aliases.length > 0 && <p className="text-[11px] text-[var(--text-secondary)]">别名：{item.aliases.join('、')}</p>}
+                            {item.appearanceTags && <p className="text-[11px] break-words">外貌：{item.appearanceTags}</p>}
+                            {item.gender && <p className="text-[11px]">性别：{item.gender}</p>}
+                            {item.personality && <p className="text-[11px] break-words">性格：{item.personality}</p>}
+                            {item.history && <p className="text-[11px] break-words">经历：{item.history}</p>}
+                            {item.status && <p className="text-[11px] break-words">状态：{item.status}</p>}
+                            {item.note && <p className="text-[11px] break-words">备注：{item.note}</p>}
+                          </div>
+                        ))}
+                      </div>
+                    )}
                     <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-md bg-[var(--bg-canvas)] p-2 text-[10px] leading-relaxed">
                       {storyboardChangesText}
                     </pre>
