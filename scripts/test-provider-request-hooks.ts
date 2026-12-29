@@ -2,14 +2,15 @@ import assert from 'node:assert/strict';
 import {
   prepareProviderRequestBody,
   registerProviderRequestHook,
+  type ProviderRequestContext,
 } from '../src/lib/readerRequestAdapter.ts';
 
-const context = {
+const context: ProviderRequestContext = {
   protocol: 'openai',
   model: 'fixture-model',
   targetUrl: 'https://example.invalid/v1/chat/completions',
   attempt: 1,
-  taskKind: 'chapter-generation' as const,
+  taskKind: 'chapter-generation',
   stream: false,
   caller: 'yuedu-reader-proxy',
 };
