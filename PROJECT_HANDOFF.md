@@ -24,8 +24,11 @@
 - 最近运行链路检查修复：分镜任务明确继承当前选定的生图 endpointId/endpointName；TwinTail 首次响应无效时不会再调用通用单图提示词兜底；TwinTail 专属系统指令不再混入通用角色自动同步模板，避免改变插件输出协议；超过 4 帧的响应会明确报错并拒绝入队。
 - `hydrateDatabase()` 新增 `builtInPresetsV5Seeded` 迁移：为已有用户数据库增量安装 TwinTail 预设，不覆盖用户预设、不改变当前启用预设。
 - 「配置 → 双马尾接入」新增一键启用 TwinTail 预设入口，并说明无需安装酒馆脚本。
+- 生图端点增加原生角色槽位能力校验：只有 NovelAI 兼容格式 + NAI 4/4.5/5 才允许传递 `char_captions[]`；不兼容的 simple / OpenAI Images / Latent async 格式或旧模型会明确报错，避免静默丢失角色槽位。Latent 服务可切换其 NovelAI 兼容格式。
+- TwinTail 每帧 `aspect` 强制优先于用户画风方案固定比例；帧级 `negative_prompt`、`char_captions[]`、`center`、`width/height` 均沿独立 QueueTask 传递；生成结果保存到 IndexedDB recipe 和图库，并保留 batch/frame/changes 元数据。
+- 多帧任务由独立 QueueTask 运行，单帧失败只标记该帧 error，队列继续处理同批其他帧。
 - 真实预设字段支持：`positive_prompt`、`negative_prompt`、`char_captions[]`、`center`、`aspect`、`nl`；标签模式不把 nl 拼进 tags。
-- 本轮 CI：TwinTail 内置预设与一键启用相关运行 `52568201617`（进行中）；数据库增量迁移运行 `52568086331`（success）；无效分镜不降级单图运行 `52567819327`（success）。
+- 本轮 CI：内置预设/一键启用/数据库迁移运行 `52568201617`、`52568156349`、`52568086331`（success）；无效分镜不降级单图运行 `52567819327`（success）；角色槽位端点兼容校验与测试运行 `52568526998`、`52568555552`（success）；逐帧比例修复运行 `52568656970`（进行中）。
 - 图片详情显示分镜编号、原始 changes，并已接入逐条审核、应用和撤销 UI。
 - 角色审核只做精确 name/alias 匹配；歧义标记 ambiguous，新角色仅为候选；候选限制在全局角色和当前书籍角色，不跨书匹配。
 - TwinTail 角色变更统一应用服务已完成：matched 必须逐条确认；ambiguous 必须明确选择候选；new 必须勾选明确新建；再次校验目标属于全局或当前书籍；连续性记忆锁定时拒绝应用。
@@ -41,16 +44,15 @@
 - 最近一次架构整理：将 TwinTail 角色变更审核从通用 `characterExtractor.ts` 独立到 `twinTailCharacterChanges.ts`，ImageLightbox 与测试统一引用新模块。
 
 ## 当前重点与未完成
-1. 等待本轮 CI 验证内置预设导入、数据库迁移、设置页一键启用及适配逻辑。
-2. 继续检查从每帧 `char_captions` / `aspect` / `negative_prompt` 到 `/api/proxy/image` 的字段传递，以及图片生成后 recipe、图库、reader 的持久化完整链路。
-3. 检查多帧队列的单帧失败隔离：一帧失败不能中断同批其他帧。
-4. 完成代码链路检查后进入本地端到端联调：启动 yuedu，验证真实模型、function tool（如启用）、1–4 帧规划、逐帧队列和图像生成端点。
-5. 不扩展其他插件；不合并 PR #7、不修改 main，除非用户明确授权。
+1. 等待最新 CI 验证 per-frame aspect 修复与端点兼容性测试。
+2. 继续检查 provider tool response 归一化与模型实际返回边界；需要时补充协议响应 fixture 测试。
+3. 本地端到端联调：启动 yuedu，验证真实模型、function tool（如启用）、1–4 帧规划、逐帧队列和 NovelAI 兼容生图端点。
+4. 不扩展其他插件；不合并 PR #7、不修改 main，除非用户明确授权。
 
 ## 当前 Git 状态
 - 仓库：`wslzwliao/yuedu`
 - 工作分支：`feature/twintail-reader-adapter`
-- 工作分支：<https://github.com/wslzwliao/yuedu/tree/feature/twintail-reader-adapter>（最新代码提交：`791551d68ce8c80f6ce8c97506b8a12ab520d59a`；CI 正在验证）
+- 工作分支：<https://github.com/wslzwliao/yuedu/tree/feature/twintail-reader-adapter>（最新代码提交：`073ad5f7a7e9459038b8230d48fdb832da48942b`；CI 正在验证）
 - PR #7：<https://github.com/wslzwliao/yuedu/pull/7>，保持 Draft/open；未合并。
 - PR base 曾落后 main；同步前需重新比较并谨慎处理 diverged 状态。未经用户明确授权，不合并 PR、不修改 main。
 - 角色事务、并发锁定/编辑保护及锁定状态加载 UI CI：<https://github.com/wslzwliao/yuedu/actions/runs/52564707277>（success；TypeScript、Reader adapter tests、生产构建通过）。删除最后撤销入口的确认保护 CI：<https://github.com/wslzwliao/yuedu/actions/runs/52564982015>（success）。TwinTail 绕过通用自动角色同步的 CI：<https://github.com/wslzwliao/yuedu/actions/runs/52565084629>（success）。分镜端点继承、1–4 帧校验、无效 JSON 不降级及 reader adapter 测试的最新 CI：<https://github.com/wslzwliao/yuedu/actions/runs/52565902459>（success；TypeScript、核心/集成/安全测试、Reader adapter tests、生产构建全部通过）。
