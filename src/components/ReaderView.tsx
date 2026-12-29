@@ -578,11 +578,14 @@ export function ReaderView({
     const list = Array.from(groups.values()).sort(
       (a, b) => b.items.length - a.items.length || a.name.localeCompare(b.name, 'zh-CN')
     );
-    list.forEach((g) =>
-      g.items.sort((a, b) => b.chapterIndex - a.chapterIndex || b.createdAt - a.createdAt)
-    );
+    const sortGalleryItems = (a: Illustration, b: Illustration) =>
+      b.chapterIndex - a.chapterIndex ||
+      (a.recipe.storyboardBatchId && a.recipe.storyboardBatchId === b.recipe.storyboardBatchId
+        ? (a.recipe.storyboardFrameIndex ?? 0) - (b.recipe.storyboardFrameIndex ?? 0)
+        : b.createdAt - a.createdAt);
+    list.forEach((g) => g.items.sort(sortGalleryItems));
     if (unassigned.length > 0) {
-      unassigned.sort((a, b) => b.chapterIndex - a.chapterIndex || b.createdAt - a.createdAt);
+      unassigned.sort(sortGalleryItems);
       list.push({
         key: '__unassigned__',
         name: '未关联角色 / 场景与群像',
