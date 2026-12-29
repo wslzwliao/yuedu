@@ -644,3 +644,28 @@ prepareRequest
 5. 完成浏览器端到服务端的真实联调后，再把完整设置/快捷预设 UI 接到 yuedu 设置界面。
 
 **边界声明：** 当前已有的是原版源码分块、embedded 启动分支、构建器、浏览器 bootstrap 和桥接函数；尚未证明本地浏览器加载成功、真实阅读请求经过 TwinTail，或模型请求已由 TwinTail 改写。
+
+
+## 12. 实际请求接入确认与 CI 修复（2026-12-30）
+
+本轮直接追踪了 `queueManager.ts`，确认云端插图提示词生成的实际调用链已经调用 TwinTail 原版核心，之前第 11 节“请求链尚未接通”的说法已修正：
+
+- `src/lib/queueManager.ts` 的 `callProxy()` 会将经过 audit filter 的最终 prompt messages 传给 `prepareTwinTailClientBody()`。
+- 这组 messages 包含系统/预设提示、用户选区、上下文和角色信息；同时传入 provider、模型、书籍/章节/preset 元数据。
+- 浏览器 helper 调用原版 `prepareRequest()`，只将合法的 `prepared` body 交给 `/api/proxy/openai` 的 `twinTailPreparedBody` 字段。
+- 服务端接收 prepared body 并发送；若 TwinTail 旁路或不可用则仍使用服务端自行构建的 body。工具传输模式目前显式跳过此浏览器端准备路径。
+
+### 本轮 CI 结果与修复
+
+- 发现 CI 原本在无 package-lock.json 的仓库中使用 `setup-node cache: npm` 和 `npm ci`，故先前失败发生在依赖环境准备阶段。
+- 已改为不启用 npm cache，使用 `npm install --no-audit --no-fund`。该步骤已在 run `52589249324` 成功；TwinTail 8 个源码块已成功 assemble（5,134,854 chars），并通过 `node --check`。
+- 随后的 TypeScript 检查揭示三处真实类型错误：测试上下文过窄、测试 mock 的 metadata 允许 null、queueManager 的 CompiledMessage 类型缺少 Record index signature。
+- 已逐项修复上述三处，不改变运行时逻辑。
+- 修复后的最新检查 run `52589397674` 当前排队中，尚未得到 lint/fixtures 结果。需要继续追踪该 run。
+
+最新代码提交序列：
+- `c7f36cd`：修复无 lockfile 的 CI 安装方式。
+- `60125d9`、`e81d025`、`054ab9d`：修复 CI 暴露的类型问题。
+- `78cbe67`：更正实际请求链接入状态文档。
+
+**当前判断：** 原版 TwinTail 核心已经接入云端插图提示词生成请求的代码路径；现在重点是让 CI 全绿，再验证真实浏览器运行时及真实模型供应商请求。尚未完成真实端到端联调。
