@@ -8,6 +8,7 @@ import {
 } from '../src/lib/readerRequestAdapter';
 import { twinTailIllustrationRequestHook, parseTwinTailStoryboardOutput, extractTwinTailStoryboardToolOutput, prepareTwinTailIllustrationMessages, validateTwinTailStoryboard, isTwinTailBaiBaiImageRequest } from '../src/lib/twintailIllustrationAdapter';
 import { parseLlmPromptOutput, resolveDimensions } from '../src/lib/promptBuilder';
+import { extractProviderResponse } from '../src/lib/requestPipeline';
 import { buildProviderRequest } from '../src/lib/providerProtocols';
 import { buildTwinTailStoryboardTool, prepareTwinTailToolTransportMessages } from '../src/lib/twintailIllustrationAdapter';
 import { applyTwinTailCharacterChanges, buildTwinTailCharacterChangeReview, undoTwinTailCharacterChanges } from '../src/lib/twinTailCharacterChanges';
@@ -415,6 +416,28 @@ assert.equal(
   }]),
   null,
 );
+
+// Verify all four provider response shapes normalize into the same TwinTail tool payload.
+const providerToolResponses = [
+  extractProviderResponse({ choices: [{ message: { tool_calls: [{
+    id: 'openai-call', type: 'function',
+    function: { name: 'submit_story_output', arguments: JSON.stringify({ response: toolWrappedStoryboard }) },
+  }] } }] }),
+  extractProviderResponse({ output: [{
+    type: 'function_call', call_id: 'responses-call', name: 'submit_story_output',
+    arguments: JSON.stringify({ response: toolWrappedStoryboard }),
+  }] }),
+  extractProviderResponse({ content: [{
+    type: 'tool_use', id: 'anthropic-call', name: 'submit_story_output',
+    input: { response: toolWrappedStoryboard },
+  }] }),
+  extractProviderResponse({ candidates: [{ content: { parts: [{
+    functionCall: { id: 'gemini-call', name: 'submit_story_output', args: { response: toolWrappedStoryboard } },
+  }] } }] }),
+];
+for (const providerResponse of providerToolResponses) {
+  assert.equal(extractTwinTailStoryboardToolOutput(providerResponse.toolCalls), toolWrappedStoryboard);
+}
 
 
 const carrierTool = buildTwinTailStoryboardTool();
