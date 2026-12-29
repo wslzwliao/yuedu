@@ -7695,6 +7695,8 @@
     }
 
     function syncStPostProcessingForToolTransport() {
+        // SillyTavern settings and DOM controls do not exist in the embedded yuedu host.
+        if (embeddedHost()) return false;
         try {
             const stCtx = parentWin.SillyTavern?.getContext?.() || globalThis.SillyTavern?.getContext?.();
             const oaiSettings = stCtx?.chatCompletionSettings;
