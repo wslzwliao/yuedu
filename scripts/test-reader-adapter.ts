@@ -6,7 +6,7 @@ import {
   prepareReaderRequest,
   registerReaderRequestHook,
 } from '../src/lib/readerRequestAdapter';
-import { twinTailIllustrationRequestHook, parseTwinTailStoryboardOutput, extractTwinTailStoryboardToolOutput, prepareTwinTailIllustrationMessages, validateTwinTailStoryboard } from '../src/lib/twintailIllustrationAdapter';
+import { twinTailIllustrationRequestHook, parseTwinTailStoryboardOutput, extractTwinTailStoryboardToolOutput, prepareTwinTailIllustrationMessages, validateTwinTailStoryboard, isTwinTailBaiBaiImageRequest } from '../src/lib/twintailIllustrationAdapter';
 import { parseLlmPromptOutput, resolveDimensions } from '../src/lib/promptBuilder';
 import { buildProviderRequest } from '../src/lib/providerProtocols';
 import { buildTwinTailStoryboardTool, prepareTwinTailToolTransportMessages } from '../src/lib/twintailIllustrationAdapter';
@@ -85,6 +85,7 @@ assert.equal(bundledTwinTailPreset?.blocks.length, 5);
 assert.ok(bundledTwinTailPreset?.blocks.some((item) => item.content.includes('[COMPANION ILLUSTRATION METADATA MODE]')));
 assert.ok(bundledTwinTailPreset?.blocks.some((item) => item.content.includes('<readonly_story_source>')));
 assert.ok(bundledTwinTailPreset?.blocks.some((item) => item.content.includes('"images"') && item.content.includes('"changes"')));
+assert.equal(isTwinTailBaiBaiImageRequest((bundledTwinTailPreset?.blocks || []).map((item) => ({ role: item.role, content: item.content }))), true);
 
 // TwinTail BaiBai-Image preset compatibility adds a parser-compatible output contract.
 const twinTailMessages = [
