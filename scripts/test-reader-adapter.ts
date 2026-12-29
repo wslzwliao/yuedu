@@ -1,3 +1,4 @@
+import { DEFAULT_PRESETS } from '../src/defaults';
 import assert from 'node:assert/strict';
 import {
   finalizeReaderResponse,
@@ -67,6 +68,14 @@ assert.equal(
   ], { protocol: 'openai', model: 'test-model', attempt: 0 }).taskKind,
   'chapter-generation',
 );
+
+// The exact TwinTail preset from the supplied inkframe-presets bundle is built in.
+const bundledTwinTailPreset = DEFAULT_PRESETS.find((preset) => preset.id === 'preset-twintail-storyboard');
+assert.ok(bundledTwinTailPreset);
+assert.equal(bundledTwinTailPreset?.blocks.length, 5);
+assert.ok(bundledTwinTailPreset?.blocks.some((item) => item.content.includes('[COMPANION ILLUSTRATION METADATA MODE]')));
+assert.ok(bundledTwinTailPreset?.blocks.some((item) => item.content.includes('<readonly_story_source>')));
+assert.ok(bundledTwinTailPreset?.blocks.some((item) => item.content.includes('"images"') && item.content.includes('"changes"')));
 
 // TwinTail BaiBai-Image preset compatibility adds a parser-compatible output contract.
 const twinTailMessages = [
