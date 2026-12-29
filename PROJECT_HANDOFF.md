@@ -623,8 +623,9 @@ prepareRequest
 - `src/lib/twintailClientRequest.ts` 已提供 `prepareTwinTailClientBody()`：构造 provider body、临时提供当前聊天记录、调用原版 `prepareRequest()` 并解析 prepared body。
 - `src/main.tsx` 目前只引用该模块的 `getCurrentTwinTailChatMessages()` 作为宿主回调，没有引用 `prepareTwinTailClientBody()`。
 - `src/components/ReaderView.tsx` 未发现对 `prepareTwinTailClientBody()` 的调用。
+- 服务端 `/api/proxy/openai` 已接受可选 `twinTailPreparedBody`，在重试时保留 TwinTail 的预处理指令，并在发送前重新应用本地 provider hook；这为浏览器预处理后交由服务端发送预留了传输接口。
 - `src/lib/twintailProviderHook.ts` 依赖浏览器全局 `window`，不能直接作为 Node server hook 使用；服务端 `server.ts` 当前也没有注册 TwinTail handler。
-- 因此目前不能确认任何真实阅读请求经过原版 TwinTail。下一步应定位 yuedu 实际发起模型文本生成的 UI/服务入口，再把 prepared body 交给现有服务端代理发送；不要在 Node 中假造 window 或重复安装 fetch 拦截。
+- 因此目前不能确认任何真实阅读请求经过原版 TwinTail。下一步应定位 yuedu 实际发起模型文本生成的 UI/服务入口，将 `prepareTwinTailClientBody()` 的 prepared body 放入 `twinTailPreparedBody` 交给现有服务端代理；不要在 Node 中假造 window 或重复安装 fetch 拦截。
 
 ### 11.3 自动化验证状态
 
