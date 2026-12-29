@@ -43,7 +43,7 @@ export function isTwinTailBaiBaiImageRequest(messages: PipelineMessage[]): boole
   return (hasCompanionHeader && (hasBaiBaiRole || hasReadonlyBundle)) ||
     (hasReadonlyBundle && (hasBaiBaiRole || hasBaiBaiImageTool));
 }
-\nexport function buildTwinTailIllustrationCompatibilityMessage(): string {
+export function buildTwinTailIllustrationCompatibilityMessage(): string {
   return [
     ADAPTER_MARKER,
     '你正在执行插图提示词生成任务。遵循当前预设的角色、画风和字段定义；本补充只约束结果质量，不覆盖预设的具体输出格式。',
