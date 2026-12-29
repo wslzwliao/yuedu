@@ -1105,6 +1105,7 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       reasoningEffort = '',
       jsonMode = false,
       twinTailToolTransportEnabled = false,
+      twinTailStoryboardRequest = false,
     } = req.body ?? {};
 
     if (typeof baseUrl !== 'string' || !baseUrl.trim()) {
@@ -1254,9 +1255,10 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       attempt: 0,
     });
     let requestMessages = preparedRequest.messages;
-    const useTwinTailToolTransport = twinTailToolTransportEnabled === true &&
-      preparedRequest.taskKind === 'illustration-prompt' &&
-      isTwinTailBaiBaiImageRequest(requestMessages as unknown as Parameters<typeof isTwinTailBaiBaiImageRequest>[0]);
+    const isTwinTailStoryboardRequest = twinTailStoryboardRequest === true ||
+      (preparedRequest.taskKind === 'illustration-prompt' &&
+        isTwinTailBaiBaiImageRequest(requestMessages as unknown as Parameters<typeof isTwinTailBaiBaiImageRequest>[0]));
+    const useTwinTailToolTransport = twinTailToolTransportEnabled === true && isTwinTailStoryboardRequest;
     const twinTailTools = useTwinTailToolTransport ? [buildTwinTailStoryboardTool()] : undefined;
     if (useTwinTailToolTransport) {
       requestMessages = prepareTwinTailToolTransportMessages(requestMessages as unknown as import('./src/lib/requestPipeline.ts').PipelineMessage[]) as unknown as Record<string, unknown>[];
@@ -1503,8 +1505,7 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       // payload as content for yuedu's existing storyboard queue; never
       // unwrap tool calls for unrelated reader tasks or other plugins.
       const twinTailStoryboardOutput =
-        preparedRequest.taskKind === 'illustration-prompt' &&
-        isTwinTailBaiBaiImageRequest(requestMessages as unknown as Parameters<typeof isTwinTailBaiBaiImageRequest>[0])
+        isTwinTailStoryboardRequest
           ? extractTwinTailStoryboardToolOutput(lastToolCalls)
           : null;
       if (twinTailStoryboardOutput) {
