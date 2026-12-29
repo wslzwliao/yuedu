@@ -9214,6 +9214,7 @@
     }
 
     function updateFabStatus() {
+        if (embeddedHost()) return false;
         const el = runtime.panel?.querySelector?.('[data-role="fabStatus"]');
         if (!el) return;
         if (runtime.settings.entryFloatingEnabled === false) {
