@@ -563,3 +563,22 @@ prepareRequest
 2. 增加 browser bootstrap：在加载 vendor classic script 前安装 `installTwinTailEmbeddedHost()`，再加载组装后的 JS；确认 API 在当前 window 出现。
 3. 在服务端 provider request pipeline 注册 `registerTwinTailProviderHook()`，映射当前书籍/章节/阅读预设上下文。
 4. 做隔离 smoke test，之后再进行真实模型联调。
+
+
+## 10. 2026-12-30：改正执行位置，增加浏览器侧原版请求调用
+
+重要架构修正：TwinTail 原版是浏览器 userscript，不能在 Node 的 `server.ts` 中直接读取 `window.__twintailPlugin__`。此前仅有 server provider hook 并不足以调用浏览器 runtime。本轮改为在浏览器端、请求进入本地 Node proxy 之前执行原版 API：
+
+- `src/main.tsx`：应用挂载前安装 embedded host（localStorage 使用 `yuedu:twintail:` 命名空间），加载 `/vendor/twintail/twintail-v5.6.31.embedded.js`，等待原版异步 init 并检查 `prepareRequest` API。加载失败只告警，不阻断阅读。
+- `scripts/assemble-twintail-embedded.mjs`：现在把 8 个源片段组装到 `public/vendor/twintail/twintail-v5.6.31.embedded.js`，Vite 可直接提供该静态资源。
+- `package.json`：`predev`、`prebuild`、`prestart` 自动组装 vendor runtime。
+- `src/lib/twintailClientRequest.ts`：在浏览器中使用 yuedu 的 `buildProviderRequest` 构造完整协议 body，再调用原版 `prepareRequest(rawPayload, targetUrl, requestMeta)`。只在 `kind: 'prepared'` 且 JSON body 合法时返回改写 body；其余情况由 server 继续使用原生构造请求。
+- `src/lib/queueManager.ts`：云端提示词请求在 fetch 本地 proxy 前调用浏览器侧 TwinTail helper，附带书籍/章节/预设元数据，并将 prepared body 传给 server。
+- `server.ts`：接收可选 `twinTailPreparedBody`，但仍由 server 自己校验 base URL、构造 endpoint/headers、执行 safeFetch；重试时只调整已有 token budget 字段，保留 TwinTail 注入的其余内容。
+- 新增 `scripts/test-twintail-client-request.ts`，CI 现在也会运行 browser-side fixture。
+
+### 本轮限制
+- 启用了 BaiBai tool transport 的请求暂时不在浏览器侧预处理，继续走 yuedu 既有 server-side tool transport；需要下一轮把工具 schema 和预处理后的完整 body 一并在客户端构造，避免两端重复转换。
+- server-side `ProviderRequestHook` 仍保留为通用接口，但 TwinTail 的实际运行位置是浏览器端；不要在 Node 进程注册依赖 window 的 TwinTail handler。
+- 目前聊天历史映射来自本次模型请求的 messages（映射为 `mes/is_user/role`），不是 ReaderView 内部完整阅读滚动位置；书籍/章节/预设元数据会随 requestMeta 传入。后续应补当前章节和阅读预设的更完整 host context。
+- 本轮尚未获得 CI 运行结果，未运行本地 npm scripts，也未做真实模型请求。
