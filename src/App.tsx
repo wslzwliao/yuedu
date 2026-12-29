@@ -97,6 +97,7 @@ export default function App() {
   const [lightboxIll, setLightboxIll] = useState<Illustration | null>(null);
   const [lockedCharacterIds, setLockedCharacterIds] = useState<string[]>([]);
   const [characterLocksReady, setCharacterLocksReady] = useState(false);
+  const [characterLocksLoadFailed, setCharacterLocksLoadFailed] = useState(false);
   const [focusParagraphIndex, setFocusParagraphIndex] = useState<number | null>(null);
 
   // Quick replace rule dialog from reading view
@@ -112,9 +113,11 @@ export default function App() {
     if (!lightboxIll) {
       setLockedCharacterIds([]);
       setCharacterLocksReady(true);
+      setCharacterLocksLoadFailed(false);
       return () => { active = false; };
     }
     setCharacterLocksReady(false);
+    setCharacterLocksLoadFailed(false);
     void loadCharacterMemory().then((store) => {
       if (active) {
         setLockedCharacterIds(store.records
@@ -126,6 +129,7 @@ export default function App() {
       if (active) {
         setLockedCharacterIds([]);
         setCharacterLocksReady(false);
+        setCharacterLocksLoadFailed(true);
       }
     });
     return () => { active = false; };
@@ -865,6 +869,7 @@ export default function App() {
             onDelete={(id) => void handleDeleteIllustration(id)}
             lockedCharacterIds={lockedCharacterIds}
             characterLocksReady={characterLocksReady}
+            characterLocksLoadFailed={characterLocksLoadFailed}
             onApplyTwinTailChanges={handleApplyTwinTailCharacterChanges}
             onUndoTwinTailChanges={handleUndoTwinTailCharacterChanges}
           />
