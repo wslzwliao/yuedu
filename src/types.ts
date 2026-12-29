@@ -113,6 +113,8 @@ export interface IllustrationRecipe {
   storyboardFrameIndex?: number;
   storyboardFrameCount?: number;
   storyboardFrameLabel?: string;
+  /** Persisted rollback token for an explicitly applied TwinTail character review. */
+  twinTailCharacterChangeUndo?: unknown;
 }
 
 export interface Illustration {
