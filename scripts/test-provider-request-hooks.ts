@@ -9,7 +9,7 @@ const context = {
   model: 'fixture-model',
   targetUrl: 'https://example.invalid/v1/chat/completions',
   attempt: 1,
-  taskKind: 'story' as const,
+  taskKind: 'chapter-generation' as const,
   stream: false,
   caller: 'yuedu-reader-proxy',
 };
