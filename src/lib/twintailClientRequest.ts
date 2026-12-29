@@ -12,12 +12,6 @@ import {
 } from './twintailIllustrationAdapter';
 import { getTwinTailApi } from './twintailEmbeddedHost';
 import { recordPluginLog } from './pluginLogs';
-import {
-  buildTwinTailStoryboardTool,
-  isTwinTailBaiBaiImageRequest,
-  prepareTwinTailToolTransportMessages,
-} from './twintailIllustrationAdapter';
-
 registerReaderRequestHook(twinTailIllustrationRequestHook);
 
 let currentChatMessages: Record<string, unknown>[] = [];
