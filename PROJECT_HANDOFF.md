@@ -489,3 +489,20 @@ prepareRequest
 2. 继续追踪原版 v5.6.31 设置、文本库、run history 的存储 helper，确定最小 headless storage/runtime 注入点。
 3. 从原版源文件构建可审计的 vendored runtime（保留原版 API 对象），增加显式 headless 启动方式；不能让原版文件末尾的自动 `init()` 在 yuedu 中触发。
 4. 最后注册 TwinTail 的 `prepareRequest` 适配器，逐项验证 prepared/bypass/lrl-skip 等返回分支。
+
+
+
+## 17. 2026-12-30：原版存储层依赖确认
+
+继续追踪原版 v5.6.31 的设置、文本库和请求历史后，确认 headless adapter 需要同时处理：
+- 原版本地 Storage keys：`twintail-plugin:settings:v1`、`twintail-plugin:padding-library:v1`、`twintail-plugin:run-history:v1`，并保留原版 migration、默认值和容量保护。
+- SillyTavern `extensionSettings` 后端同步、`Script.data` 同步、事件监听和 `saveSettingsDebounced()` 都属于宿主特有生命周期，embedded 模式应关闭，不应伪造酒馆对象。
+- `readLiveChatMessages()`、`resolveStContext()` 应接入真实 ReaderHostAdapter；无当前阅读上下文时明确降级，不能伪造楼层/角色名。
+- 源码全局引用分布较广（window/document/localStorage/SillyTavern），完整 headless 适配不能只替换一个存储函数。
+
+同时，yuedu 已新增 provider-level request hook（完整 provider body/endpoint/context），但 TwinTail 核心尚未注册。测试 fixture 已修正为合法 `ReaderTaskKind`；尚未运行 lint 或测试。
+
+### 下一步优先级
+1. 设计并实现原版最小 embedded 启动开关，先隔离 auto-init 和所有全局 fetch/UI/酒馆生命周期副作用。
+2. 再把原版本地 Storage、ReaderContext、ProviderContext 通过 host adapter 注入。
+3. 保留原版 `exposeApi()` 完整对象，调用原版 `prepareRequest()`，并为 bypass/prepared/lrl-skip 等结果逐项建立 fixture。
