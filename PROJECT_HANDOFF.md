@@ -138,3 +138,43 @@
 ### 当前审计阶段结论
 
 已确认 API 存在、请求预处理入口存在、关键调用链存在；同时确认该入口高度依赖插件 runtime/settings 和酒馆上下文。下一阶段应先在隔离环境验证最小宿主 shim，不应直接接进 yuedu 生产请求代理。
+
+### 本轮继续审计：初始化副作用与宿主 shim 约束
+
+#### 关键新发现
+
+1. `prepareRequest()` 并非纯函数。常规调用开始阶段会执行 `normalizeModes()` 和 `syncStPostProcessingForToolTransport()`；后者会尝试读取 `SillyTavern.getContext().chatCompletionSettings`，并可能修改 `custom_prompt_post_processing`、`function_calling`，触发 DOM change 事件并调用 `saveSettingsDebounced()`。yuedu 不能把它当作无副作用的纯请求转换器。
+2. `readLiveChatMessages()` 依次从 `SillyTavern.getContext().chat`、`window.chat`、`getChatMessages(-20)` 获取聊天记录；`readCurrentUserFloor()` 从最后一条用户消息及其后的 assistant 消息中提取当前楼层。yuedu 必须把当前阅读任务的消息映射成插件可识别的 chat 结构，否则正文识别、当前楼层定位和部分预设逻辑会失真。
+3. `resolveModelContext()` 主要从请求体 `model`、`chat_completion_source` 和目标 URL 推断 provider/model profile；模型信息应放进标准请求体/URL，而不是只放在 yuedu 私有元数据里。
+4. `settingsStorage()` 优先使用根窗口 localStorage，再退到 host document 的 defaultView.localStorage / 当前 window.localStorage。配置存储应为插件提供独立命名空间，避免与 yuedu 设置键冲突；插件本身会迁移并写入自己的多个设置/历史键。
+5. `init()` 的真实顺序包括：清理旧状态 → `loadSettings()` / 加载填充库和历史 → `exposeApi()` → 注册 UI bus → `syncFetchInstallation()` → 生成跟踪器、更新徽标、后端同步生命周期 → 等待 CSRF 就绪后进行酒馆后处理/流式设置联动 → 注册多组酒馆事件监听。`dispose()` 会清理计时器、事件和 UI，并尝试恢复 fetch。
+6. `interceptionEnabled()` 当前源码直接返回 `true`；`syncFetchInstallation()` 会调用 `installFetch()`。因此不能仅靠设置开关关闭全局 fetch 接管。若让原插件直接在 yuedu 主 window 初始化，极可能与 yuedu 模型代理重复拦截，违反项目架构目标。
+
+#### 最小宿主契约（目前为设计结论，尚未实现/验证）
+
+- `window` / `document` / DOM 基础：插件初始化及 UI 模块会访问；测试环境需要浏览器 DOM 或兼容 DOM。
+- `localStorage`：插件设置、历史、同步元数据等独立存储。
+- `SillyTavern.getContext()`：提供 `chat`、`chatCompletionSettings`；可选提供 `chatId`、`characterId`、`name1`、`name2` 等会话/角色信息。
+- `eventSource` / `event_types`：可选；若提供，需要兼容 `.on()`、`.makeFirst()`、`.removeListener()` / `.off()`。第一版可不提供，以减少无关生命周期逻辑。
+- DOM 控件：`custom_prompt_post_processing`、`openai_function_calling` / `function_calling`、`stream_toggle` 等会被探测；不存在时多数路径会跳过 UI 更新，但仍可能更新 `chatCompletionSettings`。
+- `fetch`：插件初始化会安装拦截器；必须与 yuedu 代理隔离。不能让插件 patch 到 yuedu 实际发往模型服务商的 fetch。
+- `crypto`、`TextEncoder`、`TextDecoder`、`Response`、`Headers`、`Request`、`AbortController`、`URL`、`Blob`、定时器等浏览器运行时能力。
+- 插件请求体：OpenAI 兼容 `messages` 或 Google 原生 `contents`；请求需带 model/provider 线索，并提供与请求相匹配的宿主 chat history。
+
+#### 对隔离方式的判断
+
+- 普通同源 iframe 不足以隔离：插件的 `hostWindows()` 会向 parent/top 窗口遍历，`installFetch()` 会对 host window 链逐个检查/安装拦截，存在触及父页面 fetch 的风险。
+- `sandbox="allow-scripts"` 的 opaque-origin iframe 虽能阻断父页面属性访问，但源码在初始化路径中会调用 `rootWindow()` 并访问其 API 属性；跨域 WindowProxy 访问可能触发异常，不能未经验证就选用。
+- 更合适的首轮验证环境是 Node VM + DOM shim（如项目可用的 jsdom/happy-dom），在独立 realm 中令 `window.parent === window`、`window.top === window`，并用可控 fetch stub 隔离网络；或使用独立顶层 webview/进程。最终方案需实测，不能只凭推断定案。
+- 由于 `prepareRequest()` 内部仍会调用酒馆上下文相关同步函数，宿主 shim 应提供虚拟 `SillyTavern.getContext()`，但第一版不提供完整酒馆事件系统/CSRF/生成 UI；同时通过 `chatCompletionSettings` 的副本承接插件对酒馆设置的修改，不污染 yuedu 全局状态。
+- 不能简单地在主页面上直接加载原脚本并调用 `dispose()` 作为隔离手段：初始化时 `syncFetchInstallation()` 已经执行，且部分初始化逻辑会异步启动。
+
+#### 下一步实施顺序（细化）
+
+1. 先检查 yuedu 当前依赖是否已有 jsdom/happy-dom，以及前后端构建/测试结构；若有，建立独立 realm 测试夹具。
+2. 通过测试夹具加载原 JSON 的 `content`，确认 `__twintailPlugin__` 暴露、`getStatus()` 返回、`prepareRequest()` 对标准请求的返回类型及变更。
+3. 测试夹具的 fetch 必须是独立 stub；确认插件安装/卸载不会触碰宿主真实 fetch。若 VM 无法可靠模拟 DOM，改用独立顶层 webview/进程，而不是同源 iframe。
+4. 对照同一请求在有/无虚拟 chat context、不同阅读预设上下文下的输出差异，验证 current floor 定位。
+5. 原型验证通过后再实现 yuedu 的 `TwinTailHostAdapter` 和显式请求处理 RPC；不得先接入生产模型代理。
+
+本轮没有执行原版插件浏览器/VM 实际运行测试，也没有修改 yuedu 生产请求代理；上述是源码静态审计与架构约束，不应记作联调完成。
