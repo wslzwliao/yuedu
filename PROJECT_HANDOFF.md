@@ -448,3 +448,21 @@ prepareRequest
 - 暂定方向：保留原版大接口，yuedu 实现 Host Adapter；只在真实宿主阻塞处最小改动，不先拆小函数或删功能。
 
 本轮只完成静态盘点与文档，不代表核心已加载或请求增强已联调。下一步先追踪原版主 API 的依赖读取点，并设计最小 headless 启动方式及 request-level hook 契约。
+
+
+## 15. 2026-12-30 进度更新：请求链与 headless 依赖
+
+已完成源码追踪（仅审计，未声称联调）：
+- yuedu 模型代理实际位于根目录 `server.ts`。流程为 `safeMessages -> prepareReaderRequest -> buildProviderRequest -> safeFetch`，响应走 `finalizeReaderResponse`。
+- 当前 request hook 在 provider body 构造前，只接收 messages；TwinTail 原版 API 则要求完整 JSON body、target URL 和 requestMeta。后续应把 TwinTail 调用放在 `buildProviderRequest` 之后、`safeFetch` 之前，保留完整 provider body。
+- 原版 userscript 是浏览器 IIFE，顶层就初始化 window/parent window 相关对象。完整 `init()` 会暴露 API 后安装全局 fetch、注册 UI bus、更新生命周期、CSRF 回调及 SillyTavern 事件，不能在 Node 服务端直接启动。
+- `prepareRequest` 依赖当前聊天楼层：内部调用 `readCurrentUserFloor -> readLiveChatMessages`；部分专项分支调用 `resolveStContext` 读取角色/用户名。设置和文本库在 init 阶段通过 localStorage 加载。
+- 详细证据和适配结论见 `TWINTAIL_API_ADAPTER_AUDIT.md` 第 15 节。
+
+### 下一步（优先级）
+1. 追踪原版 runtime 对象、设置默认值、存储读写及 API 暴露顺序，确定可复用的最小 headless 初始化切点。
+2. 设计原版最小宿主模式入口：保留核心 runtime 与完整公开 API，跳过 UI/DOM、更新检查、CSRF/酒馆事件和全局 fetch 接管；不要用假 SillyTavern 环境糊弄。
+3. 确认原版请求改写结果结构及错误/旁路语义，再把 yuedu 的 request-level hook 扩展到完整协议 body + endpoint + requestMeta + ReaderContext。
+4. 之后再实现并运行 TypeScript 检查与 fixture 测试；未实际执行前不得宣称测试通过。
+
+约束继续有效：只改 `feature/twintail-reader-adapter`，不改 main、不合并 PR #7；保留原版大接口优先，不先做大规模拆分；不新增/强化绕过模型服务商安全防护功能。
