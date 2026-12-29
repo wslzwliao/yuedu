@@ -16,7 +16,11 @@ let source = sourceJson.content.replace(/\r\n/g, '\n');
 
 const patches = [
   ['    function hostWindows() {\n        const chain = [];',
-   '    function hostWindows() {\n        try {\\n            if (window.__TWINTAIL_EMBEDDED_HOST__?.mode === \\'embedded\\') return [window];\\n        } catch (_) {}\\n        const chain = [];'],
+   `    function hostWindows() {
+        try {
+            if (window.__TWINTAIL_EMBEDDED_HOST__?.mode === 'embedded') return [window];
+        } catch (_) {}
+        const chain = [];`],
   ['    function settingsStorage() {\n        try {',
    `    function embeddedHost() {
         try {
