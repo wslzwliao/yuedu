@@ -1154,7 +1154,11 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       twinTailToolTransportEnabled = false,
       twinTailStoryboardRequest = false,
       twinTailPreparedBody,
+      twinTailRequestId: rawTwinTailRequestId = '',
     } = req.body ?? {};
+    const twinTailRequestId = typeof rawTwinTailRequestId === 'string'
+      ? rawTwinTailRequestId.trim().slice(0, 80)
+      : '';
 
     if (typeof baseUrl !== 'string' || !baseUrl.trim()) {
       recordApiLog({
@@ -1369,7 +1373,7 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       source: logSource,
       model: logModel,
       summary: `正在请求模型接口（${safeMessages.length} 条消息）...`,
-      detail: `消息数: ${safeMessages.length} · maxTokens: ${baseMaxTokens} · 温度: ${reqTemperature}${extraParamNote}`,
+      detail: `消息数: ${safeMessages.length} · maxTokens: ${baseMaxTokens} · 温度: ${reqTemperature}${extraParamNote}${twinTailRequestId ? ` · TwinTail requestId: ${twinTailRequestId}` : ''}`,
     });
 
     const MAX_EMPTY_RETRIES = 2;
@@ -1584,7 +1588,7 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
         ? ' · finish_reason: length（可能已截断）'
         : ` · finish_reason: ${lastFinishReason}`
       : '';
-    const baseDetail = `消息数: ${safeMessages.length} · 模型: ${logModel} · 尝试: ${lastAttempts} 次${totalTokens}${finishNote}${extraParamNote}`;
+    const baseDetail = `消息数: ${safeMessages.length} · 模型: ${logModel} · 尝试: ${lastAttempts} 次${totalTokens}${finishNote}${extraParamNote}${twinTailRequestId ? ` · TwinTail requestId: ${twinTailRequestId}` : ''}`;
 
     if (lastToolCalls.length > 0) {
       // TwinTail v5.6.31's BaiBai-Image preset may wrap the complete JSON
