@@ -381,6 +381,7 @@ assert.deepEqual(lockedApply.characters, transactionCards);
 
 
 assert.equal(parseTwinTailStoryboardOutput('not json'), null);
+assert.equal(parseTwinTailStoryboardOutput(JSON.stringify({ images: [{ position: 'P1', positive_prompt: 'valid frame' }, null] })), null);
 const thinkingWrapped = parseTwinTailStoryboardOutput('<thinking>check</thinking>\n' + JSON.stringify({
   images: [{ position: 'P1', positive_prompt: 'one frame' }, { position: 'P2', positive_prompt: 'second frame' }],
 }));
