@@ -14,7 +14,7 @@ let lastProcessedAt: string | null = null;
 
 function authorized(req: express.Request): boolean {
   if (!token) return true;
-  const value = String(req.headers.authorization || "").replace(/^Bearer\\s+/i, "").trim();
+  const value = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "").trim();
   const a = Buffer.from(value), b = Buffer.from(token);
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
