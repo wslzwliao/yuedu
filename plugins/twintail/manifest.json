@@ -1,0 +1,20 @@
+{
+  "id": "twintail",
+  "name": "双马尾",
+  "version": "0.1.0",
+  "description": "独立运行的模型请求增强插件，通过本地 HTTP API 与 Yuedu 通信。",
+  "entry": "service.ts",
+  "apiVersion": 1,
+  "capabilities": [
+    "request-transform",
+    "response-recovery",
+    "output-cleaning",
+    "health",
+    "runtime-config"
+  ],
+  "runtime": {
+    "command": "npx tsx plugins/twintail/service.ts",
+    "host": "127.0.0.1",
+    "port": 4318
+  }
+}
