@@ -47,14 +47,14 @@
 
 ## 当前重点与未完成
 1. 等待最新 CI 验证任务分类优先级与实际内置预设自动识别测试。
-2. 继续检查 provider tool response 归一化与模型实际返回边界；需要时补充协议响应 fixture 测试。
+2. 已补充 OpenAI Chat Completions、OpenAI Responses、Anthropic、Gemini 四种 tool response fixture，验证 `submit_story_output` 均可归一化并还原完整分镜 JSON；等待最新 CI。
 3. 本地端到端联调：启动 yuedu，验证真实模型、function tool（如启用）、1–4 帧规划、逐帧队列和 NovelAI 兼容生图端点。
 4. 不扩展其他插件；不合并 PR #7、不修改 main，除非用户明确授权。
 
 ## 当前 Git 状态
 - 仓库：`wslzwliao/yuedu`
 - 工作分支：`feature/twintail-reader-adapter`
-- 工作分支：<https://github.com/wslzwliao/yuedu/tree/feature/twintail-reader-adapter>（最新代码提交：`dec8b2b0ef618dc510552ef0dc481e2bd6afd196`；等待严格分镜校验 CI）
+- 工作分支：<https://github.com/wslzwliao/yuedu/tree/feature/twintail-reader-adapter>（最新代码提交：`a93bbdbec37facba7b49f1cc79c13ead8bece089`；等待四家 provider tool response fixture CI）
 - PR #7：<https://github.com/wslzwliao/yuedu/pull/7>，保持 Draft/open；未合并。
 - PR base 曾落后 main；同步前需重新比较并谨慎处理 diverged 状态。未经用户明确授权，不合并 PR、不修改 main。
 - 角色事务、并发锁定/编辑保护及锁定状态加载 UI CI：<https://github.com/wslzwliao/yuedu/actions/runs/52564707277>（success；TypeScript、Reader adapter tests、生产构建通过）。删除最后撤销入口的确认保护 CI：<https://github.com/wslzwliao/yuedu/actions/runs/52564982015>（success）。TwinTail 绕过通用自动角色同步的 CI：<https://github.com/wslzwliao/yuedu/actions/runs/52565084629>（success）。分镜端点继承、1–4 帧校验、无效 JSON 不降级及 reader adapter 测试的最新 CI：<https://github.com/wslzwliao/yuedu/actions/runs/52565902459>（success；TypeScript、核心/集成/安全测试、Reader adapter tests、生产构建全部通过）。
