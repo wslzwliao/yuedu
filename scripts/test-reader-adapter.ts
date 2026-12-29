@@ -8,6 +8,7 @@ import { twinTailIllustrationRequestHook, parseTwinTailStoryboardOutput, extract
 import { parseLlmPromptOutput } from '../src/lib/promptBuilder';
 import { buildProviderRequest } from '../src/lib/providerProtocols';
 import { buildTwinTailStoryboardTool, prepareTwinTailToolTransportMessages } from '../src/lib/twintailIllustrationAdapter';
+import { buildTwinTailCharacterChangeReview } from '../src/lib/characterExtractor';
 
 const messages = [
   { role: 'user', content: '请根据角色档案提取角色' },
@@ -157,6 +158,32 @@ const tagsOnlyFrame = parseLlmPromptOutput(JSON.stringify(tagsOnlyStoryboard?.fr
 assert.equal(tagsOnlyFrame.charCaptions?.[0]?.caption, 'long hair');
 assert.deepEqual(tagsOnlyFrame.charCaptions?.[0]?.center, { x: 0.4, y: 0.7 });
 assert.equal(tagsOnlyFrame.aspect, 'portrait');
+
+const characterReview = buildTwinTailCharacterChangeReview({
+  characters: [
+    { name: 'Lina', aliases: ['Lin'], appearanceTags: '1girl, silver hair', gender: 'female', personality: 'calm', history: 'traveler', status: 'present', note: 'permanent design update' },
+    { name: 'Mira', aliases: ['M'], appearanceTags: 'blue eyes' },
+    { name: 'New Person', aliases: ['New'], appearanceTags: '1girl, brown hair', note: 'new named character' },
+    { name: 'Other Book Character', appearanceTags: '1boy' },
+  ],
+}, [
+  { id: 'lina-id', name: 'Lina', aliases: ['Lin'], appearanceTags: '1girl, black hair', bookId: 'book-a' },
+  { id: 'mira-a', name: 'Mira', aliases: ['M'], appearanceTags: 'blue eyes', bookId: 'book-a' },
+  { id: 'mira-b', name: 'Mira Alt', aliases: ['M'], appearanceTags: 'green eyes', bookId: 'book-a' },
+  { id: 'foreign', name: 'Other Book Character', aliases: [], appearanceTags: '1boy', bookId: 'book-b' },
+], 'book-a');
+assert.equal(characterReview.length, 4);
+assert.equal(characterReview[0].matchStatus, 'matched');
+assert.equal(characterReview[0].matchedExistingId, 'lina-id');
+assert.equal(characterReview[0].personality, 'calm');
+assert.equal(characterReview[1].matchStatus, 'ambiguous');
+assert.equal(characterReview[1].matchCandidates.length, 2);
+assert.equal(characterReview[2].matchStatus, 'new');
+assert.equal(characterReview[3].matchStatus, 'new');
+assert.equal(characterReview[0].aliases.includes('Lin'), true);
+assert.equal(buildTwinTailCharacterChangeReview({ characters: [{ name: 'bad', aliases: 'not-array' }] }, [], 'book-a').length, 1);
+assert.equal(buildTwinTailCharacterChangeReview({ characters: [{ name: '', appearanceTags: 'x' }] }, [], 'book-a').length, 0);
+
 assert.equal(parseTwinTailStoryboardOutput('not json'), null);
 const thinkingWrapped = parseTwinTailStoryboardOutput('<thinking>check</thinking>\n' + JSON.stringify({
   images: [{ position: 'P1', positive_prompt: 'one frame' }, { position: 'P2', positive_prompt: 'second frame' }],
