@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  CheckSquare,
   Copy,
   Download,
   Eye,
@@ -10,6 +11,7 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
+  Square,
   Trash2,
   X,
 } from 'lucide-react';
@@ -103,6 +105,31 @@ function formatWeight(weight: number): string {
   return String(weight);
 }
 
+function parseCommaTerms(raw: string): string[] {
+  return Array.from(
+    new Set(
+      raw
+        .split(/[,，、;；\r\n]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+    )
+  );
+}
+
+function formatCommaTerms(terms: string[]): string {
+  return terms.join(', ');
+}
+
+function downloadTextFile(filename: string, content: string, mime = 'text/plain;charset=utf-8') {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 function makeGroupDrafts(group: VisualLexiconGroup | undefined) {
   const sfw = group ? getGroupRule(group, 'sfw') : { weight: 0, cap: 4, enabled: true, hardBlock: false };
   const nsfw = group ? getGroupRule(group, 'nsfw') : { weight: 0, cap: 4, enabled: true, hardBlock: false };
@@ -143,6 +170,9 @@ export function VisualSceneLexiconPanel(props: VisualSceneLexiconPanelProps) {
   const [showAllChips, setShowAllChips] = useState(false);
   const [bulkMode, setBulkMode] = useState(false);
   const [bulkDraft, setBulkDraft] = useState('');
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedTerms, setSelectedTerms] = useState<Set<string>>(() => new Set());
+  const [confirmClearGroup, setConfirmClearGroup] = useState(false);
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteText, setPasteText] = useState('');
   const [notice, setNotice] = useState<{ text: string; isError?: boolean } | null>(null);
@@ -342,6 +372,9 @@ export function VisualSceneLexiconPanel(props: VisualSceneLexiconPanelProps) {
   const switchGroup = (id: string) => {
     setActiveId(id);
     setBulkMode(false);
+    setSelectMode(false);
+    setSelectedTerms(new Set());
+    setConfirmClearGroup(false);
     setSearchQuery('');
     setShowAllChips(false);
     setGroupDrafts(makeGroupDrafts(lexicon.groups.find((g) => g.id === id)));
@@ -445,7 +478,9 @@ export function VisualSceneLexiconPanel(props: VisualSceneLexiconPanelProps) {
     const next = { ...lexicon, groups: nextGroups };
     commit(next);
     syncAllDrafts(next, group.id);
-    if (bulkMode) setBulkDraft(builtin.terms.join('\n'));
+    if (bulkMode) setBulkDraft(formatCommaTerms(builtin.terms));
+    setSelectedTerms(new Set());
+    setConfirmClearGroup(false);
     showNotice(`已恢复「${builtin.label}」默认词表及 SFW / NSFW 分值`);
   };
 
@@ -457,6 +492,9 @@ export function VisualSceneLexiconPanel(props: VisualSceneLexiconPanelProps) {
     setPreviewProfile(fresh.activeProfile);
     syncAllDrafts(fresh, nextActive?.id);
     setBulkMode(false);
+    setSelectMode(false);
+    setSelectedTerms(new Set());
+    setConfirmClearGroup(false);
     showNotice('已恢复全部默认分类、词表及 SFW / NSFW 评分');
   };
 
@@ -532,8 +570,9 @@ export function VisualSceneLexiconPanel(props: VisualSceneLexiconPanelProps) {
       activeGroup &&
       (PROHIBITED_TYPE_IDS as readonly string[]).includes(activeGroup.id)
     ) {
-      setBulkDraft(byType[activeGroup.id as keyof typeof byType].join('\n'));
+      setBulkDraft(formatCommaTerms(byType[activeGroup.id as keyof typeof byType]));
     }
+    setSelectedTerms(new Set());
     const sum = PROHIBITED_TYPE_IDS.reduce((acc, id) => acc + byType[id].length, 0);
     showNotice(`已同步纯简体性违禁词库（共 ${sum} 词，${PROHIBITED_TYPE_IDS.length} 类）`);
   };
@@ -541,22 +580,108 @@ export function VisualSceneLexiconPanel(props: VisualSceneLexiconPanelProps) {
   const toggleBulkMode = () => {
     if (!activeGroup) return;
     if (!bulkMode) {
-      setBulkDraft(activeGroup.terms.join('\n'));
+      setBulkDraft(formatCommaTerms(activeGroup.terms));
+      setSelectMode(false);
+      setSelectedTerms(new Set());
+      setConfirmClearGroup(false);
       setBulkMode(true);
     } else {
-      const parsed = Array.from(
-        new Set(
-          bulkDraft
-            .split('\n')
-            .map((s) => s.trim())
-            .filter(Boolean)
-        )
-      );
+      const parsed = parseCommaTerms(bulkDraft);
       updateGroupMeta(activeGroup.id, { terms: parsed });
       setBulkMode(false);
+      setConfirmClearGroup(false);
       showNotice(`已保存「${activeGroup.label}」批量修改（共 ${parsed.length} 词）`);
     }
   };
+
+  const toggleSelectMode = () => {
+    setBulkMode(false);
+    setConfirmClearGroup(false);
+    setSelectMode((prev) => {
+      if (prev) setSelectedTerms(new Set());
+      return !prev;
+    });
+  };
+
+  const toggleSelectTerm = (term: string) => {
+    setSelectedTerms((prev) => {
+      const next = new Set(prev);
+      if (next.has(term)) next.delete(term);
+      else next.add(term);
+      return next;
+    });
+  };
+
+  const handleSelectAllFiltered = () => {
+    setSelectedTerms(new Set(filteredTerms));
+  };
+
+  const handleInvertSelected = () => {
+    setSelectedTerms((prev) => {
+      const next = new Set<string>();
+      for (const term of filteredTerms) {
+        if (!prev.has(term)) next.add(term);
+      }
+      return next;
+    });
+  };
+
+  const handleDeleteSelected = () => {
+    if (!activeGroup || selectedTerms.size === 0) return;
+    const count = selectedTerms.size;
+    updateGroupMeta(activeGroup.id, {
+      terms: activeGroup.terms.filter((t) => !selectedTerms.has(t)),
+    });
+    setSelectedTerms(new Set());
+    showNotice(`已从「${activeGroup.label}」批量删除 ${count} 个词条`);
+  };
+
+  const handleCopyTerms = (terms: string[], label: string) => {
+    if (terms.length === 0) {
+      showNotice('当前没有可复制的词条', true);
+      return;
+    }
+    void navigator.clipboard
+      ?.writeText(formatCommaTerms(terms))
+      .then(() => showNotice(`已复制 ${label}（${terms.length} 词，逗号隔开）`))
+      .catch(() => showNotice('复制失败，请检查剪贴板权限', true));
+  };
+
+  const handleExportTerms = (terms: string[], filename: string, label: string) => {
+    if (terms.length === 0) {
+      showNotice('当前没有可导出的词条', true);
+      return;
+    }
+    downloadTextFile(filename, formatCommaTerms(terms));
+    showNotice(`已导出 ${label}（${terms.length} 词，逗号隔开）`);
+  };
+
+  const handleClearActiveGroup = () => {
+    if (!activeGroup) return;
+    if (!confirmClearGroup) {
+      setConfirmClearGroup(true);
+      return;
+    }
+    updateGroupMeta(activeGroup.id, { terms: [] });
+    setBulkDraft('');
+    setSelectedTerms(new Set());
+    setConfirmClearGroup(false);
+    showNotice(`已清空「${activeGroup.label}」全部词条`);
+  };
+
+  const allUniqueTerms = useMemo(() => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const g of lexicon.groups) {
+      for (const t of g.terms) {
+        if (!seen.has(t)) {
+          seen.add(t);
+          out.push(t);
+        }
+      }
+    }
+    return out;
+  }, [lexicon.groups]);
 
   const handleCopyJson = () => {
     void navigator.clipboard
@@ -566,13 +691,11 @@ export function VisualSceneLexiconPanel(props: VisualSceneLexiconPanelProps) {
   };
 
   const handleExportJson = () => {
-    const blob = new Blob([serializeVisualSceneLexicon(lexicon)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'visual-scene-lexicon.json';
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadTextFile(
+      'visual-scene-lexicon.json',
+      serializeVisualSceneLexicon(lexicon),
+      'application/json'
+    );
     showNotice('已导出 visual-scene-lexicon.json');
   };
 
@@ -586,6 +709,9 @@ export function VisualSceneLexiconPanel(props: VisualSceneLexiconPanelProps) {
       setPreviewProfile(next.activeProfile);
       syncAllDrafts(next, next.groups[0]?.id);
       setBulkMode(false);
+      setSelectMode(false);
+      setSelectedTerms(new Set());
+      setConfirmClearGroup(false);
       showNotice('视觉词库导入成功');
     } catch (err) {
       showNotice(err instanceof Error ? err.message : 'JSON 解析失败', true);
@@ -913,11 +1039,29 @@ export function VisualSceneLexiconPanel(props: VisualSceneLexiconPanelProps) {
           </button>
           <button
             type="button"
+            onClick={() => handleCopyTerms(allUniqueTerms, '全部去重词条')}
+            className="h-9 px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium flex items-center gap-1.5 hover:bg-[var(--bg-subtle)]"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            <span>复制全部词（逗号）</span>
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              handleExportTerms(allUniqueTerms, 'visual-scene-terms.txt', '全部去重词条')
+            }
+            className="h-9 px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium flex items-center gap-1.5 hover:bg-[var(--bg-subtle)]"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>导出词表（逗号）</span>
+          </button>
+          <button
+            type="button"
             onClick={handleCopyJson}
             className="h-9 px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium flex items-center gap-1.5 hover:bg-[var(--bg-subtle)]"
           >
             <Copy className="w-3.5 h-3.5" />
-            <span>复制</span>
+            <span>复制 JSON</span>
           </button>
           <button
             type="button"
@@ -925,7 +1069,7 @@ export function VisualSceneLexiconPanel(props: VisualSceneLexiconPanelProps) {
             className="h-9 px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium flex items-center gap-1.5 hover:bg-[var(--bg-subtle)]"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>导出</span>
+            <span>导出 JSON</span>
           </button>
           <button
             type="button"
@@ -1300,23 +1444,61 @@ export function VisualSceneLexiconPanel(props: VisualSceneLexiconPanelProps) {
               <button
                 type="button"
                 onClick={toggleBulkMode}
-                className="h-8 px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-xs font-medium hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                className={`h-8 px-3 rounded-lg border text-xs font-medium transition-colors ${
+                  bulkMode
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+                }`}
               >
-                {bulkMode ? '保存批量编辑' : '批量编辑'}
+                {bulkMode ? '保存批量编辑' : '批量编辑（逗号）'}
+              </button>
+              <button
+                type="button"
+                onClick={toggleSelectMode}
+                className={`h-8 px-3 rounded-lg border text-xs font-medium flex items-center gap-1 transition-colors ${
+                  selectMode
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+                }`}
+              >
+                <CheckSquare className="w-3.5 h-3.5" />
+                <span>{selectMode ? '退出多选' : '批量管理'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleCopyTerms(activeGroup.terms, `「${activeGroup.label}」`)}
+                className="h-8 px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-xs text-[var(--text-secondary)] flex items-center gap-1 hover:text-[var(--accent)]"
+              >
+                <Copy className="w-3 h-3" />
+                <span>复制本类</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  handleExportTerms(
+                    activeGroup.terms,
+                    `lexicon-${activeGroup.id}.txt`,
+                    `「${activeGroup.label}」`
+                  )
+                }
+                className="h-8 px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-xs text-[var(--text-secondary)] flex items-center gap-1 hover:text-[var(--accent)]"
+              >
+                <Download className="w-3 h-3" />
+                <span>导出本类</span>
               </button>
               {activeGroup.isBuiltin && (
                 <button
                   type="button"
                   onClick={() => handleResetGroup(activeGroup)}
-                  className="h-8 px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-xs text-[var(--text-secondary)] hover:text-[var(--accent)]"
+                  className="h-8 px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-xs text-[var(--text-secondary)] hover:text-[var(--accent)]"
                 >
-                  恢复本项默认
+                  恢复默认
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => handleDeleteGroup(activeGroup)}
-                className="h-8 px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-xs text-[var(--text-secondary)] flex items-center gap-1 hover:border-[var(--danger)]/60 hover:text-[var(--danger)]"
+                className="h-8 px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-xs text-[var(--text-secondary)] flex items-center gap-1 hover:border-[var(--danger)]/60 hover:text-[var(--danger)]"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>删除分类</span>
@@ -1333,27 +1515,79 @@ export function VisualSceneLexiconPanel(props: VisualSceneLexiconPanelProps) {
           {bulkMode ? (
             <div className="space-y-2">
               <textarea
-                rows={10}
+                rows={8}
                 value={bulkDraft}
                 onChange={(e) => setBulkDraft(e.target.value)}
-                placeholder="每行一个词条，保存时自动去重"
+                placeholder="词条用逗号隔开，例如：锁骨, 肩颈, 手腕（保存时自动去重；粘贴换行内容也会自动识别）"
                 className="w-full p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular leading-relaxed focus:outline-none focus:border-[var(--accent)]"
               />
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setBulkMode(false)}
-                  className="h-8 px-3 rounded-lg border border-[var(--border-hairline)] text-xs text-[var(--text-secondary)]"
-                >
-                  取消
-                </button>
-                <button
-                  type="button"
-                  onClick={toggleBulkMode}
-                  className="h-8 px-3.5 rounded-lg bg-[var(--accent)] text-white text-xs font-medium"
-                >
-                  保存本类词表
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleCopyTerms(parseCommaTerms(bulkDraft), `「${activeGroup.label}」草稿`)
+                    }
+                    className="h-8 px-2.5 rounded-lg border border-[var(--border-hairline)] text-xs text-[var(--text-secondary)] hover:text-[var(--accent)] flex items-center gap-1"
+                  >
+                    <Copy className="w-3 h-3" />
+                    <span>复制（逗号）</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleExportTerms(
+                        parseCommaTerms(bulkDraft),
+                        `lexicon-${activeGroup.id}.txt`,
+                        `「${activeGroup.label}」草稿`
+                      )
+                    }
+                    className="h-8 px-2.5 rounded-lg border border-[var(--border-hairline)] text-xs text-[var(--text-secondary)] hover:text-[var(--accent)] flex items-center gap-1"
+                  >
+                    <Download className="w-3 h-3" />
+                    <span>导出（逗号）</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleClearActiveGroup}
+                    className={`h-8 px-2.5 rounded-lg border text-xs flex items-center gap-1 ${
+                      confirmClearGroup
+                        ? 'border-[var(--danger)] bg-[var(--danger)]/10 text-[var(--danger)] font-medium'
+                        : 'border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--danger)]'
+                    }`}
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>{confirmClearGroup ? '再次点击确认清空' : '清空本类'}</span>
+                  </button>
+                  {confirmClearGroup && (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearGroup(false)}
+                      className="h-8 px-2 text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    >
+                      取消清空
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBulkMode(false);
+                      setConfirmClearGroup(false);
+                    }}
+                    className="h-8 px-3 rounded-lg border border-[var(--border-hairline)] text-xs text-[var(--text-secondary)]"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleBulkMode}
+                    className="h-8 px-3.5 rounded-lg bg-[var(--accent)] text-white text-xs font-medium"
+                  >
+                    保存本类词表
+                  </button>
+                </div>
               </div>
             </div>
           ) : (
@@ -1394,6 +1628,88 @@ export function VisualSceneLexiconPanel(props: VisualSceneLexiconPanelProps) {
                 </div>
               </div>
 
+              {selectMode && (
+                <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--accent)]/40 text-xs">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-medium text-[var(--text-primary)] tabular-nums mr-1">
+                      已选 {selectedTerms.size} / {filteredTerms.length}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleSelectAllFiltered}
+                      className="h-7 px-2 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                    >
+                      全选当前
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleInvertSelected}
+                      className="h-7 px-2 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                    >
+                      反选
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedTerms(new Set())}
+                      className="h-7 px-2 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:text-[var(--text-primary)] text-[var(--text-secondary)]"
+                    >
+                      清空选择
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={selectedTerms.size === 0}
+                      onClick={() =>
+                        handleCopyTerms(
+                          activeGroup.terms.filter((t) => selectedTerms.has(t)),
+                          '已选词条'
+                        )
+                      }
+                      className="h-7 px-2.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-40 flex items-center gap-1"
+                    >
+                      <Copy className="w-3 h-3" />
+                      <span>复制选中</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={selectedTerms.size === 0}
+                      onClick={() =>
+                        handleExportTerms(
+                          activeGroup.terms.filter((t) => selectedTerms.has(t)),
+                          `lexicon-${activeGroup.id}-selected.txt`,
+                          '已选词条'
+                        )
+                      }
+                      className="h-7 px-2.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-40 flex items-center gap-1"
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>导出选中</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={selectedTerms.size === 0}
+                      onClick={handleDeleteSelected}
+                      className="h-7 px-2.5 rounded-md border border-[var(--danger)]/50 bg-[var(--danger)]/10 text-[var(--danger)] font-medium disabled:opacity-40 flex items-center gap-1"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>删除选中（{selectedTerms.size}）</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleClearActiveGroup}
+                      className={`h-7 px-2.5 rounded-md border flex items-center gap-1 ${
+                        confirmClearGroup
+                          ? 'border-[var(--danger)] bg-[var(--danger)] text-white font-medium'
+                          : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--danger)]'
+                      }`}
+                    >
+                      <span>{confirmClearGroup ? '确认清空本类' : '清空本类'}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {filteredTerms.length === 0 ? (
                 <p className="text-xs text-[var(--text-muted)] py-6 text-center border border-dashed border-[var(--border-hairline)] rounded-xl">
                   {searchQuery ? '未搜索到匹配词条' : '本类暂无词条，在上方输入框添加即可'}
@@ -1401,22 +1717,46 @@ export function VisualSceneLexiconPanel(props: VisualSceneLexiconPanelProps) {
               ) : (
                 <div className="space-y-2">
                   <div className="flex flex-wrap gap-1.5 max-h-72 overflow-y-auto p-1">
-                    {visibleTerms.map((term) => (
-                      <span
-                        key={term}
-                        className="inline-flex items-center gap-1 h-7 pl-2.5 pr-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-xs text-[var(--text-primary)]"
-                      >
-                        <span>{term}</span>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveTerm(term)}
-                          aria-label={`删除 ${term}`}
-                          className="w-5 h-5 rounded flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--bg-subtle)]"
+                    {visibleTerms.map((term) => {
+                      if (selectMode) {
+                        const checked = selectedTerms.has(term);
+                        return (
+                          <button
+                            key={term}
+                            type="button"
+                            onClick={() => toggleSelectTerm(term)}
+                            className={`inline-flex items-center gap-1 h-7 px-2 rounded-md border text-xs transition-colors ${
+                              checked
+                                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
+                                : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:border-[var(--accent)]/50'
+                            }`}
+                          >
+                            {checked ? (
+                              <CheckSquare className="w-3 h-3 shrink-0" />
+                            ) : (
+                              <Square className="w-3 h-3 shrink-0 text-[var(--text-muted)]" />
+                            )}
+                            <span>{term}</span>
+                          </button>
+                        );
+                      }
+                      return (
+                        <span
+                          key={term}
+                          className="inline-flex items-center gap-1 h-7 pl-2.5 pr-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-xs text-[var(--text-primary)]"
                         >
-                          <X className="w-3 h-3" />
-                        </button>
-                      </span>
-                    ))}
+                          <span>{term}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveTerm(term)}
+                            aria-label={`删除 ${term}`}
+                            className="w-5 h-5 rounded flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--bg-subtle)]"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </span>
+                      );
+                    })}
                   </div>
                   {!searchQuery.trim() && filteredTerms.length > INITIAL_CHIP_LIMIT && (
                     <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)] pt-1">
