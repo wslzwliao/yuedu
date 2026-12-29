@@ -2611,7 +2611,7 @@ export function ConfigView(props: ConfigViewProps) {
               />
               <span className="min-w-0">
                 <span className="block text-sm font-medium text-[var(--text-primary)]">启用 submit_story_output 工具传输</span>
-                <span className="block text-xs text-[var(--text-secondary)] mt-1">建议模型服务支持 Function Calling 时开启。默认关闭，不影响已经能正常返回 JSON 的模型。</span>
+                <span className="block text-xs text-[var(--text-secondary)] mt-1">仅影响云端模型请求。云端模型服务支持 Function Calling 时可开启；本地模型仍使用普通 JSON 文本输出。默认关闭，不影响已经能正常返回 JSON 的模型。</span>
               </span>
             </label>
           </section>
