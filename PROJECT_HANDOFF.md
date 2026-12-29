@@ -29,7 +29,7 @@
 - 本轮在图片详情中显示分镜编号，并可展开查看该批次原始 `changes` JSON。UI 明确说明：原始数据仅留存，尚未自动应用到角色卡。
 - 添加 reader adapter / TwinTail tool transport 测试。
 - 最新已验证 CI 的提交 `2a0f0c579047ccf14c2c68f7651a2a0f53f602b2`：TypeScript、核心测试、安全测试、reader adapter tests、生产构建均通过。
-- 最新额外 UI 更新：`d6570c95a3a9e22f801feb13c0e0f23f260087a6`（图片详情展示 changes）；此提交之后需要重新确认 CI。
+- 最新额外 UI 更新：`d6570c95a3a9e22f801feb13c0e0f23f260087a6`（图片详情展示 changes）；GitHub Actions run `52554270238` 已通过 TypeScript、全部测试和生产构建。
 
 ## 当前未完成 / 风险
 
@@ -43,6 +43,7 @@
 
 - 仓库：`wslzwliao/yuedu`
 - 工作分支：`feature/twintail-reader-adapter`
+- 项目交接文档：`PROJECT_HANDOFF.md`（本文件）。最新记录提交：`e20206ad9f65890b1b6defac2a507b5cc09d1457`。
 - PR #7：<https://github.com/wslzwliao/yuedu/pull/7>
 - PR 保持 Draft / open，尚未合并。
 - 之前 compare 显示分支比 main ahead 72、behind 1；PR base SHA 曾为旧 main `a0d10d40...`。合并前必须重新检查 main、同步分支并处理冲突；未获用户授权不得合并。
