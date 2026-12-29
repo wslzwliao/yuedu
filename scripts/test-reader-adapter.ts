@@ -77,4 +77,27 @@ assert.equal(
   'chapter-generation',
 );
 
+// TwinTail BaiBai-Image preset compatibility adds a parser-compatible output contract.
+const twinTailMessages = [
+  { role: 'system', content: '[COMPANION ILLUSTRATION METADATA MODE] 你是严谨的剧情画面规划与生图提示词编写员' },
+  { role: 'user', content: '<readonly_story_source>【角色固定外貌库】\n--- 目标正文｜她走进房间。</readonly_story_source>' },
+];
+const twinTailResult = twinTailIllustrationRequestHook.beforeRequest!(
+  twinTailMessages,
+  { protocol: 'openai', model: 'test-model', attempt: 0, taskKind: 'illustration-prompt' },
+);
+assert.equal(twinTailResult.length, 2);
+assert.ok(String(twinTailResult[0].content).includes('positive_prompt'));
+assert.ok(String(twinTailResult[0].content).includes('charCaptions'));
+// Do not rewrite a distinct Chatu8 XML/regex protocol.
+const chatu8Messages = [
+  { role: 'system', content: '使用regex在文本中插入图片' },
+  { role: 'user', content: '<剧情原文>她走进房间。</剧情原文> <images><image>image###prompt###</image></images>' },
+];
+const chatu8Result = twinTailIllustrationRequestHook.beforeRequest!(
+  chatu8Messages,
+  { protocol: 'openai', model: 'test-model', attempt: 0, taskKind: 'illustration-prompt' },
+);
+assert.equal(chatu8Result, chatu8Messages);
+
 console.log('reader request adapter tests passed');
