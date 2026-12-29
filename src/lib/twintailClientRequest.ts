@@ -69,19 +69,25 @@ export function prepareTwinTailClientBody(
     jsonMode: input.jsonMode,
   });
   const host = typeof window !== 'undefined' ? window.__TWINTAIL_EMBEDDED_HOST__ : undefined;
-  if (!host) return { endpoint: provider.endpoint };
   const diagnostic = (outcome: string, reason?: string) => {
+    const event = {
+      source: 'yuedu-request-adapter',
+      outcome,
+      protocol: input.protocol,
+      model: input.model,
+      caller: input.caller || 'yuedu-reader',
+      ...(reason ? { reason: reason.slice(0, 120) } : {}),
+    };
     try {
-      host.onDiagnostic?.({
-        source: 'yuedu-request-adapter',
-        outcome,
-        protocol: input.protocol,
-        model: input.model,
-        caller: input.caller || 'yuedu-reader',
-        ...(reason ? { reason: reason.slice(0, 120) } : {}),
-      });
+      if (host?.onDiagnostic) host.onDiagnostic(event);
+      else console.info('[yuedu][TwinTail diagnostic]', event);
     } catch { /* Diagnostics must never affect request delivery. */ }
   };
+  diagnostic('entered');
+  if (!host) {
+    diagnostic('host-unavailable', 'embedded-host-not-installed');
+    return { endpoint: provider.endpoint };
+  }
   let api: ReturnType<typeof getTwinTailApi>;
   try {
     api = getTwinTailApi();
