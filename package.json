@@ -15,7 +15,8 @@
     "test:core": "tsx scripts/test-core.ts",
     "test:audit-core": "tsx scripts/test-audit-core.ts",
     "test:migration": "tsx scripts/test-migration.ts",
-    "test:direct-raw": "tsx scripts/test-direct-raw.ts"
+    "test:direct-raw": "tsx scripts/test-direct-raw.ts",
+    "plugin:twintail": "tsx plugins/twintail/service.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
