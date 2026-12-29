@@ -99,7 +99,11 @@ export function prepareTwinTailToolTransportMessages(messages: PipelineMessage[]
     const target = next[systemIndex];
     next[systemIndex] = {
       ...target,
-      content: typeof target.content === 'string' ? target.content + '\n\n' + instruction : instruction,
+      content: typeof target.content === 'string'
+        ? target.content + '\n\n' + instruction
+        : Array.isArray(target.content)
+          ? [...target.content, { type: 'text', text: instruction }]
+          : String(target.content ?? '') + '\n\n' + instruction,
     };
     return next;
   }
