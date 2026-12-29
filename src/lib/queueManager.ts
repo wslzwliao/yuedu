@@ -42,6 +42,7 @@ import { cleanPromptTextCopy } from './textCleaner';
 import { prepareReaderPromptMessages } from './auditFilterReaderAdapter';
 import { buildDirectRawPrompt } from './directRawPrompt';
 import { translateRawTextForPrompt } from './translator';
+import { isTwinTailBaiBaiImageRequest, parseTwinTailStoryboardOutput } from './twintailIllustrationAdapter';
 
 type Listener = (tasks: QueueTask[], newIllustration?: Illustration) => void;
 
@@ -403,6 +404,7 @@ class ImageQueueManager {
       let rawOutput = '';
       let parsed = parseLlmPromptOutput('', stripTags);
       let firstErrMessage = '';
+      let twinTailStoryboardEnabled = false;
 
       if (localAiEnabled && localAiSettings) {
         const localPresetMessages = preset
@@ -443,6 +445,7 @@ class ImageQueueManager {
               },
             ]
           : undefined;
+        twinTailStoryboardEnabled = Boolean(localPresetMessages && isTwinTailBaiBaiImageRequest(localPresetMessages));
         const localCharLines = [
           ...(matchedChars.length > 0
             ? [
@@ -469,7 +472,7 @@ class ImageQueueManager {
         rawOutput = localResult.text;
         parsed = parseLlmPromptOutput(rawOutput, stripTags, promptMode === 'natural');
         if (parsed.rejectedReason) throw new Error(parsed.rejectedReason);
-        if (!parsed.positive) throw new Error('本地模型没有生成有效的英文绘图提示词');
+        if (!parsed.positive && !(twinTailStoryboardEnabled && parseTwinTailStoryboardOutput(rawOutput))) throw new Error('本地模型没有生成有效的英文绘图提示词');
       } else {
         if (!preset) throw new Error('请先在配置中设置提示词预设');
         const compiledBase = compilePresetMessages({
@@ -494,6 +497,8 @@ class ImageQueueManager {
           contextCandidates,
           chapterCastHint,
         });
+
+        twinTailStoryboardEnabled = isTwinTailBaiBaiImageRequest(compiledMessages);
 
         if (memoryContext.trim()) {
           compiledMessages.push({
@@ -569,7 +574,7 @@ class ImageQueueManager {
           throw new Error(parsed.rejectedReason);
         }
 
-        if (!parsed.positive) {
+        if (!parsed.positive && !(twinTailStoryboardEnabled && parseTwinTailStoryboardOutput(rawOutput))) {
           const modeHint =
             promptMode === 'tags'
               ? '只写英文 Danbooru 标签（逗号分隔，不要写自然语言句子）'
@@ -610,7 +615,7 @@ class ImageQueueManager {
           throw new Error(parsed.rejectedReason);
         }
 
-        if (!parsed.positive) {
+        if (!parsed.positive && !(twinTailStoryboardEnabled && parseTwinTailStoryboardOutput(rawOutput))) {
           throw new Error(
             firstErrMessage
               ? `模型多次返回空内容（首次原因：${firstErrMessage}）`
@@ -657,6 +662,60 @@ class ImageQueueManager {
       const finalCharIds = Array.from(
         new Set([...matchedChars.map((c) => c.id), ...syncedCharIds])
       );
+
+      // Only TwinTail BaiBai-Image requests may fan out into multiple image jobs.
+      const storyboard = twinTailStoryboardEnabled ? parseTwinTailStoryboardOutput(rawOutput) : null;
+      if (storyboard && storyboard.frames.length > 1) {
+        const batchId = `storyboard-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+        const frameTasks: QueueTask[] = storyboard.frames.map((frame, frameIndex) => {
+          const cleanedFramePositive = applyOutputReplaceRules(frame.positive, replaceRules, book.id);
+          const cleanedFrameNegative = applyOutputReplaceRules(frame.negative, replaceRules, book.id);
+          const frameDims = resolveDimensions(scheme);
+          const frameBody = cleanedFramePositive.trim();
+          return {
+            ...task,
+            id: `job-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}-${frameIndex}`,
+            status: 'queued',
+            paragraphIndex,
+            characterIds: finalCharIds,
+            prefixPrompt: scheme.prefixPrompt.trim(),
+            bodyPrompt: frameBody,
+            suffixPrompt: scheme.suffixPrompt.trim(),
+            positivePrompt: combineFullPrompt(frameBody, scheme),
+            negativePrompt: [scheme.negativePrompt, cleanedFrameNegative].map((s) => s.trim()).filter(Boolean).join(', '),
+            schemeName: scheme.name,
+            model: scheme.model,
+            sampler: scheme.sampler,
+            steps: scheme.steps,
+            scale: scheme.scale,
+            width: frameDims.width,
+            height: frameDims.height,
+            noiseSchedule: scheme.noiseSchedule,
+            contextSnippet,
+            promptMode,
+            presetName: preset?.name || '双马尾柏宝绘分镜',
+            fallbackReason: undefined,
+            error: undefined,
+            createdAt: Date.now() + frameIndex,
+            storyboardBatchId: batchId,
+            storyboardFrameIndex: frameIndex,
+            storyboardFrameCount: storyboard.frames.length,
+            storyboardFrameLabel: frame.position || frame.caption || `P${frameIndex + 1}`,
+          };
+        });
+        this.tasks = [...frameTasks, ...this.tasks.filter((item) => item.id !== task.id)];
+        this.extractInputs.delete(task.id);
+        if (extractionRunId) {
+          saveRunHistory(finishRunRecord(loadRunHistory(), extractionRunId, {
+            status: 'success',
+            outputPreview: `TwinTail storyboard: ${frameTasks.length} frames`,
+            attempts: 1,
+          }));
+        }
+        this.emit();
+        this.pump();
+        return;
+      }
 
       const cleanedPositive = applyOutputReplaceRules(parsed.positive, replaceRules, book.id);
       const cleanedNegative = applyOutputReplaceRules(parsed.negative, replaceRules, book.id);
