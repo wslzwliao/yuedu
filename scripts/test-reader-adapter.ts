@@ -4,9 +4,8 @@ import {
   prepareReaderRequest,
   registerReaderRequestHook,
 } from '../src/lib/readerRequestAdapter';
-import { twinTailIllustrationRequestHook } from '../src/lib/twintailIllustrationAdapter';
+import { twinTailIllustrationRequestHook, parseTwinTailStoryboardOutput } from '../src/lib/twintailIllustrationAdapter';
 import { parseLlmPromptOutput } from '../src/lib/promptBuilder';
-import { parseTwinTailStoryboardOutput } from '../src/lib/twintailIllustrationAdapter';
 
 const messages = [
   { role: 'user', content: '请根据角色档案提取角色' },
@@ -66,6 +65,23 @@ assert.equal(
 );
 
 // TwinTail BaiBai-Image preset compatibility adds a parser-compatible output contract.
+const twinTailMessages = [
+  { role: 'system', content: '[COMPANION ILLUSTRATION METADATA MODE] 你是严谨的剧情画面规划与生图提示词编写员' },
+  { role: 'user', content: '<readonly_story_source>【角色固定外貌库】\\n--- 目标正文｜她走进房间。</readonly_story_source>' },
+];
+assert.equal(
+  prepareReaderRequest(twinTailMessages, { protocol: 'openai', model: 'test-model', attempt: 0 }).taskKind,
+  'illustration-prompt',
+);
+const twinTailResult = twinTailIllustrationRequestHook.beforeRequest!(
+  twinTailMessages,
+  { protocol: 'openai', model: 'test-model', attempt: 0, taskKind: 'illustration-prompt' },
+);
+assert.equal(twinTailResult.length, 2);
+assert.ok(String(twinTailResult[0].content).includes('images/pages'));
+assert.ok(String(twinTailResult[0].content).includes('changes'));
+
+
 const twinTailMessages = [
   { role: 'system', content: '[COMPANION ILLUSTRATION METADATA MODE] 你是严谨的剧情画面规划与生图提示词编写员' },
   { role: 'user', content: '<readonly_story_source>【角色固定外貌库】\n--- 目标正文｜她走进房间。</readonly_story_source>' },
