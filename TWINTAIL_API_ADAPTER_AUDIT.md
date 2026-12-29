@@ -219,3 +219,17 @@ No TwinTail runtime handler is registered yet, so this change only establishes t
 - 将 `resolveStContext()` 的角色/用户信息读取改为 Host Adapter 可选能力；缺失时返回 null，不创建伪 SillyTavern context。
 - 把自动启动 `setTimeout(init, 0)` 改为双模式：普通 userscript 保持原启动，embedded 模式必须由宿主显式调用；embedded init 不触发 UI、全局 fetch、CSRF、酒馆事件、更新和 Script.data/backend sync。
 - 原版公开 API 对象继续由 `exposeApi()` 构建；headless 模式只替换不适用的宿主能力，不裁剪原版设置/预设 API。UI 专属 API 若被调用，应返回明确的 unsupported 状态或 no-op，而不是悄悄伪造成功。
+
+
+## 8. Embedded 原型新增接口（2026-12-30，未验证运行）
+
+新增文件与职责：
+- `src/lib/twintailEmbeddedHost.ts`：yuedu 注入 storage/chat/context 的 host contract；不构造 SillyTavern 全局，不拦截 fetch。
+- `src/lib/twintailProviderHook.ts`：调用原版公开 API `prepareRequest`，仅消费 `kind: 'prepared'` 的 `body`；旁路/跳过/异常结果保留原始 provider body。
+- `scripts/patch-twintail-embedded.mjs`：从原版 JSON content 生成 embedded JS 的最小补丁工具。
+
+embedded 启动设计：原版 `init()` 最前面检测 `window.__TWINTAIL_EMBEDDED_HOST__`。若启用，则只执行原版本地设置、文本库、请求历史加载和 `exposeApi()`，然后退出；不进入普通 userscript 的 UI bus、全局 fetch 安装、CSRF、酒馆事件与更新启动。普通 userscript 分支保持原样。storage/chat/context 由 host adapter 注入；本地配置同步不写入 SillyTavern backend/Script.data。
+
+原版 `prepareRequest` 的 Google Native 与常规 prepared 分支都提供序列化 `body`；`bypass` 和 `lrl-skip` 不是可发送的新 body。provider bridge 按此契约处理。
+
+**状态：原型代码已提交，但 patcher 未用真实 JSON 执行，未生成 vendor 文件，未运行 lint/测试，也未在启动流程注册。不得视为已接入。** 直接上传约 5.1MB vendor JS 的尝试因 GitHub 工具连接协议错误失败；后续应在本地生成并以可行方式加入仓库，或使用分块 Git blob/tree 方式。
