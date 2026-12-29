@@ -178,3 +178,69 @@
 5. 原型验证通过后再实现 yuedu 的 `TwinTailHostAdapter` 和显式请求处理 RPC；不得先接入生产模型代理。
 
 本轮没有执行原版插件浏览器/VM 实际运行测试，也没有修改 yuedu 生产请求代理；上述是源码静态审计与架构约束，不应记作联调完成。
+
+## 8. 路线决策更新：采用路线 B（核心代码模块化移植）
+
+用户已明确选择：**把 TwinTail 核心代码拆成可独立调用的模块**。后续以路线 B 为主，不再把“模拟完整 SillyTavern 环境并原样运行整个插件”作为主实现路线。原版 JSON/JS 继续作为只读上游基准，用于核对行为和回归测试。
+
+### 8.1 核心代码范围（v5.6.31 静态审计）
+
+第一阶段核心主链：
+1. `prepareRequest(rawPayload, targetUrl, requestMeta)`：总入口，负责解析请求、识别请求类型、旁路判断、准备上下文、调用策略和改写流程、生成处理结果。
+2. 请求分类与主生成判定：包括 `isMainGenerationRequest`、`isPrimaryStoryTurnRequest`、`getStoryJudgeReason` 等相关判断及其依赖。必须保留旁路语义，避免把辅助请求/工具请求错误当正文处理。
+3. 模型识别：`resolveModelContext(bodyObj, targetUrl)` 及其模型名/Profile/provider 识别依赖。
+4. 策略计算：`resolvePolicyForRequest(settings, tier, modelCtx, reqShape)` 及其配置归一化、预设策略解析依赖。
+5. 请求改写：`transformOutgoingRequestBody(bodyObj, policy, opts)` 及它实际用到的消息清理、预设控制文本提取、上下文注入、工具/流式协议处理、输出诊断等依赖。
+6. 文本处理：`sanitizeForArgonClassifiers`、消息级清洗函数、零宽字符处理、格式/标记识别等。不可只复制函数壳；要按调用图纳入所有实际依赖。
+7. 预设识别与策略：`collectPresetControlText`、预设签名识别、TRANS-AM/Hulu 等模式识别和配置解析中被主链调用的部分。首轮只纳入主链确实需要的路径，非必要业务功能分阶段添加。
+
+注意：这些函数处于同一大闭包，不能视作互不依赖的独立函数。路线 B 的工作是从闭包中提取依赖闭包，整理成模块边界和显式参数/状态，而非简单复制若干同名函数。
+
+### 8.2 依赖分类
+
+**适合先抽成纯模块/纯函数（逐项验证后）：**
+- model/provider/profile 识别；
+- 请求结构识别和不依赖宿主状态的分类规则；
+- 策略合并/配置归一化中的纯逻辑；
+- 文本规范化、零宽字符清理及确定性消息变换；
+- 预设签名和控制文本解析（输入必须显式传入）。
+
+**需要通过依赖注入解耦后移植：**
+- `prepareRequest` 主流程；
+- `resolvePolicyForRequest`（配置、模式状态、模型上下文）；
+- `transformOutgoingRequestBody`（策略、楼层、配置、协议和工具能力）；
+- 快捷预设与设置管理（存储接口）；
+- 请求历史/诊断（日志接口）。
+
+**必须由 yuedu 替换，不能依赖酒馆：**
+- `readLiveChatMessages` / `readCurrentUserFloor`：替换为显式的阅读会话/消息上下文 provider；
+- `resolveStContext`：替换为 yuedu HostContext；
+- `settingsStorage`：替换为 yuedu 插件设置存储；
+- 酒馆事件、DOM 控件、CSRF、流式/后处理设置联动；
+- `installFetch` / `syncFetchInstallation`：不移植全局拦截，改由 yuedu 模型代理在请求前显式调用核心。
+
+### 8.3 “破甲/破限”源码语义的关键审计结论
+
+不得按 UI 名称推断功能。当前 v5.6.31 源码证据显示：
+- 默认设置中 `jailbreakEnabled: true`；外部插件设置中 `externalPluginJailbreak: 'on'`。
+- `setJailbreakEnabled` 的通知文本称“破甲防护”，并注明关闭时尾部预填充同步停用；`setPluginJailbreak` 是外部插件策略设置。
+- 策略计算把 `policy.jailbreak` 传给 `transformOutgoingRequestBody`，主链再将其映射为 `cleanJailbreak`。
+- `sanitizeForArgonClassifiers` 在 `cleanJailbreak` 开启时执行身份覆写文本替换、特定越狱/暴力/拒答惩罚类措辞温和化、反安全诱导文本清理等规范化；源码注释将其称为“破甲本体”，但实际可见行为是对请求文本做清理/改写。
+- 同一设置还影响请求处理中的其他相关行为（包括预填充相关开关联动）；必须继续沿策略字段逐项追踪，不能把它简化为单一正则。
+- 目前这些源码证据**不能证明**它能解除模型服务商安全限制。后续可移植并测试其文本规范化、上下文整理、预设处理、请求格式和预填充兼容能力；不得实现绕过/禁用模型服务商安全防护的机制，也不得对用户宣称已实现此类绕过能力。
+
+### 8.4 新的实施顺序
+
+1. 建立 v5.6.31 静态调用图：从 `prepareRequest`、`resolvePolicyForRequest`、`transformOutgoingRequestBody`、`sanitizeForArgonClassifiers` 递归追踪依赖。
+2. 为每个依赖标记：纯逻辑 / 插件状态 / 酒馆上下文 / 浏览器能力 / 网络或外部服务。
+3. 定义模块边界：request-classifier、model-context、policy-engine、text-sanitizer、preset-engine、request-transformer、settings-store、reader-context-adapter、diagnostics。
+4. 用依赖注入替换酒馆上下文、设置、日志和宿主能力；模型请求仍由 yuedu 代理管理。
+5. 建立固定输入输出 fixture，与原版同输入对照；对旁路分支、OpenAI messages、Gemini contents、预设识别、当前用户楼层定位分别测试。
+6. 先完成纯函数模块和依赖图，再提取主链；不得先复制整个 5.2MB 闭包或直接接入生产代理。
+7. 每个模块完成后运行 yuedu 类型检查与测试，记录与原版的行为差异。
+
+### 8.5 本轮进度边界
+
+- 已完成：用户明确选择路线 B；已对 v5.6.31 的主入口、分类/模型/策略/改写/清洗函数及破甲相关设置做静态源码定位。
+- 未完成：完整递归调用图、全部间接依赖清单、模块提取、自动化对照测试和本地联调。
+- 不得把“源码定位”写成“模块已移植”或“功能已验证”。
