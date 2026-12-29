@@ -10,6 +10,7 @@ import net from 'net';
 import os from 'os';
 import path from 'path';
 import { extractProviderResponse } from './src/lib/requestPipeline.ts';
+import { interceptReaderRequest } from './src/lib/requestInterceptor.ts';
 import { buildProviderRequest, type ProviderProtocol } from './src/lib/providerProtocols.ts';
 import { recoverReaderOutput } from './src/lib/responseRecovery.ts';
 import { fileURLToPath } from 'url';
@@ -1100,6 +1101,7 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       maxTokens = 1200,
       reasoningEffort = '',
       jsonMode = false,
+      taskKind: requestedTaskKind = '',
     } = req.body ?? {};
 
     if (typeof baseUrl !== 'string' || !baseUrl.trim()) {
@@ -1243,6 +1245,14 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       return;
     }
 
+    // Central interception point for every model request routed through Yuedu.
+    // Classification is isolated from the request body and leaves messages/settings unchanged.
+    const interceptedRequest = interceptReaderRequest({
+      taskKind: requestedTaskKind,
+      messages: safeMessages as unknown as import('./src/lib/requestPipeline.ts').PipelineMessage[],
+    });
+    const requestMessages = interceptedRequest.messages;
+
     const baseMaxTokens = Number.isFinite(Number(maxTokens))
       ? Math.min(Math.max(64, Number(maxTokens)), 8192)
       : 1600;
@@ -1300,7 +1310,7 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       source: logSource,
       model: logModel,
       summary: `正在请求模型接口（${safeMessages.length} 条消息）...`,
-      detail: `消息数: ${safeMessages.length} · maxTokens: ${baseMaxTokens} · 温度: ${reqTemperature}${extraParamNote}`,
+      detail: `任务: ${interceptedRequest.label} · 消息数: ${safeMessages.length} · maxTokens: ${baseMaxTokens} · 温度: ${reqTemperature}${extraParamNote}`,
     });
 
     const MAX_EMPTY_RETRIES = 2;
@@ -1331,7 +1341,7 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
         baseUrl,
         apiKey: String(apiKey || ''),
         model: logModel,
-        messages: safeMessages as unknown as import('./src/lib/requestPipeline.ts').PipelineMessage[],
+        messages: requestMessages,
         temperature: reqTemperature,
         maxTokens: attemptMaxTokens,
         reasoningEffort: normalizedEffort,
