@@ -369,6 +369,19 @@ export async function hydrateDatabase(): Promise<HydratedState> {
     await db.put('kv', true, 'builtInPresetsV4Seeded');
   }
 
+  // Seed the bundled TwinTail storyboard preset for existing reader databases.
+  // This is additive: keep user presets and their current active selection intact.
+  const presetsV5Seeded = await db.get('kv', 'builtInPresetsV5Seeded');
+  if (!presetsV5Seeded) {
+    const existingIds = new Set(mergedPresets.map((p) => p.id));
+    const additions = DEFAULT_PRESETS.filter((p) => !existingIds.has(p.id));
+    if (additions.length > 0) {
+      mergedPresets = [...mergedPresets, ...additions];
+      await db.put('kv', mergedPresets, 'presets');
+    }
+    await db.put('kv', true, 'builtInPresetsV5Seeded');
+  }
+
   return {
     books: sortedBooks,
     illustrations: sortedIllustrations,
