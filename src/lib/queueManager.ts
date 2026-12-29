@@ -42,7 +42,7 @@ import { cleanPromptTextCopy } from './textCleaner';
 import { prepareReaderPromptMessages } from './auditFilterReaderAdapter';
 import { buildDirectRawPrompt } from './directRawPrompt';
 import { translateRawTextForPrompt } from './translator';
-import { isTwinTailBaiBaiImageRequest, parseTwinTailStoryboardOutput, prepareTwinTailIllustrationMessages } from './twintailIllustrationAdapter';
+import { isTwinTailBaiBaiImageRequest, parseTwinTailStoryboardOutput, prepareTwinTailIllustrationMessages, validateTwinTailStoryboard } from './twintailIllustrationAdapter';
 
 type Listener = (tasks: QueueTask[], newIllustration?: Illustration) => void;
 
@@ -671,12 +671,10 @@ class ImageQueueManager {
 
       // Only TwinTail BaiBai-Image requests may fan out into multiple image jobs.
       const storyboard = twinTailStoryboardEnabled ? parseTwinTailStoryboardOutput(rawOutput, promptMode === 'natural') : null;
-      if (twinTailStoryboardEnabled && !storyboard) {
-        throw new Error('双马尾分镜输出无法解析，请检查模型是否完整返回 images/pages JSON；本次不会降级为单张图片。');
-      }
-      if (storyboard && storyboard.frames.length > 4) {
-        throw new Error(`双马尾分镜一次最多生成 4 帧，模型返回了 ${storyboard.frames.length} 帧；请缩短正文范围后重试。`);
-      }
+      const storyboardValidationError = twinTailStoryboardEnabled
+        ? validateTwinTailStoryboard(storyboard)
+        : null;
+      if (storyboardValidationError) throw new Error(storyboardValidationError);
       if (storyboard && storyboard.frames.length > 0) {
         const batchId = `storyboard-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
         const frameTasks: QueueTask[] = storyboard.frames.map((frame, frameIndex) => {
