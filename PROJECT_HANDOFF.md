@@ -790,3 +790,12 @@ CI 证据：
 3. 增加请求诊断：记录 TwinTail API 是否可用、返回 `prepared/bypass/lrl-skip` 的类别及原因；不得记录 API key 或完整小说正文。
 4. 对 OpenAI Chat Completions、Anthropic、Gemini Native 做真实浏览器请求验证；Responses API 保持当前安全旁路，直至实现经过 fixtures 验证的协议转换。
 5. 再推进设置/预设 UI 与通用阅读模型请求链适配；当前实际接入点仍是云端插图提示词生成请求，不代表通用章节续写已接入。
+
+
+### 第16节补充：CI 修正记录
+- 首次 bootstrap 提交 `b57c65d` 的 CI 报告了 `appendChild(script)` 的 nullable 类型错误；随后一次中间修正仍未消除该错误。
+- 最新代码提交 `465cbcbbefb7795fe238e31cf911d80ec0b3ebfc` 将脚本节点收窄为非空局部常量 `targetScript` 后再 append。
+- 对应 GitHub Actions：
+  - TwinTail embedded adapter checks：run `52592664647`，success。
+  - Validate prompt security PR：run `52592664644`，success。
+- 以上 CI 验证覆盖类型检查、构建及现有自动化测试；仍不等同真实浏览器或真实模型端到端联调。
