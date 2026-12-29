@@ -169,3 +169,17 @@ interface TwinTailHostAdapter {
 - 不伪造 SillyTavern 全局对象来掩盖依赖。
 - 不丢弃 TwinTail 的公开设置/预设/诊断 API；后续应以原版 `exposeApi()` 为基准逐项接入。
 - 安全边界不变：只移植合法请求处理、协议适配、预设与文本处理，不新增或强化绕过模型服务商安全防护的能力。
+
+
+### 15.1 `prepareRequest` 返回契约补充
+
+原版 API 对象直接暴露 `prepareRequest` 函数。源码确认它并非只返回一个改写后的 JSON 字符串：
+
+- 普通 prepared 分支返回 `kind: 'prepared'`、`body`（序列化 JSON）、`request`（对象）、`floor`、`stream`、`policy`、`summary` 及若干分类/工具/诊断字段。
+- Google Native 分支也有独立的 prepared 返回结构。
+- 还存在 `bypass`、`lrl-skip` 等非 prepared 结果；调用方不能把所有返回值都当成可发送 body。
+- 代理适配器应保留完整结果供诊断，并只在明确的 prepared 分支替换 body；对其他分支按原版语义透传或执行对应的安全处理。具体所有返回分支仍需进一步穷举后才能写入正式类型定义。
+
+### 15.2 原版源码的初始化时机
+
+原版文件末尾通过 `setTimeout(() => init(), 0)` 自动启动初始化。仅把 userscript 的 content 字符串包装成模块仍会自动执行完整初始化，因此不适合作为 headless 集成方式。若以最小补丁方式改造，应将自动启动行为改为显式宿主模式判断/启动入口，并确保普通 userscript 模式的原有启动行为不被破坏。
