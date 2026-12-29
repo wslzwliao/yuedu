@@ -19,7 +19,8 @@
     "test:reader-adapter": "tsx scripts/test-reader-adapter.ts",
     "test:twintail-primitives": "tsx scripts/test-twintail-primitives.ts",
     "test:provider-request-hooks": "tsx scripts/test-provider-request-hooks.ts",
-    "patch:twintail:embedded": "node scripts/patch-twintail-embedded.mjs"
+    "patch:twintail:embedded": "node scripts/patch-twintail-embedded.mjs",
+    "test:twintail-provider-hook": "tsx scripts/test-twintail-provider-hook.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
