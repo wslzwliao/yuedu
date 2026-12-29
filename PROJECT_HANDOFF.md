@@ -33,8 +33,8 @@
 
 ## 当前未完成 / 风险
 
-1. 新预设 schema 已知，但当前 parser 尚未完整映射 `char_captions[]`、`center` 和 `aspect`；不能误称新 schema 已适配完成。
-2. `changes.characters[]` 的字段 schema 已知，仍需设计角色卡预览/审核/确认流程；目前只原样保存，不自动写入角色卡。
+1. 新预设字段已接入现有解析和图像 API；仍需本地真实模型与图像服务完成端到端验证。
+2. `changes.characters[]` 已有只读审核预览和精确匹配分类；尚未实现用户确认后的写入/撤销流程。
 3. 仍需用用户实际配置的模型服务验证 Function Calling 和 tool response 端到端链路。
 4. 仍需用用户实际图像服务验证多帧生成、队列执行、图片保存和 recipe 恢复。
 5. 目前不移植酒馆其他脚本功能，也不执行外部 ComfyUI workflow。
@@ -50,12 +50,10 @@
 
 ## 下一步（按顺序）
 
-1. 以 `preset-twintail-storyboard` 的真实字段扩展 parser：`positive_prompt`、`negative_prompt`、`char_captions[]`、`center`、`aspect`，保持 `images/pages` 与旧字段兼容。
-2. 将 `aspect` 映射到队列尺寸；确认 `center` 能从预设一路传到实际图像端点 payload。
-3. 为 `changes.characters[]` 建立待审核预览：仅精确匹配 name/aliases；新角色只生成候选；限制字段白名单；任何写入都必须由用户确认，不能自动覆盖锁定资料。
-4. 为真实预设增加测试 fixture（`nl` 开启/关闭两种输出），覆盖字段解析、队列映射和 changes 保真。
-5. 在 yuedu 本地启动后，以用户配置的模型和图像端点做端到端联调。先测普通 JSON，再测 function tool，再测两帧分镜。
-6. 更新本文件与 PR 描述；经用户确认后再考虑同步 main 或合并 PR。
+1. 为只读角色变更预览补齐测试并确保 CI 全绿；分类只允许精确名称/别名匹配，匹配多条时标记歧义，新角色只作为候选。
+2. 设计用户确认后的角色卡写入与撤销：CharacterCard 目前只持有外貌/别名/备注，gender/personality/history/status 需谨慎映射到现有角色记忆存储，不能丢字段或写错位置。
+3. 在 yuedu 本地启动后，以用户配置的模型和图像端点做端到端联调。先测普通 JSON，再测 function tool，再测两帧分镜。
+4. 经用户确认后再考虑同步 main 或合并 PR。
 
 ## 对用户的阶段性说明
 
@@ -88,3 +86,15 @@
 - GitHub Actions run [#52556617386](https://github.com/wslzwliao/yuedu/actions/runs/52556617386) 已通过：TypeScript check、核心测试、审计测试、提示词安全测试、现有 audit filter 测试、reader adapter 测试、生产构建。
 - PR #7 描述已更新为真实预设 schema 和当前实现边界；仍为 Draft/open，未合并。
 - 当前剩余重点：设计 `changes.characters[]` 的可审核角色卡预览/确认流程；不要直接写入角色卡。之后再做用户本机模型与图像端点端到端联调。
+
+
+## 2026-12-29 补充：角色变更审核预览
+
+- 新增 `buildTwinTailCharacterChangeReview(changes, existingCharacters, bookId)`，只读取 `changes.characters[]`，仅按不区分大小写的完整 name/alias 相等匹配，不做模糊匹配。
+- 预览分类为 `matched`（唯一匹配）、`new`（无匹配，新角色候选）、`ambiguous`（多个候选，必须人工消歧）；只搜索全局角色和当前书籍角色，不跨书匹配。
+- 字段按白名单读取：name、aliases、appearanceTags、gender、personality、history、status、note；字符串有长度限制，泛称 alias 会过滤。
+- 图片详情现显示待审核字段预览和原始 JSON；该 UI 只展示，不写入角色卡。角色卡写入和撤销还未实现。
+- 增加测试覆盖唯一匹配、别名匹配、歧义匹配、新角色候选、跨书隔离和无效数据。
+- 当前代码验证：Actions run [#52557405930](https://github.com/wslzwliao/yuedu/actions/runs/52557405930) 正在运行；此前两次尝试失败原因是 helper commit 未进入最终分支头，现已将 helper 正式补入分支并重新触发 CI，最终结果待确认。
+- 最新代码提交（helper 正式进入分支）：`bebf7a80577bcf436a0700a77da6ed366d1051fa`。
+- PR #7 仍为 Draft/open，未合并；PR 描述已补充只读审核预览能力。
