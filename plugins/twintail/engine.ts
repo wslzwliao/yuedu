@@ -43,7 +43,7 @@ function closeJson(input: string): string {
   for (const char of text) {
     if (quoted) {
       if (escaped) escaped = false;
-      else if (char === "\\\\") escaped = true;
+      else if (char === "\\") escaped = true;
       else if (char === '"') quoted = false;
       continue;
     }
