@@ -65,7 +65,7 @@ async function loadTwinTailRuntime(): Promise<void> {
     console.info('[yuedu] TwinTail v5.6.31 embedded runtime ready');
   } catch (error) {
     restoreHost?.();
-    if (script && !window.__twintailPlugin__?.prepareRequest) script.remove();
+    if (script && !window.__twintailPlugin__?.prepareRequest) script?.remove();
     // TwinTail is optional: its failure must never block reading.
     console.warn('[yuedu] TwinTail runtime unavailable; continuing without plugin enhancement', error);
   }
