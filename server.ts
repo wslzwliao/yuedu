@@ -12,9 +12,14 @@ import path from 'path';
 import { extractProviderResponse } from './src/lib/requestPipeline.ts';
 import { buildProviderRequest, type ProviderProtocol } from './src/lib/providerProtocols.ts';
 import { prepareReaderRequest, finalizeReaderResponse } from './src/lib/readerRequestAdapter.ts';
+import { registerReaderRequestHook } from './src/lib/readerRequestAdapter.ts';
+import { twinTailIllustrationRequestHook } from './src/lib/twintailIllustrationAdapter.ts';
 import { fileURLToPath } from 'url';
 
 dotenv.config();
+
+// Register the optional TwinTail-compatible illustration preset bridge.
+registerReaderRequestHook(twinTailIllustrationRequestHook);
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
