@@ -23,4 +23,4 @@ jobs:
       - name: Type-check application
         run: npm run lint
       - name: Run TwinTail bridge fixtures
-        run: npm run test:twintail-provider-hook
+        run: npm run test:twintail-provider-hook && npm run test:twintail-client-request
