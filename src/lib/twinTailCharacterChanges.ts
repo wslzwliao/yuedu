@@ -44,6 +44,7 @@ export interface TwinTailCharacterChangeUndoToken {
   version: 1;
   bookId: string;
   illustrationId: string;
+  storyboardBatchId?: string;
   createdAt: number;
   entries: TwinTailCharacterChangeUndoEntry[];
 }
@@ -116,6 +117,7 @@ export function applyTwinTailCharacterChanges(params: {
   memoryStore: CharacterMemoryStore;
   bookId: string;
   illustrationId: string;
+  storyboardBatchId?: string;
 }): TwinTailCharacterChangeApplyResult {
   const originalCharacters = params.existingCharacters;
   const originalMemory = normalizeCharacterMemoryStore(params.memoryStore);
@@ -247,6 +249,7 @@ export function applyTwinTailCharacterChanges(params: {
       version: 1,
       bookId: params.bookId,
       illustrationId: params.illustrationId,
+      ...(params.storyboardBatchId ? { storyboardBatchId: params.storyboardBatchId } : {}),
       createdAt: Date.now(),
       entries,
     },
