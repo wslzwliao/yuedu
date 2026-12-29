@@ -2251,6 +2251,12 @@ export function ReaderView({
                       className="flex items-center justify-between gap-3 px-3 py-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] text-xs"
                     >
                       <span className="flex items-center gap-2 min-w-0">
+                        {task.storyboardBatchId && (
+                          <span className="shrink-0 rounded px-1.5 py-0.5 bg-[var(--bg-elevated)] text-[10px] text-[var(--text-secondary)]">
+                            分镜 {(task.storyboardFrameIndex ?? 0) + 1}/{task.storyboardFrameCount ?? 1}
+                            {task.storyboardFrameLabel ? ` · ${task.storyboardFrameLabel}` : ''}
+                          </span>
+                        )}
                         {(task.status === 'preparing' ||
                           task.status === 'running' ||
                           task.status === 'queued') && (
