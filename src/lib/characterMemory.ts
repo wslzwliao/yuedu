@@ -4,8 +4,6 @@ export interface CharacterMemoryRevision {
   id: string; at: number; chapterId?: string; chapterIndex?: number;
   source: 'extraction' | 'manual' | 'reader'; summary: string;
   changes: Partial<Pick<CharacterMemoryRecord, 'appearance' | 'personality' | 'history' | 'status' | 'gender'>>;
-  /** Snapshot before this revision; absent on legacy revisions. */
-  before?: Partial<Pick<CharacterMemoryRecord, 'appearance' | 'personality' | 'history' | 'status' | 'gender'>>;
 }
 export interface CharacterMemoryRecord {
   id: string; bookId: string; characterId: string; name: string; aliases: string[];
@@ -61,9 +59,7 @@ export function upsertCharacterMemory(storeInput: CharacterMemoryStore, params: 
   if (!next.locked && Object.keys(changes).length) {
     next.revisions.push({id:'rev-'+now+'-'+Math.random().toString(36).slice(2,7),at:now,
       chapterId:params.chapterId,chapterIndex:params.chapterIndex,source:params.source||'reader',
-      summary:clean(params.summary,500),
-      before: old ? { appearance: old.appearance, personality: old.personality, history: old.history, status: old.status, gender: old.gender } : {},
-      changes:{...changes}});
+      summary:clean(params.summary,500),changes:{...changes}});
     next.revisions=next.revisions.slice(-MAX_REVISIONS);
   }
   const records=[...store.records];
@@ -72,32 +68,6 @@ export function upsertCharacterMemory(storeInput: CharacterMemoryStore, params: 
   for(const row of records){const list=grouped.get(row.bookId)||[];list.push(row);grouped.set(row.bookId,list);}
   return {version:1,records:[...grouped.values()].flatMap(list=>list.sort((a,b)=>b.lastSeenAt-a.lastSeenAt).slice(0,MAX_RECORDS_PER_BOOK))};
 }
-/** Undo the latest reversible memory revision. Legacy revisions without a snapshot are left untouched. */
-export function undoLatestCharacterMemoryRevision(
-  storeInput: CharacterMemoryStore,
-  bookId: string,
-  characterId: string
-): { store: CharacterMemoryStore; undone: boolean } {
-  const store = normalizeCharacterMemoryStore(storeInput);
-  const index = store.records.findIndex((record) => record.bookId === bookId && record.characterId === characterId);
-  if (index < 0) return { store, undone: false };
-  const record = store.records[index];
-  const revision = record.revisions[record.revisions.length - 1];
-  if (!revision || !revision.before) return { store, undone: false };
-  const fields = ['appearance', 'personality', 'history', 'status', 'gender'] as const;
-  const restored = { ...record };
-  for (const field of fields) {
-    if (Object.prototype.hasOwnProperty.call(revision.before, field)) {
-      (restored as Record<string, unknown>)[field] = revision.before[field] || '';
-    }
-  }
-  restored.revisions = record.revisions.slice(0, -1);
-  restored.lastSeenAt = Date.now();
-  const records = [...store.records];
-  records[index] = restored;
-  return { store: { version: 1, records }, undone: true };
-}
-
 export function setCharacterMemoryLocked(store:CharacterMemoryStore,bookId:string,characterId:string,locked:boolean):CharacterMemoryStore {
   return {version:1,records:store.records.map(r=>r.bookId===bookId&&r.characterId===characterId?{...r,locked}:r)};
 }

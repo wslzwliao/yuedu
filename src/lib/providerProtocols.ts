@@ -5,7 +5,6 @@ export interface ProviderRequestInput {
   protocol: ProviderProtocol; baseUrl: string; apiKey: string; model: string;
   messages: PipelineMessage[]; temperature: number; maxTokens: number;
   reasoningEffort?: string; jsonMode?: boolean;
-  tools?: Array<Record<string, unknown>>; toolChoice?: unknown;
 }
 export interface ProviderRequest {
   endpoint: string; headers: Record<string,string>; body: Record<string,unknown>;
@@ -16,17 +15,6 @@ function endpoint(base:string,path:string):string {
   if(clean.endsWith(path))return clean;
   if(clean.endsWith('/v1')||clean.endsWith('/v1beta'))return clean+path.replace(/^\/v1|^\/v1beta/,'');
   return clean+path;
-}
-function geminiSchema(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(geminiSchema);
-  if (!value || typeof value !== 'object') return value;
-  const source = value as Record<string, unknown>;
-  const result: Record<string, unknown> = {};
-  for (const [key, item] of Object.entries(source)) {
-    if (key === 'additionalProperties') continue;
-    result[key] = key === 'type' && typeof item === 'string' ? item.toUpperCase() : geminiSchema(item);
-  }
-  return result;
 }
 function textOf(value:unknown):string {
   if(typeof value==='string')return value;
@@ -94,15 +82,13 @@ function bearer(apiKey:string):Record<string,string>{
   return apiKey.trim()?{Authorization:'Bearer '+apiKey.trim().replace(/^Bearer\s+/i,'')}:{};
 }
 export function buildProviderRequest(input:ProviderRequestInput):ProviderRequest {
-  const {protocol,baseUrl,apiKey,model,messages,temperature,maxTokens,reasoningEffort,jsonMode,tools,toolChoice}=input;
+  const {protocol,baseUrl,apiKey,model,messages,temperature,maxTokens,reasoningEffort,jsonMode}=input;
   const base=trimBase(baseUrl);
   if(protocol==='openai'){
     const url=base.endsWith('/chat/completions')?base:base.endsWith('/v1')?base+'/chat/completions':base+'/v1/chat/completions';
     const body:Record<string,unknown>={model,messages,temperature,max_tokens:maxTokens,stream:false};
     if(reasoningEffort)body.reasoning_effort=reasoningEffort;
     if(jsonMode)body.response_format={type:'json_object'};
-    if (tools?.length) body.tools = tools;
-    if (toolChoice !== undefined) body.tool_choice = toolChoice;
     return {endpoint:url,headers:{'Content-Type':'application/json',...bearer(apiKey)},body};
   }
   if(protocol==='responses'){
@@ -128,18 +114,6 @@ export function buildProviderRequest(input:ProviderRequestInput):ProviderRequest
     const body:Record<string,unknown>={model,input:inputItems,max_output_tokens:maxTokens,temperature};
     if(reasoningEffort)body.reasoning={effort:reasoningEffort};
     if(jsonMode)body.text={format:{type:'json_object'}};
-    const responseTools = (tools || []).flatMap((raw) => {
-      const fn = raw?.function as Record<string, unknown> | undefined;
-      if (raw?.type !== 'function' || typeof fn?.name !== 'string') return [];
-      return [{ type:'function', name:fn.name, description:fn.description, parameters:fn.parameters }];
-    });
-    if (responseTools.length) body.tools = responseTools;
-    if (toolChoice === 'auto' || toolChoice === 'none' || toolChoice === 'required') body.tool_choice = toolChoice;
-    else if (toolChoice && typeof toolChoice === 'object') {
-      const choice = toolChoice as Record<string, unknown>;
-      const fn = choice.function as Record<string, unknown> | undefined;
-      if (typeof fn?.name === 'string') body.tool_choice = { type:'function', name:fn.name };
-    }
     return {endpoint:url,headers:{'Content-Type':'application/json',...bearer(apiKey)},body};
   }
   if(protocol==='anthropic'){
@@ -168,18 +142,6 @@ export function buildProviderRequest(input:ProviderRequestInput):ProviderRequest
     }
     const body:Record<string,unknown>={model,max_tokens:maxTokens,messages:chat,temperature};
     if(system)body.system=system;
-    const anthropicTools = (tools || []).flatMap((raw) => {
-      const fn = raw?.function as Record<string, unknown> | undefined;
-      if (raw?.type !== 'function' || typeof fn?.name !== 'string') return [];
-      return [{ name:fn.name, description:fn.description, input_schema:fn.parameters }];
-    });
-    if (anthropicTools.length) body.tools = anthropicTools;
-    if (toolChoice === 'auto') body.tool_choice = { type:'auto' };
-    else if (toolChoice && typeof toolChoice === 'object') {
-      const choice = toolChoice as Record<string, unknown>;
-      const fn = choice.function as Record<string, unknown> | undefined;
-      if (typeof fn?.name === 'string') body.tool_choice = { type:'tool', name:fn.name };
-    }
     return {endpoint:endpoint(base,'/v1/messages'),headers:{'Content-Type':'application/json','anthropic-version':'2023-06-01',...(apiKey.trim()?{'x-api-key':apiKey.trim()}:{})},body};
   }
   const system=messages.filter(m=>m.role==='system'||m.role==='developer').map(m=>textOf(m.content)).filter(Boolean).join('\n\n');
@@ -207,20 +169,6 @@ export function buildProviderRequest(input:ProviderRequestInput):ProviderRequest
   const body:Record<string,unknown>={contents,generationConfig:{temperature,maxOutputTokens:maxTokens}};
   if(system)body.systemInstruction={parts:[{text:system}]};
   if(jsonMode)(body.generationConfig as Record<string,unknown>).responseMimeType='application/json';
-  const geminiDeclarations = (tools || []).flatMap((raw) => {
-    const fn = raw?.function as Record<string, unknown> | undefined;
-    if (raw?.type !== 'function' || typeof fn?.name !== 'string') return [];
-    return [{ name:fn.name, description:fn.description, parameters:geminiSchema(fn.parameters) }];
-  });
-  if (geminiDeclarations.length) {
-    body.tools = [{ functionDeclarations:geminiDeclarations }];
-    const choice = toolChoice && typeof toolChoice === 'object' ? toolChoice as Record<string, unknown> : null;
-    const fn = choice?.function as Record<string, unknown> | undefined;
-    const forcedName = typeof fn?.name === 'string' ? fn.name : '';
-    body.toolConfig = { functionCallingConfig: forcedName
-      ? { mode:'ANY', allowedFunctionNames:[forcedName] }
-      : { mode:'AUTO' } };
-  }
   const url=base.includes(':generateContent')?base:base.endsWith('/v1beta')?base+'/models/'+encodeURIComponent(model)+':generateContent':base+'/v1beta/models/'+encodeURIComponent(model)+':generateContent';
   return {endpoint:url,headers:{'Content-Type':'application/json',...(apiKey.trim()?{'x-goog-api-key':apiKey.trim()}:{})},body};
 }
