@@ -131,3 +131,41 @@ interface TwinTailHostAdapter {
 
 - 已完成：公开 API 名称提取；确认 187 项；定位 `prepareRequest`；定位原版 init/fetch/DOM/酒馆事件副作用；定位 yuedu 请求代理现有接入点。
 - 未完成：每个公开方法的精确参数/返回值与调用依赖矩阵；Host Adapter 实现；原版核心运行时接入；端到端测试。
+
+
+## 15. 2026-12-30：真实请求链与 headless 宿主依赖追踪
+
+本节基于分支 `feature/twintail-reader-adapter` 的实际文件和原始 v5.6.31 JSON 源码追踪，不代表已完成移植或联调。
+
+### yuedu 真实模型请求路径
+
+- 服务端入口位于仓库根目录 `server.ts`，不是 `src/server/`。
+- `server.ts` 在模块顶部导入 `prepareReaderRequest / finalizeReaderResponse / registerReaderRequestHook`，并注册 `twinTailIllustrationRequestHook`。
+- 主请求流程先构造 `safeMessages`，再调用 `prepareReaderRequest(safeMessages, { protocol, model, attempt })`。
+- 随后按需运行 BaiBai Image storyboard tool transport，再调用 `buildProviderRequest(...)`，由该函数重新生成 OpenAI Chat Completions、Responses、Gemini 或 Anthropic 的协议请求体，最后 `safeFetch(endpoint, { body: JSON.stringify(providerRequest.body) })`。
+- 重试时会再次从原始 `safeMessages` 调用 `prepareReaderRequest`；响应最终经过 `finalizeReaderResponse`。
+- 因而当前 hook 发生在协议 body 构造之前，现有 hook 只接收 messages，无法保留/改写 provider 已成型的完整原始 body。若要对接 TwinTail 的 `prepareRequest(rawPayload, targetUrl, requestMeta)`，应调整代理边界：在 provider body 已完整构造之后、safeFetch 之前调用，而不是继续把 messages 当作唯一输入。
+
+### 原版初始化与运行时限制
+
+- 原版源码是立即执行的浏览器 userscript IIFE；脚本顶层创建 `parentWin` 时就会调用 `hostWindows()`、`rootWindow()` 并访问浏览器窗口环境。它不是可直接在 Node 中 import 的普通模块。
+- `init()` 在加载设置、文本库和运行历史后调用 `exposeApi()`，紧接着执行 `registerUiBusBindings()`、`syncFetchInstallation()`、生成跟踪器、徽标、启动后端同步生命周期，并继续进入 CSRF 就绪回调和 SillyTavern 事件注册。
+- `syncFetchInstallation()` 会安装原版全局 fetch 拦截；不能在 yuedu 服务端调用完整 `init()`，也不能依靠普通插件设置关闭这项接管。
+- `prepareRequest()` 内部直接调用 `readCurrentUserFloor()`；后者调用 `readLiveChatMessages()` 从宿主聊天记录池选取消息，并返回当前用户楼层和其后的 assistant tail。该上下文不是从请求 body 自动可靠推导出来的。
+- `prepareRequest()` 的部分专项分支还会调用 `resolveStContext()` 读取角色名/用户名等字段。全局设置、文本库和运行历史则由初始化阶段经 `settingsStorage()` 访问 localStorage。
+- 当前源码在 `prepareRequest` 函数体内未发现直接的 `window.`、`document.`、`rootWindow()` 或 `hostDocument()` 读取；主要浏览器依赖经闭包中的宿主 helper 间接进入，尤其是聊天楼层和 SillyTavern context。不能据此推断整个插件可在 Node 环境直接执行。
+
+### 对接结论（本轮确认）
+
+1. 目标仍是保留原版公开大接口与业务处理链，不以 yuedu 当前 messages hook 作为 TwinTail 的最终 API。
+2. 最小可行方向不是启动完整 userscript，而是为原版增加一个受控的 headless/embedded 初始化入口：加载原版设置和核心 runtime、暴露原版 API，但跳过 UI bus、DOM 面板、更新徽标/更新调度、CSRF 等酒馆生命周期、SillyTavern 事件注册和全局 fetch 接管。
+3. 该入口必须显式注入 Host Adapter：settings storage、reader context（messages/current user floor/assistant tail/book/preset）、provider request metadata、diagnostics/lifecycle。对不存在的酒馆上下文应返回明确的空值/能力状态，不能用虚构聊天记录冒充真实上下文。
+4. 请求代理应在完整协议 body 成型后显式调用 `prepareRequest(JSON.stringify(body), endpoint, requestMeta)`；仅当结果为 prepared 且包含有效 body 时替换待发送 body；bypass 或错误按明确策略透传/记录。重试的每次 attempt 都应有稳定的 requestMeta 和一致的 reader context。
+5. 目前尚未实现此 headless 入口，也尚未把原版核心作为 yuedu 可执行模块，更未做端到端联调。下一步应先确认原版源码可接受的最小补丁位置和运行时初始化顺序，再动代码。
+
+### 当前边界
+
+- 不在 yuedu 服务端运行浏览器全局 fetch 拦截。
+- 不伪造 SillyTavern 全局对象来掩盖依赖。
+- 不丢弃 TwinTail 的公开设置/预设/诊断 API；后续应以原版 `exposeApi()` 为基准逐项接入。
+- 安全边界不变：只移植合法请求处理、协议适配、预设与文本处理，不新增或强化绕过模型服务商安全防护的能力。
