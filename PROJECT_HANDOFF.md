@@ -44,7 +44,7 @@
 ## 当前 Git 状态
 - 仓库：`wslzwliao/yuedu`
 - 工作分支：`feature/twintail-reader-adapter`
-- 工作分支：<https://github.com/wslzwliao/yuedu/tree/feature/twintail-reader-adapter>（最新代码提交：`fa8cda018cbb0c6c3d2434930997ab1a1d05d373`；最新 CI 运行中）
+- 工作分支：<https://github.com/wslzwliao/yuedu/tree/feature/twintail-reader-adapter>（最新交接提交：`1904671134358b227c8c3f6a0d5617d54e63a1d0`；最近一次代码验证提交：`fa8cda018cbb0c6c3d2434930997ab1a1d05d373`）
 - PR #7：<https://github.com/wslzwliao/yuedu/pull/7>，保持 Draft/open；未合并。
 - PR base 曾落后 main；同步前需重新比较并谨慎处理 diverged 状态。未经用户明确授权，不合并 PR、不修改 main。
 - 角色事务、并发锁定/编辑保护及锁定状态加载 UI CI：<https://github.com/wslzwliao/yuedu/actions/runs/52564707277>（success；TypeScript、Reader adapter tests、生产构建通过）。删除最后撤销入口的确认保护 CI：<https://github.com/wslzwliao/yuedu/actions/runs/52564982015>（success）。TwinTail 绕过通用自动角色同步的最新提交 CI：<https://github.com/wslzwliao/yuedu/actions/runs/52565084629>（运行中）。
