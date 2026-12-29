@@ -5,6 +5,7 @@ import {
   registerReaderRequestHook,
 } from '../src/lib/readerRequestAdapter';
 import { twinTailIllustrationRequestHook } from '../src/lib/twintailIllustrationAdapter';
+import { parseLlmPromptOutput } from '../src/lib/promptBuilder';
 
 const messages = [
   { role: 'user', content: '请根据角色档案提取角色' },
@@ -100,5 +101,15 @@ const chatu8Result = twinTailIllustrationRequestHook.beforeRequest!(
   { protocol: 'openai', model: 'test-model', attempt: 0, taskKind: 'illustration-prompt' },
 );
 assert.equal(chatu8Result, chatu8Messages);
+
+// yuedu's existing parser accepts TwinTail's legacy field aliases.
+const parsedTwinTailOutput = parseLlmPromptOutput(JSON.stringify({
+  positive_prompt: '1girl, blue eyes, standing',
+  negative_prompt: 'blurry, low quality',
+  char_captions: [{ name: 'Lina', caption: '1girl, long hair', negative: 'extra arms' }],
+}));
+assert.equal(parsedTwinTailOutput.positive, '1girl, blue eyes, standing');
+assert.equal(parsedTwinTailOutput.negative, 'blurry, low quality');
+assert.equal(parsedTwinTailOutput.charCaptions?.[0]?.name, 'Lina');
 
 console.log('reader request adapter tests passed');
