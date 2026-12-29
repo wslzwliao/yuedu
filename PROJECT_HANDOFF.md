@@ -531,3 +531,9 @@ prepareRequest
 2. 为 Host Adapter 和 provider hook 写 fixture 测试；确认 prepared、bypass、lrl-skip、异常与 retry 行为。
 3. 在 yuedu 浏览器生命周期安装 host adapter 并加载 vendor bundle；在服务端 provider hook 注册 TwinTail handler，补齐 yuedu 阅读上下文映射。
 4. 通过无敏感标准请求做隔离 smoke test，再考虑本地真实模型联调。
+
+
+### 2026-12-30 后续补充
+- 新增 `scripts/test-twintail-provider-hook.ts` 和 npm 命令 `test:twintail-provider-hook`，覆盖 prepared body 替换、bypass/lrl-skip 透传、无效 prepared JSON 透传、URL/requestMeta 传递。**仅新增 fixture，尚未执行。**
+- 已修正 `scripts/patch-twintail-embedded.mjs` 的换行匹配，当前脚本按 CRLF 归一化后匹配唯一锚点；仍需真实原版 JSON 运行验证。
+- 本轮未运行 npm install、lint 或任何 fixture；没有本地运行时联调证据。
