@@ -710,7 +710,8 @@ class ImageQueueManager {
                 : {}),
             }))
             .filter((slot) => slot.caption.trim().length > 0);
-          const frameDims = resolveDimensions(scheme, frameParsed.aspect);
+          // TwinTail defines aspect per storyboard frame; do not let a fixed scheme aspect override it.
+          const frameDims = resolveDimensions({ ...scheme, aspect: 'auto' }, frameParsed.aspect);
           const frameBody = cleanedFramePositive.trim();
           return {
             ...task,
