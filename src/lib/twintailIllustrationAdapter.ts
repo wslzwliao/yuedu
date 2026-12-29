@@ -58,6 +58,16 @@ export function buildTwinTailIllustrationCompatibilityMessage(): string {
   ].join('\n');
 }
 
+export function prepareTwinTailIllustrationMessages(
+  messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
+  model: string,
+): Array<{ role: 'system' | 'user' | 'assistant'; content: string }> {
+  return twinTailIllustrationRequestHook.beforeRequest!(
+    messages as unknown as PipelineMessage[],
+    { protocol: 'openai', model, taskKind: 'illustration-prompt', attempt: 0 },
+  ) as unknown as Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
+}
+
 export const twinTailIllustrationRequestHook: ReaderRequestHook = {
   beforeRequest(messages, context: ReaderRequestContext) {
     if (context.taskKind !== 'illustration-prompt') return messages;
