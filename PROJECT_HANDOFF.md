@@ -669,3 +669,44 @@ prepareRequest
 - `78cbe67`：更正实际请求链接入状态文档。
 
 **当前判断：** 原版 TwinTail 核心已经接入云端插图提示词生成请求的代码路径；现在重点是让 CI 全绿，再验证真实浏览器运行时及真实模型供应商请求。尚未完成真实端到端联调。
+
+## 13. 2026-12-30：CI 全绿、协议矩阵与请求分类审计
+
+### CI 结果
+
+- de180547：新增四种 provider 协议请求体 fixture；首次运行发现测试断言错误（Gemini 将 model 放在 URL，不放在 body），不是应用类型错误。
+- a00ad4a：修正 Gemini fixture 的断言。
+- TwinTail embedded workflow run 52590393299：成功。vendor assemble、Node syntax check、TypeScript、provider-hook fixture、client-request fixture 全部通过。
+- Prompt security validation run 52590393388：成功。TypeScript、核心测试、审计集成测试、prompt security、audit filter、reader adapter、production build 全部通过。
+- 本次测试覆盖 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Gemini generateContent 的 provider body 形状、endpoint 构造、prepared-body 返回及聊天回调恢复。注意：这组 fixture 使用 mock TwinTail API，验证的是 yuedu 协议构造和桥接，不等同于真实原版 runtime 对四种协议的端到端处理。
+
+### 原版请求分类语义（重要）
+
+静态追踪原版 v5.6.31 的 isPrimaryStoryTurnRequest() 和 prepareRequest() 后确认：
+- 原版 STORY_TURN_TYPES 仅接受 normal、continue、swipe、regenerate、appendfinal。
+- 原版明确把没有 type 的 OpenAI Chat Completions 请求判为“插件：无 type”，而不是酒馆主聊天正文；其后按外部插件策略（externalPluginEnabled 默认 true）处理。
+- Gemini 原生 contents 格式被原版明确判为“插件：Google 原生格式”，走外部插件策略，不会被误判成正文。
+- yuedu 当前传入请求没有 type，这是因为 yuedu 不是 SillyTavern 主聊天，不应随意伪造 type: normal。保持无 type 可以沿用原版“外部插件”策略语义。
+- Anthropic 请求有 messages，也会进入无 type 的外部插件策略。
+- OpenAI Responses API 的请求体使用 input，没有 messages 或 Gemini contents。原版 prepareRequest() 会返回 bypass（messages-array-unavailable）。当前实现因此安全地保留原 Responses body，不会把它错发成其他协议，但 Responses API 尚未获得 TwinTail 的消息变换。
+
+### 当前已知协议覆盖
+
+| Provider 协议 | 原版接收形状 | 当前行为 |
+|---|---|---|
+| OpenAI Chat Completions | messages | 按原版外部插件策略调用 |
+| Anthropic Messages | messages | 按原版外部插件策略调用；仍需真实 provider 验证 |
+| Gemini generateContent | contents | 原版 Google Native 分支，按外部插件策略处理 |
+| OpenAI Responses | input | 原版明确 bypass；服务端使用原始 Responses body |
+
+不要为了让四种协议表面上都“经过 prepareRequest”而把 Responses body 伪装成错误的协议结构。后续若要支持 Responses，需要单独设计 Chat Messages ↔ Responses Input 的双向转换，并对原版变换后的字段做兼容映射与 fixture；在此之前保持旁路是正确的安全降级。
+
+### 下一步
+
+1. 继续审查原版 prepareRequest() 对 OpenAI、Anthropic、Gemini 外部插件策略的实际变换结果，重点检查 yuedu prompt 的 system/user 消息映射和上下文楼层。
+2. 评估 Responses API 的独立双向转换适配；不能只把 input 改名为 messages，必须把处理后的消息和协议字段正确还原。
+3. 检查 main.tsx 的 embedded host 生命周期清理，以及设置 API 在无 UI 环境下被调用时的行为。
+4. 做本地浏览器 smoke test：确认 embedded runtime 加载、API 可用、存储持久化和真实 prepared/bypass 诊断。之后再用非敏感测试 prompt 做真实 provider 请求。
+5. 最后接入 yuedu 设置 UI，让用户可配置原版设置、快捷预设、插件策略和请求历史。
+
+当前验证边界：CI 已全绿；四种协议的 yuedu 请求体构造 fixture 已通过。但尚未在真实浏览器启动 TwinTail 原版并验证其实际策略，也没有真实 provider 端到端请求证据。
