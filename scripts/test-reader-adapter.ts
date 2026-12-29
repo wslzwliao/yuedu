@@ -4,7 +4,7 @@ import {
   prepareReaderRequest,
   registerReaderRequestHook,
 } from '../src/lib/readerRequestAdapter';
-import { twinTailIllustrationRequestHook, parseTwinTailStoryboardOutput } from '../src/lib/twintailIllustrationAdapter';
+import { twinTailIllustrationRequestHook, parseTwinTailStoryboardOutput, extractTwinTailStoryboardToolOutput } from '../src/lib/twintailIllustrationAdapter';
 import { parseLlmPromptOutput } from '../src/lib/promptBuilder';
 
 const messages = [
@@ -134,5 +134,33 @@ const thinkingWrapped = parseTwinTailStoryboardOutput('<thinking>check</thinking
 }));
 assert.equal(thinkingWrapped?.frames.length, 2);
 assert.equal(thinkingWrapped?.thinking, 'check');
+
+
+const toolWrappedStoryboard = JSON.stringify({
+  images: [{ position: 'P1', positive_prompt: '1girl, standing' }],
+  changes: { characters: [] },
+});
+assert.equal(
+  extractTwinTailStoryboardToolOutput([{
+    id: 'call-1',
+    type: 'function',
+    function: {
+      name: 'submit_story_output',
+      arguments: JSON.stringify({ response: toolWrappedStoryboard }),
+    },
+  }]),
+  toolWrappedStoryboard,
+);
+assert.equal(
+  extractTwinTailStoryboardToolOutput([{
+    id: 'call-2',
+    type: 'function',
+    function: {
+      name: 'unrelated_tool',
+      arguments: JSON.stringify({ response: toolWrappedStoryboard }),
+    },
+  }]),
+  null,
+);
 
 console.log('reader request adapter tests passed');
