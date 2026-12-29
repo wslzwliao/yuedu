@@ -12,7 +12,7 @@ import path from 'path';
 import { extractProviderResponse } from './src/lib/requestPipeline.ts';
 import { validateNativeCharacterSlotCompatibility } from './src/lib/imageEndpointCompatibility.ts';
 import { buildProviderRequest, type ProviderProtocol } from './src/lib/providerProtocols.ts';
-import { prepareReaderRequest, finalizeReaderResponse, registerReaderRequestHook } from './src/lib/readerRequestAdapter.ts';
+import { prepareReaderRequest, finalizeReaderResponse, registerReaderRequestHook, prepareProviderRequestBody } from './src/lib/readerRequestAdapter.ts';
 import { buildTwinTailStoryboardTool, extractTwinTailStoryboardToolOutput, isTwinTailBaiBaiImageRequest, prepareTwinTailToolTransportMessages, twinTailIllustrationRequestHook } from './src/lib/twintailIllustrationAdapter.ts';
 import { fileURLToPath } from 'url';
 
@@ -1374,12 +1374,23 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       });
       endpoint = providerRequest.endpoint;
       logTarget = safeTargetUrl(endpoint);
+      const hostPreparedRequest = prepareProviderRequestBody(providerRequest.body, {
+        protocol: providerProtocol,
+        model: logModel,
+        targetUrl: endpoint,
+        attempt,
+        taskKind: preparedRequest.taskKind,
+        stream: providerRequest.body.stream === true,
+        caller: 'yuedu-reader-proxy',
+        // Do not fabricate SillyTavern's live-chat floor. The reader context is
+        // supplied explicitly once the yuedu UI/session contract is connected.
+      });
       const upstream = await safeFetch(
         endpoint,
         {
           method: 'POST',
           headers: providerRequest.headers,
-          body: JSON.stringify(providerRequest.body),
+          body: JSON.stringify(hostPreparedRequest.body),
         },
         60000
       );
