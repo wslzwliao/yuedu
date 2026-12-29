@@ -300,14 +300,22 @@ export interface ExportPresetBundle {
   presets: PromptPreset[];
 }
 
-export type ApiLogCategory = 'openai' | 'image';
+export type ApiLogCategory = 'openai' | 'image' | 'plugin';
+export type ApiLogAction =
+  | 'chat'
+  | 'models'
+  | 'generate'
+  | 'test'
+  | 'lifecycle'
+  | 'prepare'
+  | 'diagnostic';
 export type ApiLogOutcome = 'pending' | 'success' | 'refusal' | 'empty' | 'error' | 'timeout';
 
 export interface ApiLogEntry {
   id: string;
   time: number;
   category: ApiLogCategory;
-  action: 'chat' | 'models' | 'generate' | 'test';
+  action: ApiLogAction;
   method: string;
   target: string;
   status: number;

@@ -69,30 +69,29 @@ export function prepareTwinTailClientBody(
     jsonMode: input.jsonMode,
   });
   const host = typeof window !== 'undefined' ? window.__TWINTAIL_EMBEDDED_HOST__ : undefined;
-  const diagnostic = (outcome: string, reason?: string) => {
-    const event = {
-      source: 'yuedu-request-adapter',
-      outcome,
-      protocol: input.protocol,
-      model: input.model,
-      caller: input.caller || 'yuedu-reader',
-      ...(reason ? { reason: reason.slice(0, 120) } : {}),
-    };
+  if (!host) return { endpoint: provider.endpoint };
+  const diagnostic = (outcome: string, reason?: string, extra?: Record<string, unknown>) => {
     try {
-      if (host?.onDiagnostic) host.onDiagnostic(event);
-      else console.info('[yuedu][TwinTail diagnostic]', event);
+      host.onDiagnostic?.({
+        source: 'yuedu-request-adapter',
+        outcome,
+        protocol: input.protocol,
+        endpoint: provider.endpoint,
+        model: input.model,
+        caller: input.caller || 'yuedu-reader',
+        ...(input.presetId ? { presetId: input.presetId } : {}),
+        ...(input.bookId ? { bookId: input.bookId } : {}),
+        ...(typeof input.chapterIndex === 'number' ? { chapterIndex: input.chapterIndex } : {}),
+        ...(reason ? { reason: reason.slice(0, 500) } : {}),
+        ...(extra || {}),
+      });
     } catch { /* Diagnostics must never affect request delivery. */ }
   };
-  diagnostic('entered');
-  if (!host) {
-    diagnostic('host-unavailable', 'embedded-host-not-installed');
-    return { endpoint: provider.endpoint };
-  }
   let api: ReturnType<typeof getTwinTailApi>;
   try {
     api = getTwinTailApi();
   } catch {
-    diagnostic('api-unavailable');
+    diagnostic('api-unavailable', 'TwinTail API 未初始化');
     return { endpoint: provider.endpoint };
   }
 
@@ -126,24 +125,120 @@ export function prepareTwinTailClientBody(
       provider.endpoint,
       requestMeta,
     ) as Record<string, unknown> | undefined;
+    const rawSummary = result?.summary && typeof result.summary === 'object'
+      ? result.summary as Record<string, unknown>
+      : undefined;
+    const summaryInfo = rawSummary
+      ? {
+          tier: rawSummary.requestTier,
+          tierReason: rawSummary.tierReason,
+          bypassed: rawSummary.bypassed,
+          bypassReason: rawSummary.bypassReason,
+          inputMode: rawSummary.inputMode,
+          outputMode: rawSummary.outputMode,
+          toolWanted: rawSummary.toolWanted,
+          detectedModel: rawSummary.detectedModel,
+          wlSummary: rawSummary.wlSummary,
+          rawEstimatedInputTokens: rawSummary.rawEstimatedInputTokens,
+          estimatedInputTokens: rawSummary.estimatedInputTokens,
+          pluginAddedInputTokens: rawSummary.pluginAddedInputTokens,
+          prepNotes: rawSummary.prepNotes,
+        }
+      : undefined;
     if (!result || result.kind !== 'prepared' || typeof result.body !== 'string') {
       const reason = typeof result?.reason === 'string' ? result.reason : undefined;
-      diagnostic(typeof result?.kind === 'string' ? result.kind : 'invalid-result', reason);
+      diagnostic(
+        typeof result?.kind === 'string' ? result.kind : 'invalid-result',
+        reason,
+        {
+          taskKind,
+          changed: result?.changed,
+          ...(summaryInfo ? { summary: summaryInfo, tier: summaryInfo.tier, outputMode: summaryInfo.outputMode } : {}),
+        },
+      );
       return { endpoint: provider.endpoint, result };
     }
     try {
-      const body = JSON.parse(result.body);
-      if (body && typeof body === 'object' && !Array.isArray(body)) {
-        diagnostic('prepared');
-        return { endpoint: provider.endpoint, body: body as Record<string, unknown>, result };
+      const parsed = JSON.parse(result.body);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const body = parsed as Record<string, unknown>;
+        let anthropicNormalized = false;
+        if (input.protocol === 'anthropic') {
+          anthropicNormalized = true;
+          if (!('user' in provider.body) && 'user' in body) {
+            delete body.user;
+          }
+          if (!('max_tokens' in body) && 'max_tokens' in provider.body) {
+            body.max_tokens = provider.body.max_tokens;
+          }
+          if (Array.isArray(body.tools)) {
+            body.tools = body.tools.map((rawTool) => {
+              if (!rawTool || typeof rawTool !== 'object') return rawTool;
+              const tool = rawTool as Record<string, unknown>;
+              const fn = tool.function;
+              if (tool.type === 'function' && fn && typeof fn === 'object') {
+                const record = fn as Record<string, unknown>;
+                return {
+                  name: record.name,
+                  ...(typeof record.description === 'string' ? { description: record.description } : {}),
+                  input_schema: record.parameters && typeof record.parameters === 'object'
+                    ? record.parameters
+                    : { type: 'object', properties: {} },
+                };
+              }
+              return rawTool;
+            });
+          }
+          if (typeof body.tool_choice === 'string') {
+            if (body.tool_choice === 'auto') body.tool_choice = { type: 'auto' };
+            else if (body.tool_choice === 'required') body.tool_choice = { type: 'any' };
+            else if (body.tool_choice === 'none') delete body.tool_choice;
+          }
+        }
+        const toolNames = Array.isArray(body.tools)
+          ? body.tools.map((t) => {
+              if (!t || typeof t !== 'object') return String(t);
+              const item = t as Record<string, unknown>;
+              const fn = item.function as Record<string, unknown> | undefined;
+              return String(fn?.name ?? item.name ?? 'unknown');
+            })
+          : [];
+        const detailParts = [
+          `protocol=${input.protocol}`,
+          `taskKind=${taskKind}`,
+          summaryInfo?.tier ? `tier=${String(summaryInfo.tier)}` : '',
+          summaryInfo?.inputMode ? `input=${String(summaryInfo.inputMode)}` : '',
+          summaryInfo?.outputMode ? `output=${String(summaryInfo.outputMode)}` : '',
+          toolNames.length > 0 ? `tools=[${toolNames.join(',')}]` : 'tools=[]',
+          typeof summaryInfo?.rawEstimatedInputTokens === 'number' && typeof summaryInfo?.estimatedInputTokens === 'number'
+            ? `tokens=${summaryInfo.rawEstimatedInputTokens}->${summaryInfo.estimatedInputTokens}`
+            : '',
+          anthropicNormalized ? 'anthropicNormalized=true' : '',
+          `bodyKeys=[${Object.keys(body).join(',')}]`,
+        ].filter(Boolean);
+        diagnostic('prepared', typeof summaryInfo?.tierReason === 'string' ? summaryInfo.tierReason : undefined, {
+          taskKind,
+          detail: detailParts.join(' · '),
+          tier: summaryInfo?.tier,
+          outputMode: summaryInfo?.outputMode,
+          toolNames,
+          anthropicNormalized,
+          summary: summaryInfo,
+        });
+        return { endpoint: provider.endpoint, body, result };
       }
     } catch (error) {
-      diagnostic('invalid-prepared-body');
+      diagnostic('invalid-prepared-body', error instanceof Error ? error.message : String(error), {
+        taskKind,
+        summary: summaryInfo,
+      });
       console.warn('[twintail-client] TwinTail returned invalid request JSON; using server-built body', error);
     }
     return { endpoint: provider.endpoint, result };
   } catch (error) {
-    diagnostic('prepare-error', error instanceof Error ? error.message : 'unknown-error');
+    diagnostic('prepare-error', error instanceof Error ? error.message : 'unknown-error', {
+      stack: error instanceof Error ? error.stack : undefined,
+    });
     console.warn('[twintail-client] TwinTail prepareRequest failed; using server-built body', error);
     return { endpoint: provider.endpoint };
   } finally {

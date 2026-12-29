@@ -11,7 +11,7 @@ const partNames = Array.from({ length: 8 }, (_, i) =>
 const chunks = partNames.map((name) => {
   const file = path.join(sourceDir, name);
   if (!fs.existsSync(file)) throw new Error(`Missing TwinTail source chunk: ${file}`);
-  return fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+  return fs.readFileSync(file, 'utf8');
 });
 const source = chunks.join('');
 if (!source.startsWith('/* TwinTail v5.6.31 yuedu embedded build')

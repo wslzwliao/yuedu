@@ -5,7 +5,7 @@ export interface ReaderRunRecord {
   inputPreview?:string; outputPreview?:string; error?:string; metadata?:Record<string,unknown>;
 }
 export interface ReaderRunHistory { version:1; nextSerial:number; records:ReaderRunRecord[]; }
-const KEY='yuedu:run-history:v1', MAX_RECORDS=100, MAX_CHARS=450000, PREVIEW=3000;
+const KEY='yuedu:run-history:v1', MAX_RECORDS=120, MAX_CHARS=1200000, PREVIEW=12000;
 const str=(v:unknown,max=PREVIEW)=>typeof v==='string'&&v?v.slice(0,max):undefined;
 function normalize(value:unknown):ReaderRunRecord|null {
   if(!value||typeof value!=='object')return null;
@@ -15,9 +15,9 @@ function normalize(value:unknown):ReaderRunRecord|null {
     startedAt:Number.isFinite(Number(r.startedAt))?Number(r.startedAt):Date.now(),
     finishedAt:Number.isFinite(Number(r.finishedAt))?Number(r.finishedAt):undefined,
     durationMs:Number.isFinite(Number(r.durationMs))?Number(r.durationMs):undefined,
-    bookId:str(r.bookId,160),chapterId:str(r.chapterId,160),model:str(r.model,160),endpoint:str(r.endpoint,300),
+    bookId:str(r.bookId,160),chapterId:str(r.chapterId,160),model:str(r.model,160),endpoint:str(r.endpoint,500),
     attempts:Math.max(0,Math.min(100,Math.floor(Number(r.attempts)||0))),
-    inputPreview:str(r.inputPreview),outputPreview:str(r.outputPreview),error:str(r.error,1000),
+    inputPreview:str(r.inputPreview),outputPreview:str(r.outputPreview),error:str(r.error,6000),
     metadata:r.metadata&&typeof r.metadata==='object'?r.metadata as Record<string,unknown>:undefined};
 }
 export function loadRunHistory(recoverInterrupted = false):ReaderRunHistory {

@@ -1,6 +1,6 @@
-import type { PipelineMessage, ReaderTaskKind } from './requestPipeline';
-import { classifyReaderTask } from './requestPipeline';
-import { recoverReaderOutput } from './responseRecovery';
+import type { PipelineMessage, ReaderTaskKind } from './requestPipeline.ts';
+import { classifyReaderTask } from './requestPipeline.ts';
+import { recoverReaderOutput } from './responseRecovery.ts';
 
 export interface ReaderRequestContext {
   protocol: string;

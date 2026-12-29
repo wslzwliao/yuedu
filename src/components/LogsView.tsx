@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ApiLogsPanel } from './ApiLogsPanel';
+import { PluginLogsPanel } from './PluginLogsPanel';
 import type { ApiLogCounts } from '../types';
 import { RunHistoryPanel } from './RunHistoryPanel';
 
@@ -19,7 +20,7 @@ const EMPTY_COUNTS: ApiLogCounts = {
 
 export function LogsView({ activeQueueCount }: LogsViewProps) {
   const [counts, setCounts] = useState<ApiLogCounts>(EMPTY_COUNTS);
-  const [view, setView] = useState<'api' | 'runs'>('api');
+  const [view, setView] = useState<'api' | 'plugin' | 'runs'>('api');
   const issueCount = counts.refusal + counts.empty + counts.error + counts.timeout;
 
   return (
@@ -27,10 +28,10 @@ export function LogsView({ activeQueueCount }: LogsViewProps) {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
           <h1 className="font-serif-editorial text-2xl sm:text-3xl font-semibold tracking-tight">
-            接口日志
+            接口与插件日志
           </h1>
           <p className="text-xs sm:text-sm text-[var(--text-secondary)] mt-1">
-            实时记录所有生图与 AI 模型请求（进行中、成功、破限失败/拒答、空回、超时与错误），密钥不会记录
+            完整记录生图、AI 模型请求与双马尾插件运行日志，支持连续全文查看与一键复制，密钥自动脱敏
           </p>
         </div>
 
@@ -57,10 +58,17 @@ export function LogsView({ activeQueueCount }: LogsViewProps) {
       </div>
 
       <div className="flex gap-1 rounded-lg bg-[var(--bg-subtle)] p-1 w-fit">
-        <button type="button" onClick={() => setView('api')} className={'rounded-md px-3 py-1.5 text-xs ' + (view === 'api' ? 'bg-[var(--bg-surface)] shadow-sm' : 'text-[var(--text-secondary)]')}>接口日志</button>
-        <button type="button" onClick={() => setView('runs')} className={'rounded-md px-3 py-1.5 text-xs ' + (view === 'runs' ? 'bg-[var(--bg-surface)] shadow-sm' : 'text-[var(--text-secondary)]')}>任务历史</button>
+        <button type="button" onClick={() => setView('api')} className={'rounded-md px-3 py-1.5 text-xs font-medium ' + (view === 'api' ? 'bg-[var(--bg-surface)] shadow-sm text-[var(--text-primary)]' : 'text-[var(--text-secondary)]')}>接口与聚合日志</button>
+        <button type="button" onClick={() => setView('plugin')} className={'rounded-md px-3 py-1.5 text-xs font-medium ' + (view === 'plugin' ? 'bg-[var(--bg-surface)] shadow-sm text-[var(--text-primary)]' : 'text-[var(--text-secondary)]')}>插件日志</button>
+        <button type="button" onClick={() => setView('runs')} className={'rounded-md px-3 py-1.5 text-xs font-medium ' + (view === 'runs' ? 'bg-[var(--bg-surface)] shadow-sm text-[var(--text-primary)]' : 'text-[var(--text-secondary)]')}>任务历史</button>
       </div>
-      {view === 'api' ? <ApiLogsPanel onCountsChange={setCounts} /> : <RunHistoryPanel />}
+      {view === 'api' ? (
+        <ApiLogsPanel onCountsChange={setCounts} />
+      ) : view === 'plugin' ? (
+        <PluginLogsPanel />
+      ) : (
+        <RunHistoryPanel />
+      )}
     </div>
   );
 }

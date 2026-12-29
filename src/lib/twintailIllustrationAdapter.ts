@@ -1,5 +1,5 @@
-import type { PipelineMessage } from './requestPipeline';
-import type { ReaderRequestContext, ReaderRequestHook } from './readerRequestAdapter';
+import type { PipelineMessage } from './requestPipeline.ts';
+import type { ReaderRequestContext, ReaderRequestHook } from './readerRequestAdapter.ts';
 
 const ADAPTER_MARKER = '[Yuedu × TwinTail illustration compatibility]';
 
@@ -292,11 +292,45 @@ export function extractTwinTailStoryboardToolOutput(toolCalls: unknown[]): strin
     try {
       const args: unknown = JSON.parse(record.arguments);
       if (!args || typeof args !== 'object' || Array.isArray(args)) continue;
-      const response = (args as Record<string, unknown>).response;
-      if (typeof response !== 'string') continue;
+      const rawResponse = (args as Record<string, unknown>).response;
+      const response = typeof rawResponse === 'string'
+        ? rawResponse
+        : rawResponse && typeof rawResponse === 'object' && !Array.isArray(rawResponse)
+          ? JSON.stringify(rawResponse)
+          : '';
+      if (!response) continue;
       if (parseTwinTailStoryboardOutput(response)) return response;
     } catch {
       // Ignore unrelated or malformed tool calls and let the ordinary path handle them.
+    }
+  }
+  return null;
+}
+
+/**
+ * Unwrap TwinTail's synthetic submit_story_output carrier for non-storyboard
+ * reader requests prepared by the embedded TwinTail runtime.
+ */
+export function extractTwinTailToolResponse(toolCalls: unknown[]): string | null {
+  for (const rawCall of toolCalls) {
+    if (!rawCall || typeof rawCall !== 'object') continue;
+    const call = rawCall as Record<string, unknown>;
+    const fn = call.function;
+    if (!fn || typeof fn !== 'object') continue;
+    const record = fn as Record<string, unknown>;
+    if (record.name !== 'submit_story_output' || typeof record.arguments !== 'string') continue;
+    try {
+      const args: unknown = JSON.parse(record.arguments);
+      if (!args || typeof args !== 'object' || Array.isArray(args)) continue;
+      const rawResponse = (args as Record<string, unknown>).response;
+      if (typeof rawResponse === 'string' && rawResponse.trim()) {
+        return rawResponse.trim();
+      }
+      if (rawResponse && typeof rawResponse === 'object' && !Array.isArray(rawResponse)) {
+        return JSON.stringify(rawResponse);
+      }
+    } catch {
+      // Ignore unrelated or malformed tool calls.
     }
   }
   return null;

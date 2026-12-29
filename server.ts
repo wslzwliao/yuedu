@@ -13,7 +13,7 @@ import { extractProviderResponse } from './src/lib/requestPipeline.ts';
 import { validateNativeCharacterSlotCompatibility } from './src/lib/imageEndpointCompatibility.ts';
 import { buildProviderRequest, type ProviderProtocol } from './src/lib/providerProtocols.ts';
 import { prepareReaderRequest, finalizeReaderResponse, registerReaderRequestHook, prepareProviderRequestBody } from './src/lib/readerRequestAdapter.ts';
-import { buildTwinTailStoryboardTool, extractTwinTailStoryboardToolOutput, isTwinTailBaiBaiImageRequest, prepareTwinTailToolTransportMessages, twinTailIllustrationRequestHook } from './src/lib/twintailIllustrationAdapter.ts';
+import { buildTwinTailStoryboardTool, extractTwinTailStoryboardToolOutput, extractTwinTailToolResponse, isTwinTailBaiBaiImageRequest, prepareTwinTailToolTransportMessages, twinTailIllustrationRequestHook } from './src/lib/twintailIllustrationAdapter.ts';
 import { fileURLToPath } from 'url';
 
 dotenv.config();
@@ -783,12 +783,21 @@ async function runLatentAsyncGeneration(params: {
 }
 
 type ServerApiLogOutcome = 'pending' | 'success' | 'refusal' | 'empty' | 'error' | 'timeout';
+type ServerApiLogCategory = 'openai' | 'image' | 'plugin';
+type ServerApiLogAction =
+  | 'chat'
+  | 'models'
+  | 'generate'
+  | 'test'
+  | 'lifecycle'
+  | 'prepare'
+  | 'diagnostic';
 
 interface ServerApiLogEntry {
   id: string;
   time: number;
-  category: 'openai' | 'image';
-  action: 'chat' | 'models' | 'generate' | 'test';
+  category: ServerApiLogCategory;
+  action: ServerApiLogAction;
   method: string;
   target: string;
   status: number;
@@ -803,8 +812,20 @@ interface ServerApiLogEntry {
   preview?: string;
 }
 
-const MAX_API_LOGS = 200;
+const MAX_API_LOGS = 500;
+const MAX_LOG_SUMMARY_CHARS = 2000;
+const MAX_LOG_DETAIL_CHARS = 16000;
+const MAX_LOG_PREVIEW_CHARS = 24000;
 const apiLogs: ServerApiLogEntry[] = [];
+
+function redactSecrets(text: string): string {
+  return text
+    .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, '$1***')
+    .replace(/\b(sk-[A-Za-z0-9_-]{8,})/g, 'sk-***')
+    .replace(/\b(lat_sk_[A-Za-z0-9_-]{8,})/g, 'lat_sk_***')
+    .replace(/\b(AIza[0-9A-Za-z_-]{20,})/g, 'AIza***')
+    .replace(/("?(?:api[_-]?key|authorization|x-api-key)"?\s*[:=]\s*["']?)[^"',\s}\]]{8,}/gi, '$1***');
+}
 
 const SERVER_REFUSAL_PATTERNS: RegExp[] = [
   /我无法(根据|按照|基于|为您|为你|处理|生成|提供|完成)/,
@@ -827,7 +848,7 @@ function sanitizeLogSource(req: Request, fallback = ''): string | undefined {
   const text = value
     .replace(/[\r\n\t]+/g, ' ')
     .trim()
-    .slice(0, 24);
+    .slice(0, 48);
   return text || undefined;
 }
 
@@ -914,9 +935,9 @@ function recordApiLog(
     id: `log-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
     time: Date.now(),
     outcome: entry.outcome ?? (entry.ok ? 'success' : 'error'),
-    summary: entry.summary.slice(0, 320),
-    detail: entry.detail ? entry.detail.slice(0, 900) : undefined,
-    preview: entry.preview ? entry.preview.slice(0, 600) : undefined,
+    summary: redactSecrets(entry.summary).slice(0, MAX_LOG_SUMMARY_CHARS),
+    detail: entry.detail ? redactSecrets(entry.detail).slice(0, MAX_LOG_DETAIL_CHARS) : undefined,
+    preview: entry.preview ? redactSecrets(entry.preview).slice(0, MAX_LOG_PREVIEW_CHARS) : undefined,
   };
   apiLogs.unshift(created);
   trimApiLogs();
@@ -924,8 +945,8 @@ function recordApiLog(
 }
 
 function startPendingApiLog(entry: {
-  category: 'openai' | 'image';
-  action: 'chat' | 'models' | 'generate' | 'test';
+  category: ServerApiLogCategory;
+  action: ServerApiLogAction;
   method: string;
   target: string;
   source?: string;
@@ -955,9 +976,9 @@ function finishApiLog(
   if (typeof patch.finishReason === 'string') logRef.finishReason = patch.finishReason;
   if (typeof patch.model === 'string') logRef.model = patch.model;
   if (typeof patch.source === 'string') logRef.source = patch.source;
-  if (typeof patch.summary === 'string') logRef.summary = patch.summary.slice(0, 320);
-  if (typeof patch.detail === 'string') logRef.detail = patch.detail.slice(0, 900);
-  if (typeof patch.preview === 'string') logRef.preview = patch.preview.slice(0, 600);
+  if (typeof patch.summary === 'string') logRef.summary = redactSecrets(patch.summary).slice(0, MAX_LOG_SUMMARY_CHARS);
+  if (typeof patch.detail === 'string') logRef.detail = redactSecrets(patch.detail).slice(0, MAX_LOG_DETAIL_CHARS);
+  if (typeof patch.preview === 'string') logRef.preview = redactSecrets(patch.preview).slice(0, MAX_LOG_PREVIEW_CHARS);
 }
 
 const app = express();
@@ -982,9 +1003,16 @@ app.get('/api/proxy/logs', (req: Request, res: Response) => {
   const category = typeof req.query.category === 'string' ? req.query.category : 'all';
   const outcome = typeof req.query.outcome === 'string' ? req.query.outcome : 'all';
   const now = Date.now();
-  const includePreview = LOGS_INCLUDE_PREVIEW || ALLOW_LOCAL_PROXY || isLoopbackRequest(req);
+  const secFetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+  const includePreview =
+    LOGS_INCLUDE_PREVIEW ||
+    ALLOW_LOCAL_PROXY ||
+    isLoopbackRequest(req) ||
+    secFetchSite === 'same-origin' ||
+    hasSameOrigin(req) ||
+    Boolean(LOGS_API_TOKEN && isLogsAuthorized(req));
   const baseLogs =
-    category === 'openai' || category === 'image'
+    category === 'openai' || category === 'image' || category === 'plugin'
       ? apiLogs.filter((entry) => entry.category === category)
       : apiLogs;
 
@@ -1027,10 +1055,21 @@ app.post('/api/proxy/logs/client', (req: Request, res: Response) => {
     return;
   }
   const body = req.body ?? {};
-  const category = body.category === 'image' ? 'image' : 'openai';
-  const action =
-    body.action === 'models' || body.action === 'generate' || body.action === 'test'
-      ? body.action
+  const category: ServerApiLogCategory =
+    body.category === 'image' || body.category === 'plugin' ? body.category : 'openai';
+  const validActions = new Set<ServerApiLogAction>([
+    'chat',
+    'models',
+    'generate',
+    'test',
+    'lifecycle',
+    'prepare',
+    'diagnostic',
+  ]);
+  const action: ServerApiLogAction = validActions.has(body.action)
+    ? body.action
+    : category === 'plugin'
+      ? 'diagnostic'
       : 'chat';
   const validOutcomes = new Set<ServerApiLogOutcome>([
     'pending',
@@ -1045,17 +1084,24 @@ app.post('/api/proxy/logs/client', (req: Request, res: Response) => {
     typeof body.summary === 'string' && body.summary.trim()
       ? body.summary.trim()
       : '客户端记录了未分类事件';
+  const rawTarget = typeof body.target === 'string' ? body.target.trim() : '';
+  const target = !rawTarget
+    ? '(客户端本地)'
+    : /^https?:\/\//i.test(rawTarget)
+      ? safeTargetUrl(rawTarget)
+      : rawTarget.slice(0, 200);
   const created = recordApiLog({
     category,
     action,
     method: typeof body.method === 'string' ? body.method.slice(0, 12) : 'CLIENT',
-    target: typeof body.target === 'string' ? safeTargetUrl(body.target) : '(客户端本地)',
+    target,
     status: Number.isFinite(Number(body.status)) ? Number(body.status) : 0,
     durationMs: Number.isFinite(Number(body.durationMs)) ? Math.max(0, Math.round(Number(body.durationMs))) : 0,
     ok: outcome === 'success',
     outcome,
-    source: typeof body.source === 'string' ? body.source.trim().slice(0, 24) : '客户端',
-    model: typeof body.model === 'string' ? body.model.trim().slice(0, 120) : undefined,
+    source: typeof body.source === 'string' ? body.source.trim().slice(0, 48) : '客户端',
+    model: typeof body.model === 'string' ? body.model.trim().slice(0, 160) : undefined,
+    finishReason: typeof body.finishReason === 'string' ? body.finishReason.trim().slice(0, 80) : undefined,
     summary,
     detail: typeof body.detail === 'string' ? body.detail.trim() : undefined,
     preview: typeof body.preview === 'string' ? body.preview.trim() : undefined,
@@ -1334,6 +1380,7 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
     let lastRefusal: unknown = undefined;
     let lastToolCalls: unknown[] = [];
     let lastAttempts = 0;
+    let usedTwinTailPreparedSubmitTool = false;
 
     for (let attempt = 0; attempt <= MAX_EMPTY_RETRIES; attempt += 1) {
       lastAttempts = attempt + 1;
@@ -1382,6 +1429,18 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       const outgoingProviderBody: Record<string, unknown> = suppliedPreparedBody
         ? { ...suppliedPreparedBody }
         : providerRequest.body;
+      if (
+        suppliedPreparedBody &&
+        Array.isArray(suppliedPreparedBody.tools) &&
+        suppliedPreparedBody.tools.some((rawTool) => {
+          if (!rawTool || typeof rawTool !== 'object') return false;
+          const tool = rawTool as Record<string, unknown>;
+          const fn = tool.function as Record<string, unknown> | undefined;
+          return tool.name === 'submit_story_output' || fn?.name === 'submit_story_output';
+        })
+      ) {
+        usedTwinTailPreparedSubmitTool = true;
+      }
       // If the upstream response is empty/truncated, retain TwinTail's prepared
       // instructions but raise only the protocol's token budget for this retry.
       if (suppliedPreparedBody && attempt > 0) {
@@ -1435,8 +1494,8 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
           ok: false,
           outcome: upstream.status === 504 ? 'timeout' : 'error',
           summary: errMsg,
-          detail: `消息数: ${safeMessages.length} · 尝试: ${lastAttempts} 次${extraParamNote} · 返回: ${detail}`,
-          preview: text.slice(0, 500),
+          detail: `协议: ${providerProtocol} · 消息数: ${safeMessages.length} · 尝试: ${lastAttempts} 次 · TwinTail预设: ${isTwinTailStoryboardRequest ? '是' : '否'} · TwinTail请求体: ${suppliedPreparedBody ? '已应用' : '未应用'} · 工具传输: ${useTwinTailToolTransport ? '服务端' : usedTwinTailPreparedSubmitTool ? 'TwinTail' : '关'}${extraParamNote} · 返回: ${detail}`,
+          preview: text.slice(0, MAX_LOG_PREVIEW_CHARS),
         });
         res.status(upstream.status).json({ error: errMsg });
         return;
@@ -1536,17 +1595,42 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
         isTwinTailStoryboardRequest
           ? extractTwinTailStoryboardToolOutput(lastToolCalls)
           : null;
+      const twinTailPreparedOutput =
+        !twinTailStoryboardOutput && usedTwinTailPreparedSubmitTool && !finalContent
+          ? extractTwinTailToolResponse(lastToolCalls)
+          : null;
       if (twinTailStoryboardOutput) {
         finalContent = twinTailStoryboardOutput;
+      } else if (twinTailPreparedOutput) {
+        finalContent = finalizeReaderResponse(twinTailPreparedOutput, {
+          protocol: providerProtocol,
+          model: logModel,
+          taskKind: preparedRequest.taskKind,
+          attempt: lastAttempts - 1,
+          finishReason: lastFinishReason,
+        });
       }
+      const toolNames = lastToolCalls.map((rawCall) => {
+        if (!rawCall || typeof rawCall !== 'object') return 'unknown';
+        const fn = (rawCall as Record<string, unknown>).function as Record<string, unknown> | undefined;
+        return typeof fn?.name === 'string' ? fn.name : 'unknown';
+      });
+      const unwrapMode = twinTailStoryboardOutput
+        ? '已按柏宝绘分镜解包'
+        : twinTailPreparedOutput
+          ? '已按 TwinTail 工具返回解包'
+          : finalContent
+            ? '保留正文内容'
+            : '未解包（工具返回为空或格式不匹配）';
       finishApiLog(pendingLog, {
         status: finalStatus,
         durationMs: Date.now() - startedAt,
-        ok: true,
-        outcome: 'success',
+        ok: Boolean(finalContent),
+        outcome: finalContent ? 'success' : 'empty',
         finishReason: lastFinishReason || undefined,
-        summary: `模型返回工具调用（${lastToolCalls.length} 项）`,
-        detail: baseDetail,
+        summary: `模型返回工具调用（${lastToolCalls.length} 项 · ${toolNames.join(', ')} · ${unwrapMode}）`,
+        detail: `${baseDetail} · 协议: ${providerProtocol} · TwinTail预设: ${isTwinTailStoryboardRequest ? '是' : '否'} · TwinTail工具解包: ${unwrapMode}`,
+        preview: (finalContent || JSON.stringify(lastToolCalls, null, 2)).slice(0, MAX_LOG_PREVIEW_CHARS),
       });
       res.json({
         content: finalContent,
@@ -1570,8 +1654,8 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
         outcome: 'refusal',
         finishReason: lastFinishReason || undefined,
         summary: msg,
-        detail: baseDetail,
-        preview: (typeof lastRefusal === 'string' && lastRefusal.trim() ? lastRefusal : finalContent).slice(0, 500),
+        detail: `${baseDetail} · 协议: ${providerProtocol}`,
+        preview: (typeof lastRefusal === 'string' && lastRefusal.trim() ? lastRefusal : finalContent).slice(0, MAX_LOG_PREVIEW_CHARS),
       });
       res.json({
         content: finalContent,
@@ -1592,8 +1676,8 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
         outcome: 'empty',
         finishReason: lastFinishReason || undefined,
         summary: errMsg,
-        detail: baseDetail,
-        preview: finalContent ? finalContent.slice(0, 500) : '(上游返回体无有效文本)',
+        detail: `${baseDetail} · 协议: ${providerProtocol}`,
+        preview: finalContent ? finalContent.slice(0, MAX_LOG_PREVIEW_CHARS) : '(上游返回体无有效文本)',
       });
       if (!finalContent) {
         res.status(502).json({ error: errMsg });
@@ -1616,8 +1700,8 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       outcome: 'success',
       finishReason: lastFinishReason || undefined,
       summary: `提炼成功（输出 ${finalContent.length} 字${totalTokens}${lastFinishReason === 'length' ? ' · 长度截断' : ''}）`,
-      detail: baseDetail,
-      preview: finalContent.slice(0, 420),
+      detail: `${baseDetail} · 协议: ${providerProtocol} · TwinTail预设: ${isTwinTailStoryboardRequest ? '是' : '否'}`,
+      preview: finalContent.slice(0, MAX_LOG_PREVIEW_CHARS),
     });
 
     res.json({
@@ -2285,6 +2369,7 @@ app.post('/api/proxy/image', async (req: Request, res: Response) => {
         upstream.headers.get('retry-after'),
         isLatentTarget ? 'latent' : 'novelai'
       );
+      const upstreamBodyText = buf.toString('utf8').trim();
       finishApiLog(pendingLog, {
         status: upstream.status,
         durationMs: Date.now() - startedAt,
@@ -2292,7 +2377,10 @@ app.post('/api/proxy/image', async (req: Request, res: Response) => {
         outcome: upstream.status === 504 ? 'timeout' : 'error',
         summary: errMsg,
         detail: logDetail,
-        preview: promptPreview,
+        preview: [
+          upstreamBodyText ? `【上游错误返回】\n${upstreamBodyText}` : '',
+          promptPreview ? `【提交提示词】\n${promptPreview}` : '',
+        ].filter(Boolean).join('\n\n').slice(0, MAX_LOG_PREVIEW_CHARS),
       });
       res.status(upstream.status).json({ error: errMsg });
       return;
