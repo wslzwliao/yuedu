@@ -500,6 +500,11 @@ export async function saveTwinTailCharacterTransaction(
   const currentCharacters = Array.isArray(storedCharacters) ? storedCharacters as CharacterCard[] : [];
   const currentMemory = normalizeCharacterMemoryStore(storedMemory);
   const expectedMemory = normalizeCharacterMemoryStore(expected.memory);
+  const abortWithError = async (message: string): Promise<never> => {
+    tx.abort();
+    try { await tx.done; } catch { /* Expected abort: no partial write is committed. */ }
+    throw new Error(message);
+  };
   for (const characterId of expected.characterIds) {
     const currentCharacter = currentCharacters.find((character) => character.id === characterId);
     const expectedCharacter = expected.characters.find((character) => character.id === characterId);
@@ -511,12 +516,10 @@ export async function saveTwinTailCharacterTransaction(
     );
     if (JSON.stringify(currentCharacter ?? null) !== JSON.stringify(expectedCharacter ?? null) ||
         JSON.stringify(currentRecord ?? null) !== JSON.stringify(expectedRecord ?? null)) {
-      tx.abort();
-      throw new Error('角色资料或连续性记忆已在其他操作中变化，请刷新后重新审核；本次没有写入。');
+      await abortWithError('角色资料或连续性记忆已在其他操作中变化，请刷新后重新审核；本次没有写入。');
     }
     if (currentRecord?.locked) {
-      tx.abort();
-      throw new Error(`角色“${currentRecord.name}”的连续性记忆已锁定，请先解锁；本次没有写入。`);
+      await abortWithError(`角色“${currentRecord.name}”的连续性记忆已锁定，请先解锁；本次没有写入。`);
     }
   }
   await kv.put(characters, 'characters');
