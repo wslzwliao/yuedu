@@ -51,10 +51,7 @@ export function classifyReaderTask(messages: PipelineMessage[]): ReaderTaskKind 
   }
   const explicitIllustrationTask =
     /绘图提示词|danbooru|positive_prompt|char_captions|\[companion illustration metadata mode|你是严谨的剧情画面规划与生图提示词编写员|你是严谨的漫画分镜师与生图提示词编写员|输出配套的视觉分镜与生图 json/.test(text);
-  const chatu8TemplateTask =
-    /<images>|image###/.test(text) &&
-    /(regex:|输出模板|格式要求|禁止输出|绘图tag|绘图指令|剧情原文)/.test(text);
-  if (explicitIllustrationTask || chatu8TemplateTask) return 'illustration-prompt';
+  if (explicitIllustrationTask) return 'illustration-prompt';
   if (/章节正文|续写|继续写|正文生成/.test(text)) return 'chapter-generation';
   if (/分析|总结|摘要|提纲/.test(text)) return 'text-analysis';
   return 'unknown';
