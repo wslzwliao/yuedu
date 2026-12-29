@@ -13,7 +13,7 @@ const chunks = partNames.map((name) => {
   if (!fs.existsSync(file)) throw new Error(`Missing TwinTail source chunk: ${file}`);
   return fs.readFileSync(file, 'utf8');
 });
-const source = chunks.join('');
+const source = chunks.join('').replace(/\r\n/g, '\n');
 if (!source.startsWith('/* TwinTail v5.6.31 yuedu embedded build')
   || !source.includes('function initEmbedded()')
   || !source.includes('function prepareRequest(')
