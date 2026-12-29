@@ -167,6 +167,16 @@ export interface TwinTailStoryboardResult {
   thinking?: string;
 }
 
+export function validateTwinTailStoryboard(result: TwinTailStoryboardResult | null): string | null {
+  if (!result || result.frames.length === 0) {
+    return '双马尾分镜输出无法解析，请检查模型是否完整返回 images/pages JSON；本次不会降级为单张图片。';
+  }
+  if (result.frames.length > 4) {
+    return `双马尾分镜一次最多生成 4 帧，模型返回了 ${result.frames.length} 帧；请缩短正文范围后重试。`;
+  }
+  return null;
+}
+
 /**
  * Parse BaiBai-Image's multi-frame envelope without forcing it through
  * parseLlmPromptOutput (which intentionally models one yuedu queue task).
