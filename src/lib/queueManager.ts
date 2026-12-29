@@ -631,7 +631,8 @@ class ImageQueueManager {
 
       }
 
-      const charDrafts = parseCharacterUpdatesFromRaw(rawOutput, scopedCharacters);
+      // TwinTail changes.characters is review-only; never route it through the generic auto-sync extractor.
+      const charDrafts = twinTailStoryboardEnabled ? [] : parseCharacterUpdatesFromRaw(rawOutput, scopedCharacters);
       const syncedCharIds =
         charDrafts.length > 0 ? this.characterUpdatesHandler(book.id, charDrafts) : [];
       if (charDrafts.length > 0) {
