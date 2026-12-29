@@ -713,6 +713,7 @@ class ImageQueueManager {
             storyboardFrameIndex: frameIndex,
             storyboardFrameCount: storyboard.frames.length,
             storyboardFrameLabel: frame.position || frame.caption || `P${frameIndex + 1}`,
+            storyboardChanges: storyboard.changes,
           };
         });
         this.tasks = [...frameTasks, ...this.tasks.filter((item) => item.id !== task.id)];
@@ -1118,6 +1119,7 @@ class ImageQueueManager {
           presetName: task.presetName,
           ...(task.fallbackReason ? { fallbackReason: task.fallbackReason } : {}),
           ...(task.userWish ? { userWish: task.userWish } : {}),
+          ...(task.storyboardChanges !== undefined ? { storyboardChanges: task.storyboardChanges } : {}),
         },
       };
 
