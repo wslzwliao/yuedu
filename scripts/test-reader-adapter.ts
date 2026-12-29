@@ -162,13 +162,13 @@ assert.equal(tagsOnlyFrame.aspect, 'portrait');
 const characterReview = buildTwinTailCharacterChangeReview({
   characters: [
     { name: 'Lina', aliases: ['Lin'], appearanceTags: '1girl, silver hair', gender: 'female', personality: 'calm', history: 'traveler', status: 'present', note: 'permanent design update' },
-    { name: 'Mira', aliases: ['M'], appearanceTags: 'blue eyes' },
+    { name: 'Mira', aliases: ['MiraTwin'], appearanceTags: 'blue eyes' },
     { name: 'New Person', aliases: ['New'], appearanceTags: '1girl, brown hair', note: 'new named character' },
     { name: 'Other Book Character', appearanceTags: '1boy' },
   ],
 }, [
   { id: 'lina-id', name: 'Lina', aliases: ['Lin'], appearanceTags: '1girl, black hair', bookId: 'book-a' },
-  { id: 'mira-a', name: 'Mira', aliases: ['M'], appearanceTags: 'blue eyes', bookId: 'book-a' },
+  { id: 'mira-a', name: 'Mira', aliases: ['MiraTwin'], appearanceTags: 'blue eyes', bookId: 'book-a' },
   { id: 'mira-b', name: 'Mira Alt', aliases: ['M'], appearanceTags: 'green eyes', bookId: 'book-a' },
   { id: 'foreign', name: 'Other Book Character', aliases: [], appearanceTags: '1boy', bookId: 'book-b' },
 ], 'book-a');
