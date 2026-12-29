@@ -3,7 +3,7 @@ import path from 'node:path';
 
 const root = process.cwd();
 const sourceDir = path.join(root, 'vendor/twintail/source');
-const output = path.join(root, 'vendor/twintail/twintail-v5.6.31.embedded.js');
+const output = path.join(root, 'public/vendor/twintail/twintail-v5.6.31.embedded.js');
 const partNames = Array.from({ length: 8 }, (_, i) =>
   `part-${String(i + 1).padStart(2, '0')}.txt`
 );
