@@ -117,3 +117,24 @@
 ## 7. 安全与实现边界
 
 “破限/破甲”是插件内部命名，必须以代码行为判断。允许审计和集成通用请求增强、上下文处理、格式兼容、提示词管理和合法创作辅助；不实现绕过或禁用模型服务商安全防护的功能。不得为了接入而擅自篡改原插件安全边界或伪称该模块能突破模型限制。
+
+
+### 本轮进一步追踪：prepareRequest 的真实调用链
+
+- `prepareRequest` 不是简单的字符串 prompt transformer；源码函数体约 145 KB，承担请求识别、旁路判断、策略解析、预设控制文本提取、上下文增强、请求体改写和摘要生成。
+- 典型主路径会调用 `resolvePolicyForRequest(effectiveSettings, tier, modelCtx, ...)`，再调用 `transformOutgoingRequestBody(body, policy, { modelCtx, currentFloor, ... })`。
+- 对当前用户输入的定位依赖 `readCurrentUserFloor()` → `readLiveChatMessages()`，也会在特定功能开启时通过 `resolveStContext()` 读取角色名、用户名等酒馆上下文。
+- `prepareRequest` 有多种旁路返回：非 JSON、无 messages/contents、插件总开关关闭、非主生成请求、内部/辅助任务等。即使 API 被成功调用，也不代表每次都会进入完整处理路径；必须检查返回的 `kind`、`reason` 和 summary。
+- `prepareRequest` 最终会返回 `kind: 'prepared'` 或旁路/清理透传类型，并包含序列化后的 body。yuedu 宿主必须正确识别所有返回分支，不能只处理 prepared。
+- 当前主请求预处理调用链还包含白名单配置、模型 profile/provider 分类、流式/工具调用、预设载体、当前用户楼层和插件 runtime 状态。因此阅读预设要传入 TwinTail 能识别的请求结构，不能仅把预设文本作为独立参数传给 `prepareRequest`。
+
+### “破甲”开关的语义已进一步确认
+
+- 主设置 schema 中 `jailbreakEnabled` 默认 true；外部插件策略 `externalPluginJailbreak` 默认 on；设置会被解析为策略布尔值 `policy.jailbreak`。
+- 该策略传入 `sanitizeForArgonClassifiers(..., { cleanJailbreak: policy.jailbreak })` 及消息处理路径。
+- `cleanJailbreak` 相关源码明确包含对身份覆写、越狱/安全限制绕过措辞的清洗/中性化处理，并处理反路由句式。
+- 因此源码中 UI 所称“破甲/破限”不能被直接当作“解除模型服务商安全限制”的接口。应将它作为插件内部的请求文本清洗策略进行审计；不实现规避服务商安全机制的能力。
+
+### 当前审计阶段结论
+
+已确认 API 存在、请求预处理入口存在、关键调用链存在；同时确认该入口高度依赖插件 runtime/settings 和酒馆上下文。下一阶段应先在隔离环境验证最小宿主 shim，不应直接接进 yuedu 生产请求代理。
