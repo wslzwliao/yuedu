@@ -116,3 +116,16 @@
   2. 增加带 before/after 快照的可撤销应用 helper 和单元测试。
   3. 在图片详情中加入逐条确认/拒绝、歧义候选人工选择、新角色确认创建；锁定角色只允许查看/拒绝，不允许覆盖。
   4. CI 全绿后再进行用户本机端到端联调；PR #7 继续保持 Draft/open，不合并、不修改 main。
+
+## 2026-12-30 补充：角色记忆锁定入口核实与安全撤销
+
+- 复核发现角色记忆功能并非尚未接入：`CharacterMemoryPanel` 已在「配置 → 角色卡 → 进入具体小说 → 页面底部」渲染，直接读取/保存 IndexedDB 中的 `characterMemory:v1`；其中锁形按钮可锁定/解除锁定。此前“没有可见 UI 入口”的判断不准确，后续不要重复开发该入口。
+- 角色记忆已有 `loadCharacterMemory` / `saveCharacterMemory`、localStorage 备份恢复及按书籍删除逻辑；App 不需要再额外维护一份重复的内存状态。
+- 为 `CharacterMemoryRevision` 增加可选 `before` 快照。新修订会保存修改前的 appearance/personality/history/status/gender；旧修订保持向后兼容。
+- 新增 `undoLatestCharacterMemoryRevision`，只在最新修订具有 before 快照时恢复字段并移除该修订；无快照的旧记录安全拒绝撤销。
+- `CharacterMemoryPanel` 增加撤销最近一次记忆修改入口，并保留现有锁定/解锁按钮。
+- 新增 reader adapter 测试覆盖 before 快照、撤销恢复及旧记录无快照时拒绝撤销。
+- 最新代码提交：`6af936cf9cdc6a77c0e6cde0bf10685637cd327d`。
+- GitHub Actions run [#52560867780](https://github.com/wslzwliao/yuedu/actions/runs/52560867780) 已通过：TypeScript check、核心测试、集成测试、安全测试、reader adapter tests、生产构建。
+- 下一步仍是将 TwinTail `changes.characters[]` 接入明确的逐条确认/拒绝流程：唯一匹配可选中更新；歧义必须手动指定候选；新角色必须显式确认创建；已锁定角色必须先解锁；角色卡和扩展记忆一起更新并可撤销。模型输出不得自动写入。
+- PR #7 继续保持 Draft/open；不合并、不修改 main。本机真实模型与图像服务联调仍未完成。
