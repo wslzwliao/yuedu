@@ -343,6 +343,7 @@ class ImageQueueManager {
     });
     extractionRunId = runStart.record.id;
     saveRunHistory(runStart.history);
+    let twinTailStoryboardEnabled = false;
 
     try {
       // Respect configured context window (capped so surrounding paragraphs do not drown out rawSelection)
@@ -404,7 +405,6 @@ class ImageQueueManager {
       let rawOutput = '';
       let parsed = parseLlmPromptOutput('', stripTags);
       let firstErrMessage = '';
-      let twinTailStoryboardEnabled = false;
 
       if (localAiEnabled && localAiSettings) {
         const localPresetMessages = preset
@@ -671,6 +671,12 @@ class ImageQueueManager {
 
       // Only TwinTail BaiBai-Image requests may fan out into multiple image jobs.
       const storyboard = twinTailStoryboardEnabled ? parseTwinTailStoryboardOutput(rawOutput, promptMode === 'natural') : null;
+      if (twinTailStoryboardEnabled && !storyboard) {
+        throw new Error('双马尾分镜输出无法解析，请检查模型是否完整返回 images/pages JSON；本次不会降级为单张图片。');
+      }
+      if (storyboard && storyboard.frames.length > 4) {
+        throw new Error(`双马尾分镜一次最多生成 4 帧，模型返回了 ${storyboard.frames.length} 帧；请缩短正文范围后重试。`);
+      }
       if (storyboard && storyboard.frames.length > 0) {
         const batchId = `storyboard-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
         const frameTasks: QueueTask[] = storyboard.frames.map((frame, frameIndex) => {
@@ -694,6 +700,8 @@ class ImageQueueManager {
             id: `job-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}-${frameIndex}`,
             status: 'queued',
             paragraphIndex,
+            endpointId: endpoint.id,
+            endpointName: endpoint.name,
             characterIds: finalCharIds,
             prefixPrompt: scheme.prefixPrompt.trim(),
             bodyPrompt: frameBody,
@@ -787,6 +795,13 @@ class ImageQueueManager {
       this.pump();
     } catch (err) {
       const reason = err instanceof Error ? err.message : '提炼提示词失败';
+      if (twinTailStoryboardEnabled) {
+        task.status = 'error';
+        task.error = reason;
+        if (extractionRunId) saveRunHistory(finishRunRecord(loadRunHistory(), extractionRunId, { status: 'error', error: reason, attempts: 1 }));
+        this.emit();
+        return;
+      }
       const fallbackText = (input.selectedText || task.rawSelection || '').trim();
       if (fallbackText && scheme && endpoint) {
         const latestCharacters = this.charactersProvider();
