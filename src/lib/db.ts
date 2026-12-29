@@ -10,7 +10,7 @@ import {
   SAMPLE_BOOKS,
   SAMPLE_CHAPTERS,
 } from '../defaults';
-import type { CharacterMemoryStore } from './characterMemory';
+import { normalizeCharacterMemoryStore, type CharacterMemoryStore } from './characterMemory';
 import type {
   Book,
   BookAsset,
@@ -482,12 +482,45 @@ export async function hasChapterGeneratedImage(bookId: string, chapterId: string
 export async function saveTwinTailCharacterTransaction(
   characters: CharacterCard[],
   memory: CharacterMemoryStore,
-  illustrations: Illustration[]
+  illustrations: Illustration[],
+  expected: {
+    characters: CharacterCard[];
+    memory: CharacterMemoryStore;
+    characterIds: string[];
+    bookId: string;
+  }
 ): Promise<void> {
   const db = await getDb();
   const tx = db.transaction(['kv', 'illustrations'], 'readwrite');
-  await tx.objectStore('kv').put(characters, 'characters');
-  await tx.objectStore('kv').put(memory, CHARACTER_MEMORY_KEY);
+  const kv = tx.objectStore('kv');
+  const [storedCharacters, storedMemory] = await Promise.all([
+    kv.get('characters'),
+    kv.get(CHARACTER_MEMORY_KEY),
+  ]);
+  const currentCharacters = Array.isArray(storedCharacters) ? storedCharacters as CharacterCard[] : [];
+  const currentMemory = normalizeCharacterMemoryStore(storedMemory);
+  const expectedMemory = normalizeCharacterMemoryStore(expected.memory);
+  for (const characterId of expected.characterIds) {
+    const currentCharacter = currentCharacters.find((character) => character.id === characterId);
+    const expectedCharacter = expected.characters.find((character) => character.id === characterId);
+    const currentRecord = currentMemory.records.find((record) =>
+      record.bookId === expected.bookId && record.characterId === characterId
+    );
+    const expectedRecord = expectedMemory.records.find((record) =>
+      record.bookId === expected.bookId && record.characterId === characterId
+    );
+    if (JSON.stringify(currentCharacter ?? null) !== JSON.stringify(expectedCharacter ?? null) ||
+        JSON.stringify(currentRecord ?? null) !== JSON.stringify(expectedRecord ?? null)) {
+      tx.abort();
+      throw new Error('角色资料或连续性记忆已在其他操作中变化，请刷新后重新审核；本次没有写入。');
+    }
+    if (currentRecord?.locked) {
+      tx.abort();
+      throw new Error(`角色“${currentRecord.name}”的连续性记忆已锁定，请先解锁；本次没有写入。`);
+    }
+  }
+  await kv.put(characters, 'characters');
+  await kv.put(memory, CHARACTER_MEMORY_KEY);
   for (const illustration of illustrations) await tx.objectStore('illustrations').put(illustration);
   await tx.done;
   writeLocalBackup(CHARACTER_MEMORY_KEY, memory);
