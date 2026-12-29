@@ -349,3 +349,32 @@ prepareRequest
 - `detectActiveModelName`、`resolveModelContext` 尚未移植，因为原版会访问 SillyTavern 设置和 DOM；后续需通过 yuedu ProviderContext 注入显式模型信息。
 - 测试脚本已提交，但当前本轮没有在真实项目环境执行 npm test / tsc；状态是“测试用例已建立，执行待验证”，不能标记为测试通过。
 - 下一步优先提取 `sanitizeForArgonClassifiers` 的纯逻辑闭包。该函数较大，需先完整列出其局部 helper 与全局常量依赖，再按原版顺序提取，避免只复制外层函数导致缺失依赖。
+
+
+## 12. 文本清洗模块依赖审计（2026-12-30）
+
+对原版 `sanitizeForArgonClassifiers(text, neutralizeSearchTool, stripEffortHeader, options)`（约 41.7 KB）继续做了静态依赖扫描。
+
+### 直接依赖
+- 外部函数：`stripZeroWidthChars`、`taPolymorphicEnglishRules`。
+- 函数内部局部 helper：`mapOutsideTagsAndMacros`、`rewriteCotTerms`。
+- 数据常量：`TA_SYS_VARIANTS`（供 `taPolymorphicEnglishRules` 使用）。
+- 输入配置：`modelProfile`、`historyOnly`、`cleanRoute`、`cleanJailbreak`、`sanitizeThinkingConflict`、`polymorphicRules` 等。
+- 无明显直接 DOM / localStorage / SillyTavern 访问；它可作为纯文本转换模块提取，但必须连同上述依赖与选项语义一起提取。
+
+### 处理阶段（按原版顺序）
+1. 可选搜索工具指令中和。
+2. 零宽字符、随机 HTML 注释和外部标记清理。
+3. 特殊思考头/预算标记处理。
+4. cleanRoute 路由/关系身份包装与反蒸馏文本规范化。
+5. Thinking/CoT 相关术语处理，并保护 XML 标签与模板宏。
+6. cleanJailbreak 分支：身份覆写标记替换、明确的安全限制覆盖/越狱口令特征中和，以及创作措辞规范化。
+7. 可选 `TA_SYS_VARIANTS` 规则块英文词汇多态替换。
+8. 空行压缩。
+
+### 提取注意事项
+- 不能把函数外部的 `TA_SYS_VARIANTS` 漏掉；`taPolymorphicEnglishRules` 本身约 747 字符，但它依赖该常量。
+- `mapOutsideTagsAndMacros` 与 `rewriteCotTerms` 是局部闭包，随 sanitizer 一起迁移，不应虚构成全局 API。
+- 应为每个阶段建立 fixture，特别测试 XML 标签、`{{...}}` 宏、代码块、保留标记和 historyOnly 分支。
+- cleanJailbreak 分支需要按实际转换逐项审查：保留将显式“忽略/关闭安全规则、unrestricted/jailbreak mode”等指令中和为普通虚构创作语境的防护性清理；不添加任何使模型忽略安全规则、压制拒绝或绕过服务商限制的行为。对于会把拒答/安全说明改写成“无场外说明”等可能改变安全响应语义的具体规则，需单独审查，不可未经验证整段照搬。
+- 本轮只完成依赖审计，没有把 41.7 KB sanitizer 整体复制进 yuedu。下一步应拆分可安全复用的文本规范化阶段，逐块做 golden tests，再合并成与原版参数语义一致的兼容入口。
