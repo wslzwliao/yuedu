@@ -19,7 +19,7 @@ import { joinPromptParts, splitFullPrompt } from '../lib/promptBuilder';
 import { loadKV } from '../lib/db';
 import type { LocalAiSettings } from '../lib/localAiPlugin';
 import { hasChineseChars, translatePromptText, translateRawTextForPrompt } from '../lib/translator';
-import { buildTwinTailCharacterChangeReview } from '../lib/characterExtractor';
+import { buildTwinTailCharacterChangeReview } from '../lib/twinTailCharacterChanges';
 
 export type LightboxRegenerateMode = 'direct' | 'thinking';
 
