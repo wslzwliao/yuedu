@@ -669,8 +669,19 @@ class ImageQueueManager {
         const batchId = `storyboard-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
         const frameTasks: QueueTask[] = storyboard.frames.map((frame, frameIndex) => {
           const cleanedFramePositive = applyOutputReplaceRules(frame.positive, replaceRules, book.id);
-          const cleanedFrameNegative = applyOutputReplaceRules(frame.negative, replaceRules, book.id);
-          const frameDims = resolveDimensions(scheme);
+          const frameParsed = parseLlmPromptOutput(JSON.stringify(frame.raw), stripTags, promptMode === 'natural');
+          const rawFrameNegative = frame.negative || frameParsed.negative;
+          const cleanedFrameNegative = applyOutputReplaceRules(rawFrameNegative, replaceRules, book.id);
+          const cleanedFrameCaptions = frameParsed.charCaptions
+            ?.map((slot) => ({
+              ...slot,
+              caption: applyOutputReplaceRules(slot.caption, replaceRules, book.id),
+              ...(slot.negative
+                ? { negative: applyOutputReplaceRules(slot.negative, replaceRules, book.id) }
+                : {}),
+            }))
+            .filter((slot) => slot.caption.trim().length > 0);
+          const frameDims = resolveDimensions(scheme, frameParsed.aspect);
           const frameBody = cleanedFramePositive.trim();
           return {
             ...task,
@@ -683,6 +694,7 @@ class ImageQueueManager {
             suffixPrompt: scheme.suffixPrompt.trim(),
             positivePrompt: combineFullPrompt(frameBody, scheme),
             negativePrompt: [scheme.negativePrompt, cleanedFrameNegative].map((s) => s.trim()).filter(Boolean).join(', '),
+            charCaptions: cleanedFrameCaptions && cleanedFrameCaptions.length > 0 ? cleanedFrameCaptions : undefined,
             schemeName: scheme.name,
             model: scheme.model,
             sampler: scheme.sampler,
