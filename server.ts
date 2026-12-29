@@ -1107,6 +1107,7 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       jsonMode = false,
       twinTailToolTransportEnabled = false,
       twinTailStoryboardRequest = false,
+      twinTailPreparedBody,
     } = req.body ?? {};
 
     if (typeof baseUrl !== 'string' || !baseUrl.trim()) {
@@ -1374,16 +1375,31 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
       });
       endpoint = providerRequest.endpoint;
       logTarget = safeTargetUrl(endpoint);
-      const hostPreparedRequest = prepareProviderRequestBody(providerRequest.body, {
+      const suppliedPreparedBody = twinTailPreparedBody && typeof twinTailPreparedBody === 'object'
+        && !Array.isArray(twinTailPreparedBody)
+        ? twinTailPreparedBody as Record<string, unknown>
+        : null;
+      const outgoingProviderBody: Record<string, unknown> = suppliedPreparedBody
+        ? { ...suppliedPreparedBody }
+        : providerRequest.body;
+      // If the upstream response is empty/truncated, retain TwinTail's prepared
+      // instructions but raise only the protocol's token budget for this retry.
+      if (suppliedPreparedBody && attempt > 0) {
+        if (typeof outgoingProviderBody.max_tokens === 'number') outgoingProviderBody.max_tokens = attemptMaxTokens;
+        if (typeof outgoingProviderBody.max_output_tokens === 'number') outgoingProviderBody.max_output_tokens = attemptMaxTokens;
+        if (outgoingProviderBody.generationConfig && typeof outgoingProviderBody.generationConfig === 'object') {
+          const generationConfig = outgoingProviderBody.generationConfig as Record<string, unknown>;
+          if (typeof generationConfig.maxOutputTokens === 'number') generationConfig.maxOutputTokens = attemptMaxTokens;
+        }
+      }
+      const hostPreparedRequest = prepareProviderRequestBody(outgoingProviderBody, {
         protocol: providerProtocol,
         model: logModel,
         targetUrl: endpoint,
         attempt,
         taskKind: preparedRequest.taskKind,
-        stream: providerRequest.body.stream === true,
+        stream: outgoingProviderBody.stream === true,
         caller: 'yuedu-reader-proxy',
-        // Do not fabricate SillyTavern's live-chat floor. The reader context is
-        // supplied explicitly once the yuedu UI/session contract is connected.
       });
       const upstream = await safeFetch(
         endpoint,
