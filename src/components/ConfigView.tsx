@@ -2657,6 +2657,7 @@ export function ConfigView(props: ConfigViewProps) {
               <li>不要求安装或修改第三方脚本；普通 JSON 输出仍然可用，工具传输是可选项。</li>
               <li>分镜 changes.characters[] 会保留在图片详情中，必须经过逐条审核确认后才会写入角色卡和连续性记忆。</li>
               <li>生图由 yuedu 配置的图像端点执行；不会自动读取或运行酒馆中的 ComfyUI 工作流。</li>
+              <li>每帧的 char_captions 与 center 坐标需要 NovelAI 兼容端点和 NAI 4/4.5/5 模型；不支持的端点会明确报错，不会静默丢弃角色槽位。Latent 服务请使用其 NovelAI 兼容格式。</li>
             </ul>
           </section>
         </div>
