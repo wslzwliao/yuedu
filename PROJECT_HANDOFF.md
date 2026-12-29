@@ -23,7 +23,7 @@
 - 多帧拆分为独立队列任务；保存 storyboard batch/frame 编号和原始 changes。
 - 最近运行链路检查修复：分镜任务明确继承当前选定的生图 endpointId/endpointName；TwinTail 首次响应无效时不会再调用通用单图提示词兜底；TwinTail 专属系统指令不再混入通用角色自动同步模板，避免改变插件输出协议；超过 4 帧的响应会明确报错并拒绝入队。
 - `hydrateDatabase()` 新增 `builtInPresetsV5Seeded` 迁移：为已有用户数据库增量安装 TwinTail 预设，不覆盖用户预设、不改变当前启用预设。
-- 「配置 → 双马尾接入」新增一键启用 TwinTail 预设入口，并说明无需安装酒馆脚本。
+- 「配置 → 双马尾接入」新增一键启用 TwinTail 预设入口，并同步提示词预设编辑器当前选择；无需安装酒馆脚本。
 - 生图端点增加原生角色槽位能力校验：只有 NovelAI 兼容格式 + NAI 4/4.5/5 才允许传递 `char_captions[]`；不兼容的 simple / OpenAI Images / Latent async 格式或旧模型会明确报错，避免静默丢失角色槽位。Latent 服务可切换其 NovelAI 兼容格式。
 - 修复任务分类优先级：TwinTail 专用角色规划 prompt 同时包含「角色档案」与插图意图，旧分类器会误判为角色提取，导致服务端请求 hook 不注入适配指令；现已让明确的插图/分镜意图优先分类，并新增回归测试。
 - TwinTail 每帧 `aspect` 强制优先于用户画风方案固定比例；帧级 `negative_prompt`、`char_captions[]`、`center`、`width/height` 均沿独立 QueueTask 传递；生成结果保存到 IndexedDB recipe 和图库，并保留 batch/frame/changes 元数据。
@@ -54,7 +54,7 @@
 ## 当前 Git 状态
 - 仓库：`wslzwliao/yuedu`
 - 工作分支：`feature/twintail-reader-adapter`
-- 工作分支：<https://github.com/wslzwliao/yuedu/tree/feature/twintail-reader-adapter>（最新代码提交：`a93bbdbec37facba7b49f1cc79c13ead8bece089`；等待四家 provider tool response fixture CI）
+- 工作分支：<https://github.com/wslzwliao/yuedu/tree/feature/twintail-reader-adapter>（最新代码提交：`b829539d1110b2f00fc30b1a8646b03146449316`；等待 UI 选择状态同步 CI）
 - PR #7：<https://github.com/wslzwliao/yuedu/pull/7>，保持 Draft/open；未合并。
 - PR base 曾落后 main；同步前需重新比较并谨慎处理 diverged 状态。未经用户明确授权，不合并 PR、不修改 main。
 - 角色事务、并发锁定/编辑保护及锁定状态加载 UI CI：<https://github.com/wslzwliao/yuedu/actions/runs/52564707277>（success；TypeScript、Reader adapter tests、生产构建通过）。删除最后撤销入口的确认保护 CI：<https://github.com/wslzwliao/yuedu/actions/runs/52564982015>（success）。TwinTail 绕过通用自动角色同步的 CI：<https://github.com/wslzwliao/yuedu/actions/runs/52565084629>（success）。分镜端点继承、1–4 帧校验、无效 JSON 不降级及 reader adapter 测试的最新 CI：<https://github.com/wslzwliao/yuedu/actions/runs/52565902459>（success；TypeScript、核心/集成/安全测试、Reader adapter tests、生产构建全部通过）。
