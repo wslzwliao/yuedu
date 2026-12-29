@@ -159,6 +159,8 @@ export interface OpenAiConfig {
   customStripTags?: string;
   reasoningEffort?: ReasoningEffort;
   jsonMode?: boolean;
+  /** Use submit_story_output only for detected TwinTail BaiBai-Image requests. */
+  twinTailToolTransportEnabled?: boolean;
 }
 
 export interface PromptBlock {
