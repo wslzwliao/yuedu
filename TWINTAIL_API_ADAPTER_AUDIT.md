@@ -258,3 +258,11 @@ TwinTail userscript runtime 在浏览器中运行，不能由 Node `server.ts` �
 仅消费合法 `kind: 'prepared'` 返回体。旁路/跳过/异常继续使用服务端原始构造 body。BaiBai tool transport 暂时不走客户端预处理，后续需统一其工具 schema 和 prepared body 生成路径。
 
 当前尚无 CI 与真实模型联调结果；不能视为完整插件接入。
+
+
+### Browser bootstrap and proxy handoff
+
+- The app installs the embedded Host Adapter before loading the generated classic script from `/vendor/twintail/twintail-v5.6.31.embedded.js`; startup continues if this optional asset fails.
+- The cloud prompt path now invokes TwinTail in the browser before POSTing to the local proxy. The client uses the same `buildProviderRequest` protocol builder, calls original `prepareRequest`, and sends a valid prepared body to the proxy. The server continues to own endpoint validation, auth headers, network transport and response parsing.
+- Client-side request messages run through the same yuedu reader hook used by the server. Current chat-shaped records are scoped to the synchronous call and restored afterwards.
+- BaiBai tool-transport requests currently skip client prepared-body injection and retain the previous server-side tool transport flow. No CI or local test execution has yet been confirmed.
