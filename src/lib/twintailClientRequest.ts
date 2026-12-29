@@ -92,7 +92,7 @@ export function reportTwinTailRequestSkipped(input: {
  */
 export function prepareTwinTailClientBody(
   input: TwinTailClientRequestInput,
-): { endpoint: string; body?: Record<string, unknown>; result?: Record<string, unknown> } {
+): { endpoint: string; body?: Record<string, unknown>; result?: Record<string, unknown>; requestId: string } {
   const storyboardToolTransport = input.twinTailToolTransport === true &&
     isTwinTailBaiBaiImageRequest(input.messages as unknown as PipelineMessage[]);
   const sourceMessages = storyboardToolTransport
@@ -155,14 +155,14 @@ export function prepareTwinTailClientBody(
   };
   if (!host) {
     diagnostic('host-unavailable', 'TwinTail embedded host 未安装');
-    return { endpoint: provider.endpoint };
+    return { endpoint: provider.endpoint, requestId };
   }
   let api: ReturnType<typeof getTwinTailApi>;
   try {
     api = getTwinTailApi();
   } catch {
     diagnostic('api-unavailable', 'TwinTail API 未初始化');
-    return { endpoint: provider.endpoint };
+    return { endpoint: provider.endpoint, requestId };
   }
 
   const previous = host.getChatMessages;
@@ -227,7 +227,7 @@ export function prepareTwinTailClientBody(
           ...(summaryInfo ? { summary: summaryInfo, tier: summaryInfo.tier, outputMode: summaryInfo.outputMode } : {}),
         },
       );
-      return { endpoint: provider.endpoint, result };
+      return { endpoint: provider.endpoint, result, requestId };
     }
     try {
       const parsed = JSON.parse(result.body);
@@ -357,7 +357,7 @@ export function prepareTwinTailClientBody(
           anthropicNormalized,
           summary: summaryInfo,
         });
-        return { endpoint: provider.endpoint, body, result };
+        return { endpoint: provider.endpoint, body, result, requestId };
       }
     } catch (error) {
       diagnostic('invalid-prepared-body', error instanceof Error ? error.message : String(error), {
@@ -366,13 +366,13 @@ export function prepareTwinTailClientBody(
       });
       console.warn('[twintail-client] TwinTail returned invalid request JSON; using server-built body', error);
     }
-    return { endpoint: provider.endpoint, result };
+    return { endpoint: provider.endpoint, result, requestId };
   } catch (error) {
     diagnostic('prepare-error', error instanceof Error ? error.message : 'unknown-error', {
       stack: error instanceof Error ? error.stack : undefined,
     });
     console.warn('[twintail-client] TwinTail prepareRequest failed; using server-built body', error);
-    return { endpoint: provider.endpoint };
+    return { endpoint: provider.endpoint, requestId };
   } finally {
     host.getChatMessages = previous;
     currentChatMessages = [];
