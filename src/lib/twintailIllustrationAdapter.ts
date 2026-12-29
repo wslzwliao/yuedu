@@ -122,10 +122,10 @@ export function parseTwinTailStoryboardOutput(raw: string): TwinTailStoryboardRe
   let text = raw.trim();
   if (!text) return null;
 
-  const thinkingMatch = text.match(/<thinking>([\\s\\S]*?)<\\/thinking>/i);
+  const thinkingMatch = text.match(/<thinking>([\s\S]*?)<\\/thinking>/i);
   const thinking = thinkingMatch?.[1]?.trim() || undefined;
-  text = text.replace(/<thinking>[\\s\\S]*?<\\/thinking>/gi, '').trim();
-  const fenceMatch = text.match(/```(?:json)?\\s*([\\s\\S]*?)\\s*```/i);
+  text = text.replace(/<thinking>[\s\S]*?<\\/thinking>/gi, '').trim();
+  const fenceMatch = text.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
   if (fenceMatch) text = fenceMatch[1].trim();
 
   const start = text.indexOf('{');
