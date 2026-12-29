@@ -593,6 +593,7 @@ prepareRequest
 - 当前仍没有 CI 运行记录；容器网络无法解析 GitHub，无法在此环境 clone 仓库并执行 npm。不得宣称 lint、syntax check 或测试通过。
 
 
+
 ## 11. embedded runtime 与请求接入现状复核（2026-12-30 02:40）
 
 本轮重新检查了开发分支当前实际内容，纠正上一轮对“原版运行时代码尚未放入分支”的判断：**原版代码分块已经提交在仓库中**，不是缺失。
@@ -606,15 +607,24 @@ prepareRequest
 - embedded 初始化分支当前加载原版设置、文本库和请求历史，再调用原版 `exposeApi()`；普通 userscript `init()` 路径保留。
 - embedded host 分支已接入自定义 storage、聊天消息 provider、可选 context；并对酒馆 backend/Script.data 同步作了跳过处理。
 
-### 11.2 当前真正的阻塞点
+### 11.2 浏览器启动链已经存在，模型请求链尚未接通
 
-运行时源码和构建脚本已在仓库，但**浏览器启动链与实际模型请求链仍未接通**：
+本轮检查 `src/main.tsx`，确认此前遗漏了已有的 bootstrap：
 
-1. `src/lib/twintailEmbeddedHost.ts` 只有宿主安装/API 读取接口；目前没有发现应用入口在加载 vendor script 前调用 `installTwinTailEmbeddedHost()`。
-2. `public/vendor/twintail/twintail-v5.6.31.embedded.js` 是构建时生成的文件；目前没有发现 React 应用入口动态加载该脚本的代码。
-3. `src/lib/twintailClientRequest.ts` 已提供浏览器侧请求准备函数：构造 provider body、临时提供当前聊天记录、调用原版 `prepareRequest()` 并解析 prepared body；但当前未发现 `ReaderView` 或其他实际请求入口调用它。
-4. `src/lib/twintailProviderHook.ts` 依赖浏览器全局 `window`，不能直接作为 Node server hook 使用；服务端 `server.ts` 目前没有注册该 TwinTail handler。应采用“浏览器调用原版核心 → 把处理后的 body 交给 yuedu 服务端代理发送”的明确链路，避免在 Node 中假造 window 或重复安装 fetch 拦截。
-5. `twintailClientRequest.ts` 当前只在 prepared 返回时提供 body；旁路/跳过返回 endpoint 和 result，调用方必须继续使用 server 原始构造的 body，不能把 undefined 当成请求体。
+1. 应用入口已在 React 渲染前调用 `installTwinTailEmbeddedHost()`。
+2. 宿主 storage 使用 `yuedu:twintail:` 前缀隔离 TwinTail 的 localStorage key。
+3. 随后动态加载 `/vendor/twintail/twintail-v5.6.31.embedded.js`，等待原版 IIFE 的下一轮任务执行，再检查 `window.__twintailPlugin__.prepareRequest` 是否出现。
+4. vendor 运行时加载失败不会阻止 yuedu 阅读，当前以 console warning 降级。
+
+所以**浏览器启动接线已经写入，但尚未由成功的 CI 或本地运行证明**。
+
+剩余的核心缺口是实际模型请求调用：
+
+- `src/lib/twintailClientRequest.ts` 已提供 `prepareTwinTailClientBody()`：构造 provider body、临时提供当前聊天记录、调用原版 `prepareRequest()` 并解析 prepared body。
+- `src/main.tsx` 目前只引用该模块的 `getCurrentTwinTailChatMessages()` 作为宿主回调，没有引用 `prepareTwinTailClientBody()`。
+- `src/components/ReaderView.tsx` 未发现对 `prepareTwinTailClientBody()` 的调用。
+- `src/lib/twintailProviderHook.ts` 依赖浏览器全局 `window`，不能直接作为 Node server hook 使用；服务端 `server.ts` 当前也没有注册 TwinTail handler。
+- 因此目前不能确认任何真实阅读请求经过原版 TwinTail。下一步应定位 yuedu 实际发起模型文本生成的 UI/服务入口，再把 prepared body 交给现有服务端代理发送；不要在 Node 中假造 window 或重复安装 fetch 拦截。
 
 ### 11.3 自动化验证状态
 
@@ -624,10 +634,10 @@ prepareRequest
 
 ### 11.4 下一步实施顺序
 
-1. 修复/查明 CI 的 Node setup 失败原因，重新跑 assemble、语法检查、lint 和 fixture。
-2. 在 React 应用启动入口建立 bootstrap：先安装 yuedu storage/chat host，再加载生成的 classic script，等待 `window.__twintailPlugin__` 可用；提供失败状态与 dispose 清理。
-3. 将实际阅读生成请求入口改为调用 `prepareTwinTailClientBody()`，把 prepared body 连同 endpoint 交给现有服务端代理；旁路分支继续沿用原始 body。必须确认阅读预设、章节正文和必要上下文实际进入原版 `prepareRequest()`。
+1. 查明 CI 的 Node setup 失败原因，重新跑 assemble、语法检查、lint 和 fixture。
+2. 定位 yuedu 实际文本生成请求入口（当前 ReaderView 主要是阅读/插图 UI），确认阅读预设、章节正文、上下文和模型参数如何组成请求。
+3. 将该入口改为调用 `prepareTwinTailClientBody()`，把 prepared body 连同 endpoint 交给现有服务端代理；旁路/跳过分支继续沿用原始 body。必须确认阅读预设、章节正文和必要上下文实际进入原版 `prepareRequest()`。
 4. 对照 OpenAI Chat Completions、Responses、Anthropic、Gemini 的 provider body，逐一验证原版返回契约；不支持的原生协议应显式旁路，不可错误地把一个协议的 body 发到另一个 endpoint。
 5. 完成浏览器端到服务端的真实联调后，再把完整设置/快捷预设 UI 接到 yuedu 设置界面。
 
-**边界声明：** 当前已有的是原版源码分块、embedded 启动分支、构建器和桥接函数；尚未证明浏览器加载成功、原版 API 在应用中可用、真实阅读请求经过 TwinTail，或模型请求已由 TwinTail 改写。
+**边界声明：** 当前已有的是原版源码分块、embedded 启动分支、构建器、浏览器 bootstrap 和桥接函数；尚未证明本地浏览器加载成功、真实阅读请求经过 TwinTail，或模型请求已由 TwinTail 改写。
