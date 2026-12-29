@@ -553,6 +553,7 @@ class ImageQueueManager {
                 maxTokens: Math.max(cloudConfig.maxTokens || 1600, tokens),
                 reasoningEffort: cloudConfig.reasoningEffort || '',
                 jsonMode: allowJsonMode && Boolean(cloudConfig.jsonMode),
+                twinTailToolTransportEnabled: twinTailStoryboardEnabled && cloudConfig.twinTailToolTransportEnabled === true,
               }),
             });
             const data = (await res.json()) as { content?: string; error?: string };
