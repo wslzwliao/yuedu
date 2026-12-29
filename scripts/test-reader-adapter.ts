@@ -257,6 +257,28 @@ if (transactionApplied.ok) {
     assert.equal(transactionUndone.memoryStore.records.length, 0);
   }
 }
+
+const conflictingUndoApply = applyTwinTailCharacterChanges({
+  items: transactionItems,
+  selections: [{ itemIndex: 0, confirmed: true }],
+  existingCharacters: transactionCards,
+  memoryStore: EMPTY_CHARACTER_MEMORY,
+  bookId: 'tx-book',
+  illustrationId: 'tx-illustration',
+});
+assert.equal(conflictingUndoApply.ok, true);
+if (conflictingUndoApply.ok) {
+  const externallyEdited = conflictingUndoApply.characters.map((character) =>
+    character.id === 'tx-lina' ? { ...character, note: 'manual edit after apply' } : character
+  );
+  const blockedUndo = undoTwinTailCharacterChanges({
+    token: conflictingUndoApply.undoToken,
+    characters: externallyEdited,
+    memoryStore: conflictingUndoApply.memoryStore,
+  });
+  assert.equal(blockedUndo.ok, false);
+  if (!blockedUndo.ok) assert.match(blockedUndo.error, /又被修改/);
+}
 const missingAmbiguousChoice = applyTwinTailCharacterChanges({
   items: transactionItems,
   selections: [{ itemIndex: 1, confirmed: true }],
@@ -284,6 +306,23 @@ const foreignTarget = applyTwinTailCharacterChanges({
   illustrationId: 'tx-illustration',
 });
 assert.equal(foreignTarget.ok, false);
+
+const forgedCrossBookItem = [{
+  ...transactionItems[0],
+  matchStatus: 'matched' as const,
+  matchedExistingId: 'tx-foreign',
+  matchCandidates: [{ id: 'tx-foreign', name: 'Foreign' }],
+}];
+const crossBookApply = applyTwinTailCharacterChanges({
+  items: forgedCrossBookItem,
+  selections: [{ itemIndex: 0, confirmed: true }],
+  existingCharacters: transactionCards,
+  memoryStore: EMPTY_CHARACTER_MEMORY,
+  bookId: 'tx-book',
+  illustrationId: 'tx-illustration',
+});
+assert.equal(crossBookApply.ok, false);
+if (!crossBookApply.ok) assert.match(crossBookApply.error, /不属于当前小说/);
 const lockedTransactionMemory = {
   version: 1 as const,
   records: [{
