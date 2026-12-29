@@ -24,7 +24,7 @@ Object.defineProperty(globalThis, 'window', {
 const restoreHost = installTwinTailEmbeddedHost(host);
 let seenRaw = '';
 let seenUrl = '';
-let seenMeta: Record<string, unknown> | null = null;
+let seenMeta: Record<string, unknown> = {};
 let lastResult: Record<string, unknown> | null = null;
 (window as unknown as { __twintailPlugin__: unknown }).__twintailPlugin__ = {
   prepareRequest(raw: string, url = '', meta: Record<string, unknown> | null = null) {
@@ -58,7 +58,7 @@ const prepared = prepareProviderRequestBody(input, context);
 assert.equal((prepared.body.messages as Array<{ content: string }>)[0].content, 'prepared');
 assert.equal(seenUrl, context.targetUrl);
 assert.equal(JSON.parse(seenRaw).model, 'test-model');
-assert.equal((seenMeta?.yuedu as Record<string, unknown>).taskKind, 'chapter-generation');
+assert.equal((seenMeta.yuedu as Record<string, unknown>).taskKind, 'chapter-generation');
 
 lastResult = { kind: 'bypass', reason: 'dry-run-request' };
 const bypass = prepareProviderRequestBody(input, context);
