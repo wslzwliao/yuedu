@@ -20,6 +20,7 @@
 - Reader request/response hook 已接入服务端 OpenAI 兼容代理链路。
 - TwinTail BaiBai-Image 请求识别、兼容指令、JSON 解析和可选 function tool transport。
 - 多帧拆分为独立队列任务；保存 storyboard batch/frame 编号和原始 changes。
+- 最近运行链路检查修复：分镜任务明确继承当前选定的生图 endpointId/endpointName，避免多接入点配置时意外回落到第一个启用端点；TwinTail 分镜无效 JSON 不再降级为普通单图提示词；超过 4 帧的响应会明确报错并拒绝入队。
 - 真实预设字段支持：`positive_prompt`、`negative_prompt`、`char_captions[]`、`center`、`aspect`、`nl`；标签模式不把 nl 拼进 tags。
 - 图片详情显示分镜编号、原始 changes，并已接入逐条审核、应用和撤销 UI。
 - 角色审核只做精确 name/alias 匹配；歧义标记 ambiguous，新角色仅为候选；候选限制在全局角色和当前书籍角色，不跨书匹配。
