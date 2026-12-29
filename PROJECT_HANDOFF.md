@@ -13,7 +13,7 @@
 3. **分镜解析与队列** — `twintailIllustrationAdapter.ts` 解析原始结果；`queueManager.ts` 将每帧拆为独立 QueueTask，保存 batch/frame 信息、提示词、角色槽位、比例和原始 changes。
 4. **角色变更审核** — `twinTailCharacterChanges.ts`：专门负责从 changes 构建只读审核候选，按完整名称/别名精确匹配，分类 matched/new/ambiguous。它与常规章节角色提取 `characterExtractor.ts` 分离。
 5. **角色资料与连续性记忆** — `CharacterCard` 保存名称/别名/外貌标签/备注；`characterMemory.ts` + `db.ts` 保存按书籍隔离的 gender/appearance/personality/history/status、锁定状态和修订记录。角色记忆入口在「配置 → 角色卡 → 选择小说 → 页面底部」。
-6. **展示** — `ImageLightbox.tsx` 展示分镜编号、原始 changes 和只读角色变更审核预览；`CharacterMemoryPanel.tsx` 管理连续性记忆锁定、删除和撤销。
+6. **展示与审核** — `ImageLightbox.tsx` 展示分镜编号、原始 changes，并提供逐条角色变更确认/应用/撤销；`CharacterMemoryPanel.tsx` 管理连续性记忆锁定、删除和单条记忆修订撤销。
 7. **角色变更应用事务** — `twinTailCharacterChanges.ts` 现已提供统一审核应用与撤销服务；ImageLightbox 提供逐条确认、歧义候选选择、新角色显式创建、锁定提示和撤销入口；App 协调 IndexedDB 原子持久化。
 
 ## 已完成
@@ -21,7 +21,7 @@
 - TwinTail BaiBai-Image 请求识别、兼容指令、JSON 解析和可选 function tool transport。
 - 多帧拆分为独立队列任务；保存 storyboard batch/frame 编号和原始 changes。
 - 真实预设字段支持：`positive_prompt`、`negative_prompt`、`char_captions[]`、`center`、`aspect`、`nl`；标签模式不把 nl 拼进 tags。
-- 图片详情显示分镜编号、原始 changes 和只读角色审核预览。
+- 图片详情显示分镜编号、原始 changes，并已接入逐条审核、应用和撤销 UI。
 - 角色审核只做精确 name/alias 匹配；歧义标记 ambiguous，新角色仅为候选；候选限制在全局角色和当前书籍角色，不跨书匹配。
 - TwinTail 角色变更统一应用服务已完成：matched 必须逐条确认；ambiguous 必须明确选择候选；new 必须勾选明确新建；再次校验目标属于全局或当前书籍；连续性记忆锁定时拒绝应用。
 - 角色字段映射已统一：CharacterCard 更新别名/外貌标签/备注；CharacterMemory 更新性别/外观/性格/经历/状态。已有角色保留原 canonical name，并把模型给出的不同名称补为别名。
@@ -41,10 +41,10 @@
 ## 当前 Git 状态
 - 仓库：`wslzwliao/yuedu`
 - 工作分支：`feature/twintail-reader-adapter`
-- 当前分支头：`fed4d4c09d3019cab2c0f9b228ffcefcbf7be3c3`
+- 工作分支：<https://github.com/wslzwliao/yuedu/tree/feature/twintail-reader-adapter>（最近一次已验证代码提交：`c2812c1433edc333881637c0e266798eb48a0c11`）
 - PR #7：<https://github.com/wslzwliao/yuedu/pull/7>，保持 Draft/open；未合并。
 - PR base 曾落后 main；同步前需重新比较并谨慎处理 diverged 状态。未经用户明确授权，不合并 PR、不修改 main。
-- 上一轮纯角色事务 + UI 基础版 CI：<https://github.com/wslzwliao/yuedu/actions/runs/52562958285>（success）。本轮补充跨书/撤销冲突测试后的 CI 待检查。
+- 角色事务、审核 UI、跨书隔离和撤销冲突测试 CI：<https://github.com/wslzwliao/yuedu/actions/runs/52563254738>（success；TypeScript、全部测试和生产构建通过）。
 - 用户本机未启动项目；本地真实模型/生图服务联调尚未完成。
 
 ## 重要约束
