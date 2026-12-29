@@ -106,6 +106,8 @@ export interface IllustrationRecipe {
   presetName?: string;
   fallbackReason?: string;
   userWish?: string;
+  /** Original TwinTail storyboard-level character/state changes, retained for traceability. */
+  storyboardChanges?: unknown;
 }
 
 export interface Illustration {
@@ -280,6 +282,8 @@ export interface QueueTask {
   storyboardFrameIndex?: number;
   storyboardFrameCount?: number;
   storyboardFrameLabel?: string;
+  /** Original batch-level changes returned by TwinTail BaiBai-Image. */
+  storyboardChanges?: unknown;
 }
 
 export interface ExportPresetBundle {
