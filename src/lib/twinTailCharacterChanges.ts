@@ -1,4 +1,10 @@
 import type { CharacterCard } from '../types';
+import {
+  normalizeCharacterMemoryStore,
+  upsertCharacterMemory,
+  type CharacterMemoryRecord,
+  type CharacterMemoryStore,
+} from './characterMemory';
 import { isGenericCharacterAlias } from './promptBuilder';
 
 export interface TwinTailCharacterChangeReviewItem {
@@ -15,6 +21,41 @@ export interface TwinTailCharacterChangeReviewItem {
   matchCandidates: Array<{ id: string; name: string }>;
 }
 
+export interface TwinTailCharacterChangeSelection {
+  itemIndex: number;
+  confirmed: boolean;
+  /** Required for ambiguous items; must be one of matchCandidates. */
+  targetCharacterId?: string;
+  /** New characters are created only when this is explicitly true. */
+  createNew?: boolean;
+  /** Caller-generated stable ID, required when createNew is true. */
+  newCharacterId?: string;
+}
+
+export interface TwinTailCharacterChangeUndoEntry {
+  characterId: string;
+  beforeCharacter?: CharacterCard;
+  afterCharacter: CharacterCard;
+  beforeMemory?: CharacterMemoryRecord;
+  afterMemory: CharacterMemoryRecord;
+}
+
+export interface TwinTailCharacterChangeUndoToken {
+  version: 1;
+  bookId: string;
+  illustrationId: string;
+  createdAt: number;
+  entries: TwinTailCharacterChangeUndoEntry[];
+}
+
+export type TwinTailCharacterChangeApplyResult =
+  | { ok: true; characters: CharacterCard[]; memoryStore: CharacterMemoryStore; undoToken: TwinTailCharacterChangeUndoToken; appliedCount: number }
+  | { ok: false; error: string; characters: CharacterCard[]; memoryStore: CharacterMemoryStore };
+
+const clean = (value: unknown, max = 4000) =>
+  typeof value === 'string' ? value.trim().slice(0, max) : '';
+const normalize = (value: string) => value.trim().toLocaleLowerCase();
+
 /** Read-only preview. Matches only exact, case-insensitive names or aliases. */
 export function buildTwinTailCharacterChangeReview(
   changes: unknown,
@@ -25,8 +66,6 @@ export function buildTwinTailCharacterChangeReview(
   const rows = (changes as Record<string, unknown>).characters;
   if (!Array.isArray(rows)) return [];
   const scoped = existingCharacters.filter((character) => !character.bookId || character.bookId === bookId);
-  const clean = (value: unknown, max: number) => typeof value === 'string' ? value.trim().slice(0, max) : '';
-  const normalize = (value: string) => value.trim().toLocaleLowerCase();
 
   return rows.flatMap((entry): TwinTailCharacterChangeReviewItem[] => {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return [];
@@ -60,4 +99,198 @@ export function buildTwinTailCharacterChangeReview(
       matchCandidates: candidates,
     }];
   });
+}
+
+function sameSnapshot(left: unknown, right: unknown): boolean {
+  return JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
+}
+
+/**
+ * Apply only explicitly confirmed rows. Validation is completed for the entire
+ * selection before any new state is returned, so callers can persist atomically.
+ */
+export function applyTwinTailCharacterChanges(params: {
+  items: TwinTailCharacterChangeReviewItem[];
+  selections: TwinTailCharacterChangeSelection[];
+  existingCharacters: CharacterCard[];
+  memoryStore: CharacterMemoryStore;
+  bookId: string;
+  illustrationId: string;
+}): TwinTailCharacterChangeApplyResult {
+  const originalCharacters = params.existingCharacters;
+  const originalMemory = normalizeCharacterMemoryStore(params.memoryStore);
+  const selected = params.selections.filter((selection) => selection.confirmed);
+  if (selected.length === 0) {
+    return { ok: false, error: '没有选择需要应用的角色变更', characters: originalCharacters, memoryStore: originalMemory };
+  }
+
+  const seenItems = new Set<number>();
+  const seenTargets = new Set<string>();
+  const resolved: Array<{ item: TwinTailCharacterChangeReviewItem; characterId: string; isNew: boolean }> = [];
+
+  for (const selection of selected) {
+    if (!Number.isInteger(selection.itemIndex) || selection.itemIndex < 0 || selection.itemIndex >= params.items.length) {
+      return { ok: false, error: '角色变更索引无效', characters: originalCharacters, memoryStore: originalMemory };
+    }
+    if (seenItems.has(selection.itemIndex)) {
+      return { ok: false, error: '同一条角色变更不能重复应用', characters: originalCharacters, memoryStore: originalMemory };
+    }
+    seenItems.add(selection.itemIndex);
+    const item = params.items[selection.itemIndex];
+    let characterId = '';
+    let isNew = false;
+
+    if (item.matchStatus === 'matched') {
+      characterId = item.matchedExistingId || '';
+      if (!characterId || (selection.targetCharacterId && selection.targetCharacterId !== characterId)) {
+        return { ok: false, error: `角色“${item.name}”的匹配目标无效`, characters: originalCharacters, memoryStore: originalMemory };
+      }
+    } else if (item.matchStatus === 'ambiguous') {
+      characterId = selection.targetCharacterId || '';
+      if (!characterId || !item.matchCandidates.some((candidate) => candidate.id === characterId)) {
+        return { ok: false, error: `角色“${item.name}”存在匹配歧义，请先手动选择已有角色`, characters: originalCharacters, memoryStore: originalMemory };
+      }
+    } else {
+      if (selection.createNew !== true || !selection.newCharacterId?.trim()) {
+        return { ok: false, error: `角色“${item.name}”只有在明确选择新建后才能创建`, characters: originalCharacters, memoryStore: originalMemory };
+      }
+      characterId = selection.newCharacterId.trim();
+      isNew = true;
+      if (originalCharacters.some((character) => character.id === characterId)) {
+        return { ok: false, error: `新角色 ID 已存在：${characterId}`, characters: originalCharacters, memoryStore: originalMemory };
+      }
+    }
+
+    if (seenTargets.has(characterId)) {
+      return { ok: false, error: '多条角色变更指向同一角色，请分开审核后再应用', characters: originalCharacters, memoryStore: originalMemory };
+    }
+    seenTargets.add(characterId);
+
+    const existing = originalCharacters.find((character) => character.id === characterId);
+    if (!isNew && (!existing || (existing.bookId && existing.bookId !== params.bookId))) {
+      return { ok: false, error: `角色“${item.name}”不属于当前小说或全局角色`, characters: originalCharacters, memoryStore: originalMemory };
+    }
+    const memory = originalMemory.records.find((record) =>
+      record.bookId === params.bookId && record.characterId === characterId
+    );
+    if (memory?.locked) {
+      return { ok: false, error: `角色“${existing?.name || item.name}”的连续性记忆已锁定，请先解锁再应用`, characters: originalCharacters, memoryStore: originalMemory };
+    }
+    resolved.push({ item, characterId, isNew });
+  }
+
+  let nextCharacters = [...originalCharacters];
+  let nextMemory = originalMemory;
+  const entries: TwinTailCharacterChangeUndoEntry[] = [];
+
+  for (const row of resolved) {
+    const beforeCharacter = nextCharacters.find((character) => character.id === row.characterId);
+    const beforeMemory = nextMemory.records.find((record) =>
+      record.bookId === params.bookId && record.characterId === row.characterId
+    );
+    const item = row.item;
+    const afterCharacter: CharacterCard = row.isNew
+      ? {
+          id: row.characterId,
+          name: item.name,
+          aliases: [...item.aliases],
+          appearanceTags: item.appearanceTags || '',
+          bookId: params.bookId,
+          ...(item.note ? { note: item.note } : {}),
+        }
+      : {
+          ...beforeCharacter!,
+          aliases: [...new Set([...beforeCharacter!.aliases, ...item.aliases])],
+          ...(item.appearanceTags ? { appearanceTags: item.appearanceTags } : {}),
+          ...(item.note ? { note: item.note } : {}),
+        };
+
+    if (row.isNew) nextCharacters.push(afterCharacter);
+    else nextCharacters = nextCharacters.map((character) =>
+      character.id === row.characterId ? afterCharacter : character
+    );
+
+    const memoryChanges = {
+      ...(item.gender ? { gender: item.gender } : {}),
+      ...(item.appearanceTags ? { appearance: item.appearanceTags } : {}),
+      ...(item.personality ? { personality: item.personality } : {}),
+      ...(item.history ? { history: item.history } : {}),
+      ...(item.status ? { status: item.status } : {}),
+    };
+    nextMemory = upsertCharacterMemory(nextMemory, {
+      bookId: params.bookId,
+      character: afterCharacter,
+      source: 'reader',
+      changes: memoryChanges,
+      summary: `TwinTail BaiBai-Image 角色资料审核应用：${item.name}`,
+    });
+    const afterMemory = nextMemory.records.find((record) =>
+      record.bookId === params.bookId && record.characterId === row.characterId
+    );
+    if (!afterMemory) {
+      return { ok: false, error: `角色“${item.name}”的连续性记忆写入失败`, characters: originalCharacters, memoryStore: originalMemory };
+    }
+    entries.push({
+      characterId: row.characterId,
+      ...(beforeCharacter ? { beforeCharacter } : {}),
+      afterCharacter,
+      ...(beforeMemory ? { beforeMemory } : {}),
+      afterMemory,
+    });
+  }
+
+  return {
+    ok: true,
+    characters: nextCharacters,
+    memoryStore: nextMemory,
+    undoToken: {
+      version: 1,
+      bookId: params.bookId,
+      illustrationId: params.illustrationId,
+      createdAt: Date.now(),
+      entries,
+    },
+    appliedCount: entries.length,
+  };
+}
+
+export function undoTwinTailCharacterChanges(params: {
+  token: TwinTailCharacterChangeUndoToken;
+  characters: CharacterCard[];
+  memoryStore: CharacterMemoryStore;
+}): { ok: true; characters: CharacterCard[]; memoryStore: CharacterMemoryStore } | { ok: false; error: string } {
+  const characters = [...params.characters];
+  const memoryStore = normalizeCharacterMemoryStore(params.memoryStore);
+  const conflicts: string[] = [];
+
+  for (const entry of params.token.entries) {
+    const currentCharacter = characters.find((character) => character.id === entry.characterId);
+    const currentMemory = memoryStore.records.find((record) =>
+      record.bookId === params.token.bookId && record.characterId === entry.characterId
+    );
+    if (!sameSnapshot(currentCharacter, entry.afterCharacter) || !sameSnapshot(currentMemory, entry.afterMemory)) {
+      conflicts.push(entry.afterCharacter.name);
+    }
+  }
+  if (conflicts.length) {
+    return { ok: false, error: `以下角色在应用后又被修改，已阻止覆盖：${conflicts.join('、')}` };
+  }
+
+  let nextCharacters = characters;
+  let nextRecords = [...memoryStore.records];
+  for (const entry of [...params.token.entries].reverse()) {
+    nextCharacters = entry.beforeCharacter
+      ? nextCharacters.map((character) => character.id === entry.characterId ? entry.beforeCharacter! : character)
+      : nextCharacters.filter((character) => character.id !== entry.characterId);
+    nextRecords = entry.beforeMemory
+      ? nextRecords.map((record) =>
+          record.bookId === params.token.bookId && record.characterId === entry.characterId
+            ? entry.beforeMemory!
+            : record
+        )
+      : nextRecords.filter((record) =>
+          !(record.bookId === params.token.bookId && record.characterId === entry.characterId)
+        );
+  }
+  return { ok: true, characters: nextCharacters, memoryStore: { version: 1, records: nextRecords } };
 }
