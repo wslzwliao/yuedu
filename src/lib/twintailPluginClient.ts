@@ -8,8 +8,10 @@ export interface TwintailProcessResult {
 }
 const pluginBaseUrl = (process.env.TWINTAIL_PLUGIN_URL || "http://127.0.0.1:4318").replace(/\/+$/, "");
 const pluginToken = (process.env.TWINTAIL_TOKEN || "").trim();
+let unavailableUntil = 0;
 
 async function callPlugin(path: string, body?: unknown): Promise<Record<string, unknown> | null> {
+  if (Date.now() < unavailableUntil) return null;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 450);
   try {
@@ -19,9 +21,11 @@ async function callPlugin(path: string, body?: unknown): Promise<Record<string, 
       ...(body === undefined ? {} : { body:JSON.stringify(body) }),
       signal: controller.signal,
     });
-    if (!response.ok) return null;
+    if (!response.ok) { unavailableUntil = Date.now() + 10000; return null; }
+    unavailableUntil = 0;
     return await response.json() as Record<string, unknown>;
   } catch {
+    unavailableUntil = Date.now() + 10000;
     return null;
   } finally {
     clearTimeout(timer);
