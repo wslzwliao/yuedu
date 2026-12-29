@@ -589,6 +589,15 @@ export default function App() {
   };
 
   const handleDeleteIllustration = async (id: string) => {
+    const target = illustrations.find((item) => item.id === id);
+    if (!target) return;
+    const batch = target.recipe.storyboardBatchId
+      ? illustrations.filter((item) => item.bookId === target.bookId && item.recipe.storyboardBatchId === target.recipe.storyboardBatchId)
+      : [target];
+    if (target.recipe.twinTailCharacterChangeUndo && batch.every((item) => item.id === id) &&
+        !window.confirm('删除这张图片会同时移除本组角色资料变更的撤销入口，但不会自动恢复已应用的角色资料。仍要删除吗？')) {
+      return;
+    }
     await deleteIllustration(id);
     setIllustrations((prev) => prev.filter((i) => i.id !== id));
   };
@@ -596,6 +605,22 @@ export default function App() {
   const handleDeleteIllustrations = async (ids: string[]) => {
     if (ids.length === 0) return;
     const idSet = new Set(ids);
+    const batches = new Map<string, Illustration[]>();
+    for (const item of illustrations) {
+      const key = item.recipe.storyboardBatchId
+        ? `${item.bookId}:${item.recipe.storyboardBatchId}`
+        : `${item.bookId}:illustration:${item.id}`;
+      const list = batches.get(key) || [];
+      list.push(item);
+      batches.set(key, list);
+    }
+    const removesUndoEntry = [...batches.values()].some((batch) =>
+      batch.some((item) => item.recipe.twinTailCharacterChangeUndo) &&
+      batch.every((item) => idSet.has(item.id))
+    );
+    if (removesUndoEntry && !window.confirm('本次会删除至少一组已应用角色资料变更的全部分镜图片，相关撤销入口也会消失；已应用的角色资料不会自动恢复。仍要删除吗？')) {
+      return;
+    }
     await deleteIllustrations(ids);
     setIllustrations((prev) => prev.filter((i) => !idSet.has(i.id)));
   };
