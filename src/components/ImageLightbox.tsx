@@ -19,7 +19,7 @@ import { joinPromptParts, splitFullPrompt } from '../lib/promptBuilder';
 import { loadKV } from '../lib/db';
 import type { LocalAiSettings } from '../lib/localAiPlugin';
 import { hasChineseChars, translatePromptText, translateRawTextForPrompt } from '../lib/translator';
-import { buildTwinTailCharacterChangeReview } from '../lib/twinTailCharacterChanges';
+import { buildTwinTailCharacterChangeReview, type TwinTailCharacterChangeSelection } from '../lib/twinTailCharacterChanges';
 
 export type LightboxRegenerateMode = 'direct' | 'thinking';
 
@@ -47,6 +47,9 @@ interface ImageLightboxProps {
   onJumpToParagraph: (ill: Illustration) => void;
   onSetAsCover: (ill: Illustration) => void;
   onDelete: (id: string) => void;
+  lockedCharacterIds?: string[];
+  onApplyTwinTailChanges?: (ill: Illustration, selections: TwinTailCharacterChangeSelection[]) => Promise<void>;
+  onUndoTwinTailChanges?: (ill: Illustration) => Promise<void>;
 }
 
 export function ImageLightbox({
@@ -61,6 +64,9 @@ export function ImageLightbox({
   onJumpToParagraph,
   onSetAsCover,
   onDelete,
+  lockedCharacterIds = [],
+  onApplyTwinTailChanges,
+  onUndoTwinTailChanges,
 }: ImageLightboxProps) {
   const [copied, setCopied] = useState(false);
   const [coverSaved, setCoverSaved] = useState(false);
@@ -76,12 +82,15 @@ export function ImageLightbox({
   const [localAiEnabled, setLocalAiEnabled] = useState(false);
   const [translatingField, setTranslatingField] = useState<'positive' | 'negative' | null>(null);
   const [fillingRaw, setFillingRaw] = useState(false);
+  const [twinTailSelections, setTwinTailSelections] = useState<Record<number, { selected: boolean; targetId: string; createNew: boolean }>>({});
+  const [applyingTwinTailChanges, setApplyingTwinTailChanges] = useState(false);
 
   useEffect(() => {
     setCopied(false);
     setCoverSaved(false);
     setConfirmDelete(false);
     setInlineNotice('');
+    setTwinTailSelections({});
     if (!illustration) return;
     const matchedScheme =
       schemes.find((s) => s.name === illustration.recipe.schemeName) || schemes[0];
@@ -132,6 +141,46 @@ export function ImageLightbox({
     ? ''
     : JSON.stringify(recipe.storyboardChanges, null, 2) || String(recipe.storyboardChanges);
   const characterChangeReview = buildTwinTailCharacterChangeReview(recipe.storyboardChanges, characters, illustration.bookId);
+  const characterChangeUndoToken = recipe.twinTailCharacterChangeUndo;
+  const handleApplyTwinTailChanges = async () => {
+    if (!onApplyTwinTailChanges) return;
+    const selections: TwinTailCharacterChangeSelection[] = characterChangeReview.flatMap((item, itemIndex) => {
+      const selection = twinTailSelections[itemIndex];
+      if (!selection?.selected) return [];
+      return [{
+        itemIndex,
+        confirmed: true,
+        ...(item.matchStatus === 'matched' && item.matchedExistingId
+          ? { targetCharacterId: item.matchedExistingId }
+          : item.matchStatus === 'ambiguous' && selection.targetId
+            ? { targetCharacterId: selection.targetId }
+            : {}),
+        ...(item.matchStatus === 'new'
+          ? { createNew: selection.createNew, ...(selection.createNew ? { newCharacterId: `twin-tail-${Date.now().toString(36)}-${itemIndex}` } : {}) }
+          : {}),
+      }];
+    });
+    if (!selections.length) {
+      setInlineNotice('请先勾选需要应用的角色变更');
+      return;
+    }
+    setApplyingTwinTailChanges(true);
+    try {
+      await onApplyTwinTailChanges(illustration, selections);
+    } finally {
+      setApplyingTwinTailChanges(false);
+    }
+  };
+  const handleUndoTwinTailChanges = async () => {
+    if (!onUndoTwinTailChanges) return;
+    setApplyingTwinTailChanges(true);
+    try {
+      await onUndoTwinTailChanges(illustration);
+    } finally {
+      setApplyingTwinTailChanges(false);
+    }
+  };
+
   const charNames = illustration.characterIds
     .map((id) => characters.find((c) => c.id === id)?.name)
     .filter(Boolean);
@@ -600,27 +649,83 @@ export function ImageLightbox({
                         <div className="text-[11px] font-medium text-[var(--text-secondary)]">
                           角色资料变更预览（{characterChangeReview.length}）
                         </div>
-                        {characterChangeReview.map((item, index) => (
-                          <div key={`${item.name}-${index}`} className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 space-y-1.5">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-xs font-medium">{item.name}</span>
-                              <span className="text-[10px] text-[var(--text-muted)]">
-                                {item.matchStatus === 'matched'
-                                  ? `精确匹配：${item.matchCandidates[0]?.name || '已有角色'}`
-                                  : item.matchStatus === 'ambiguous'
-                                    ? `匹配有歧义：${item.matchCandidates.map((candidate) => candidate.name).join('、')}`
-                                    : '新角色候选'}
-                              </span>
+                        {characterChangeReview.map((item, index) => {
+                          const selection = twinTailSelections[index] || { selected: false, targetId: item.matchCandidates[0]?.id || '', createNew: false };
+                          const targetId = item.matchStatus === 'matched' ? item.matchedExistingId : item.matchStatus === 'ambiguous' ? selection.targetId : '';
+                          const locked = Boolean(targetId && lockedCharacterIds.includes(targetId));
+                          return (
+                            <div key={`${item.name}-${index}`} className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 space-y-1.5">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-xs font-medium">{item.name}</span>
+                                <span className="text-[10px] text-[var(--text-muted)]">
+                                  {item.matchStatus === 'matched'
+                                    ? `精确匹配：${item.matchCandidates[0]?.name || '已有角色'}`
+                                    : item.matchStatus === 'ambiguous'
+                                      ? '需要手动选择已有角色'
+                                      : '新角色候选'}
+                                </span>
+                              </div>
+                              {item.matchStatus === 'ambiguous' && (
+                                <select
+                                  value={selection.targetId}
+                                  onChange={(event) => setTwinTailSelections((prev) => ({ ...prev, [index]: { ...selection, targetId: event.target.value } }))}
+                                  className="w-full h-9 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-xs"
+                                >
+                                  <option value="">选择要匹配的角色</option>
+                                  {item.matchCandidates.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name}</option>)}
+                                </select>
+                              )}
+                              {item.matchStatus === 'new' ? (
+                                <label className="flex items-center gap-2 text-[11px]">
+                                  <input
+                                    type="checkbox"
+                                    checked={selection.createNew}
+                                    onChange={(event) => setTwinTailSelections((prev) => ({ ...prev, [index]: { ...selection, selected: event.target.checked, createNew: event.target.checked } }))}
+                                  />
+                                  明确确认新建这个角色
+                                </label>
+                              ) : (
+                                <label className="flex items-center gap-2 text-[11px]">
+                                  <input
+                                    type="checkbox"
+                                    checked={selection.selected}
+                                    disabled={locked || (item.matchStatus === 'ambiguous' && !selection.targetId)}
+                                    onChange={(event) => setTwinTailSelections((prev) => ({ ...prev, [index]: { ...selection, selected: event.target.checked } }))}
+                                  />
+                                  确认将变更应用到此角色
+                                </label>
+                              )}
+                              {locked && <p className="text-[11px] text-amber-600">连续性记忆已锁定，请先到「配置 → 角色卡 → 当前小说 → 连续性记忆」解锁。</p>}
+                              {item.aliases.length > 0 && <p className="text-[11px] text-[var(--text-secondary)]">别名：{item.aliases.join('、')}</p>}
+                              {item.appearanceTags && <p className="text-[11px] break-words">外貌：{item.appearanceTags}</p>}
+                              {item.gender && <p className="text-[11px]">性别：{item.gender}</p>}
+                              {item.personality && <p className="text-[11px] break-words">性格：{item.personality}</p>}
+                              {item.history && <p className="text-[11px] break-words">经历：{item.history}</p>}
+                              {item.status && <p className="text-[11px] break-words">状态：{item.status}</p>}
+                              {item.note && <p className="text-[11px] break-words">备注：{item.note}</p>}
                             </div>
-                            {item.aliases.length > 0 && <p className="text-[11px] text-[var(--text-secondary)]">别名：{item.aliases.join('、')}</p>}
-                            {item.appearanceTags && <p className="text-[11px] break-words">外貌：{item.appearanceTags}</p>}
-                            {item.gender && <p className="text-[11px]">性别：{item.gender}</p>}
-                            {item.personality && <p className="text-[11px] break-words">性格：{item.personality}</p>}
-                            {item.history && <p className="text-[11px] break-words">经历：{item.history}</p>}
-                            {item.status && <p className="text-[11px] break-words">状态：{item.status}</p>}
-                            {item.note && <p className="text-[11px] break-words">备注：{item.note}</p>}
-                          </div>
-                        ))}
+                          );
+                        })}
+                        {onApplyTwinTailChanges && (
+                          <button
+                            type="button"
+                            disabled={applyingTwinTailChanges}
+                            onClick={() => void handleApplyTwinTailChanges()}
+                            className="w-full h-9 rounded-md bg-[var(--accent)] text-white text-xs font-medium disabled:opacity-50"
+                          >
+                            {applyingTwinTailChanges ? '正在应用…' : '应用已确认的角色变更'}
+                          </button>
+                        )}
+                        {characterChangeUndoToken && onUndoTwinTailChanges && (
+                          <button
+                            type="button"
+                            disabled={applyingTwinTailChanges}
+                            onClick={() => void handleUndoTwinTailChanges()}
+                            className="w-full h-9 rounded-md border border-[var(--border-hairline)] text-xs disabled:opacity-50"
+                          >
+                            撤销本次角色资料应用
+                          </button>
+                        )}
                       </div>
                     )}
                     <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-md bg-[var(--bg-canvas)] p-2 text-[10px] leading-relaxed">
