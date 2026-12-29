@@ -506,3 +506,28 @@ prepareRequest
 1. 设计并实现原版最小 embedded 启动开关，先隔离 auto-init 和所有全局 fetch/UI/酒馆生命周期副作用。
 2. 再把原版本地 Storage、ReaderContext、ProviderContext 通过 host adapter 注入。
 3. 保留原版 `exposeApi()` 完整对象，调用原版 `prepareRequest()`，并为 bypass/prepared/lrl-skip 等结果逐项建立 fixture。
+
+
+## 8. 2026-12-30：embedded 启动原型与 provider hook（尚未完成运行验证）
+
+本轮新增到 `feature/twintail-reader-adapter`：
+- `src/lib/twintailEmbeddedHost.ts`：定义显式 embedded Host Adapter，注入 yuedu storage、聊天消息读取器和可选 context；提供安装/卸载 host config 与 API 获取函数。它不伪造 SillyTavern，也不接管 fetch。
+- `src/lib/twintailProviderHook.ts`：将原版 `prepareRequest(rawPayload, targetUrl, requestMeta)` 接入已有 provider-level hook。仅当原版明确返回 `kind === 'prepared'` 且有字符串 `body` 时替换协议 body；`bypass`、`lrl-skip`、未知分支和无效 JSON 都保留 yuedu 原始 body。完整结果可由 `onResult` 接收。
+- `scripts/patch-twintail-embedded.mjs`：从原版插件 JSON 的 `content` 提取 JS，并对原版源码施加可重复的最小补丁：加入 embedded host 读取、storage/chat/context 注入；embedded 时跳过远端酒馆设置同步、请求时的酒馆后处理同步；在 `init()` 前置 embedded 分支，只加载原版本地设置/文本库/历史并调用原版 `exposeApi()`，随后返回，不进入 UI bus、fetch 拦截、CSRF、酒馆事件和更新调度路径。
+- `package.json` 增加 `patch:twintail:embedded` 命令（仍需提供原版 JSON 文件路径参数）。
+
+### 本轮源码确认
+- 原版 `init()` 的副作用集中在加载设置后：`exposeApi()` 之后会注册 UI bus、调用 `syncFetchInstallation()`、启动生成跟踪器/更新 badge、发 UI bus 事件、启动 backend sync 和 CSRF/酒馆生命周期。故在原版 init 最前面分流是比构造假酒馆对象更小的隔离点。
+- 原版 `prepareRequest` 的两种 prepared 主路径都返回 JSON 字符串 `body`；Google Native 分支和常规消息分支均如此。已识别的非 prepared 返回包括 `bypass` 与 `lrl-skip`，调用方不应把它们当作 body。
+
+### 当前限制（必须如实记录）
+- 尝试直接把约 5.1MB 的 patched vendor JS 写入 GitHub 单文件时，连接在上传阶段报协议错误；仓库当前**还没有** `vendor/twintail/twintail-v5.6.31.embedded.js`。现阶段提交的是可重复生成补丁的脚本，不是已 vendored runtime。
+- patcher 尚未用真实原版 JSON 实际执行；新 TypeScript 模块尚未跑 lint/测试。
+- `twintailProviderHook` 与 `installTwinTailEmbeddedHost` 尚未在 `server.ts` / 浏览器启动流程注册；因此当前请求仍不会调用 TwinTail。
+- embedded 原型仍需继续审计 `prepareRequest` 的其他间接宿主依赖；本轮只隔离了已确认的 storage、chat/context、backend sync 和 tool-transport 酒馆同步点。
+
+### 下一步（按顺序）
+1. 获取/准备原版 JSON 到本地工作区，实际运行 patcher，验证所有 patch anchor 唯一命中并生成 vendor JS；用 Node 语法检查和静态扫描检查 embedded 路径是否仍触发 DOM/fetch/CSRF/UI/更新/酒馆事件。
+2. 为 Host Adapter 和 provider hook 写 fixture 测试；确认 prepared、bypass、lrl-skip、异常与 retry 行为。
+3. 在 yuedu 浏览器生命周期安装 host adapter 并加载 vendor bundle；在服务端 provider hook 注册 TwinTail handler，补齐 yuedu 阅读上下文映射。
+4. 通过无敏感标准请求做隔离 smoke test，再考虑本地真实模型联调。
