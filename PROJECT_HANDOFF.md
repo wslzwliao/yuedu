@@ -1291,3 +1291,22 @@ CI 证据：
 - 交接提醒提交：`2faba8f`。
 - 中间提交的 TypeScript 检查曾失败，已根据日志修正本地 AI 设置的类型收窄与旧审核适配器残留调用；当前最新 Actions run：`52702035585`，状态待完成。不得把中间失败提交视为验证通过。
 - 当前修改只停用旧处理路径并隐藏入口；旧源码、配置及数据仍保留。待最新 CI 通过后再进行功能联调；项目收尾时按用户要求提醒清理。
+
+## 2026-12-30：精简内置生图预设为 TwinTail / 独立两套
+
+用户要求删除原有多套内置预设，只保留两套清晰分工的预设，并为以后画风库选择做准备。
+
+- `src/defaults.ts`：`DEFAULT_PRESETS` 现在只包含两套：
+  - `preset-twintail-storyboard`：柏宝绘多分镜三层清单预设，保留原 TwinTail 专用协议（images / changes / 分镜字段），不改其任务结构。
+  - `preset-yuedu-independent`：独立生图通用预设，沿用 yuedu 原生单图 JSON 输出和角色槽位协议，不依赖 TwinTail。
+- 原内置的 `preset-balanced`、`preset-director-checklist`、`preset-dramatic-tension`、`preset-streamlined-bypass` 已从新默认列表移除；标准预设更名为 `preset-yuedu-independent`。
+- 默认生图方案的 `defaultPresetId` 已同步改为 `preset-yuedu-independent`。
+- `src/lib/db.ts` 新增 builtInPresetsV6Seeded 迁移：从已有 IndexedDB 预设列表移除上述四个旧内置 ID，确保两套新内置预设存在；用户自行导入/创建的其他预设保留；当前活动预设若指向被移除的旧 ID，则切换到独立生图预设；书籍级 defaultPresetId 若指向旧 ID，也迁移到独立生图预设。
+- 这项迁移只清理四个明确的旧内置预设，不触碰用户自定义预设、角色卡、画风方案或历史生图记录。
+- 画风图像对照样张已生成，等待用户选定后再制作对应画风词条；画风应作为独立于预设的可复用配置，供两套预设共同引用，不需要为每种画风复制提示词预设。
+- 提交：
+  - `ee952d18d2ba7bc914916fcd81f2f1c99bef2842`（两套内置预设）
+  - `c56d1df78ccb468f854ce5fc8ff8f6de10073157`（V6 预设迁移）
+  - `8a7d50b0f4969ae0ae2a323ce6fb03fb4dc7cb84`（默认方案引用修正）
+  - `1243ee7b840e1b1bfc4897fe55c3fd88e81cb331`（迁移后活动预设状态修正）
+- 仍需确认 GitHub Actions 结果，并在浏览器里验证旧数据库升级后仅显示两套内置预设、导入预设保留、选段/章节/翻页三种入口能按所选预设工作。
