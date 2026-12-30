@@ -339,7 +339,13 @@ export function prepareTwinTailClientBody(
           prepNotes: rawSummary.prepNotes,
         }
       : undefined;
-    if (!result || result.kind !== 'prepared' || typeof result.body !== 'string') {
+    // TwinTail's passthrough-clean is not a full bypass: the original runtime
+    // may have intentionally cleaned the payload before allowing it through.
+    // Preserve that exact body. True bypass/lrl-skip results remain untouched.
+    const hasForwardableTwinTailBody =
+      (result?.kind === 'prepared' || result?.kind === 'passthrough-clean')
+      && typeof result.body === 'string';
+    if (!hasForwardableTwinTailBody) {
       const reason = typeof result?.reason === 'string' ? result.reason : undefined;
       diagnostic(
         typeof result?.kind === 'string' ? result.kind : 'invalid-result',
@@ -601,7 +607,8 @@ export function prepareTwinTailClientBody(
           anthropicNormalized ? 'anthropicNormalized=true' : '',
           `bodyKeys=[${Object.keys(body).join(',')}]`,
         ].filter(Boolean);
-        diagnostic('prepared', typeof summaryInfo?.tierReason === 'string' ? summaryInfo.tierReason : undefined, {
+        diagnostic(result.kind === 'passthrough-clean' ? 'passthrough-clean' : 'prepared',
+          typeof summaryInfo?.tierReason === 'string' ? summaryInfo.tierReason : undefined, {
           taskKind,
           toolTransport: storyboardToolTransport,
           detail: detailParts.join(' · '),
