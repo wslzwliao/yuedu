@@ -23,6 +23,7 @@ assert.equal(first.illustrationHistory[0].summary, '她站在窗边，望向远�
 
 const ready: ChapterMemory = {
   ...empty,
+  illustrationHistory: first.illustrationHistory,
   status: 'ready',
   summary: '本章摘要',
   visualMoments: [{ paragraphIndex: 4, summary: '窗边回望', sceneKey: 'window' }],
