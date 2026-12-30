@@ -2977,7 +2977,7 @@ export function ConfigView(props: ConfigViewProps) {
               <span className="text-xs text-[var(--text-secondary)]">原版心智锚点模板</span>
               <textarea
                 value={String(twinTailSettings.shushanMindAnchorTemplate ?? '由于特殊原因，记忆停留在{{age}}，其心智停留{{age}}，并正在上{{grade}}。')}
-                disabled={!twinTailEnabled}
+                disabled={!twinTailEnabled || twinTailSettings.shushanSpecEnabled !== true}
                 onChange={(event) => applyTwinTailSetting('shushanMindAnchorTemplate', 'setShushanMindAnchorTemplate', event.target.value)}
                 rows={2}
                 className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 text-xs disabled:opacity-40"
