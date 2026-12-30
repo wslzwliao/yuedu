@@ -91,7 +91,7 @@ export function normalizeShushanMemory(input: unknown): ShushanMemoryStore {
     const revisions = Array.isArray(r.revisions) ? r.revisions.slice(-MAX_REVISIONS).flatMap((raw) => {
       if (!raw || typeof raw !== 'object') return [];
       const v=raw as Record<string,unknown>;
-      return [{id:clean(v.id,180)||'rev-'+String(v.at||Date.now()),at:Number(v.at)||0,source:v.source==='manual'||v.source==='import'?v.source:'model' as const,
+      return [{id:clean(v.id,180)||'rev-'+String(v.at||Date.now()),at:Number(v.at)||0,source:(v.source==='manual'||v.source==='import'?v.source:'model') as ShushanNpcMemoRevision['source'],
         chapterIndex:Number.isInteger(Number(v.chapterIndex))?Number(v.chapterIndex):-1,paragraphIndex:Number.isInteger(Number(v.paragraphIndex))?Number(v.paragraphIndex):-1,
         gender:normalizeGender(v.gender),stature:clean(v.stature,500),experience:clean(v.experience,500),persona:clean(v.persona,300),mind:normalizeMind(v.mind)}];
     }) : [];
@@ -144,7 +144,7 @@ export function setShushanMemoLocked(input:ShushanMemoryStore,bookId:string,memo
 export function parseShushanNpcMemoEntries(raw:string):Array<{name:string;aliases:string[];gender:string;stature:string;experience:string;persona:string;mindNote:string}>{
   const text=String(raw||'').replace(/^\uFEFF/,'').trim();if(!text)return [];
   const out:Array<{name:string;aliases:string[];gender:string;stature:string;experience:string;persona:string;mindNote:string}>=[];
-  const parseObject=(v:unknown)=>{if(!v||typeof v!=='object')return;const r=v as Record<string,unknown>;const name=clean(r.name??r.姓名??r.角色名,120);if(!name)return;out.push({name,aliases:Array.isArray(r.aliases??r.别名)?(r.aliases??r.别名 as unknown[] as string[]).map(String):[],gender:clean(r.gender??r.性别,12),stature:clean(r.stature??r.体态??r.体型,500),experience:clean(r.experience??r.履历??r.阅历,500),persona:clean(r.persona??r.性格??r.阵营,300),mindNote:clean(r.mindNote??r.心智??r.心智补充,500)});};
+  const parseObject=(v:unknown)=>{if(!v||typeof v!=='object')return;const r=v as Record<string,unknown>;const name=clean(r.name??r.姓名??r.角色名,120);if(!name)return;const rawAliases=r.aliases??r.别名;out.push({name,aliases:Array.isArray(rawAliases)?rawAliases.map(String):[],gender:clean(r.gender??r.性别,12),stature:clean(r.stature??r.体态??r.体型,500),experience:clean(r.experience??r.履历??r.阅历,500),persona:clean(r.persona??r.性格??r.阵营,300),mindNote:clean(r.mindNote??r.心智??r.心智补充,500)});};
   const unwrapped=text.match(/<xxs_npc_memo\b[^>]*>([\s\S]*?)<\/xxs_npc_memo\s*>/i)?.[1]||text;
   try{const parsed=JSON.parse(unwrapped);if(Array.isArray(parsed))parsed.forEach(parseObject);else parseObject(parsed);if(out.length)return out;}catch{}
   const keys:Record<string,string>={姓名:'name',名称:'name',名字:'name',称呼:'name',name:'name',别名:'aliases',aliases:'aliases',性别:'gender',gender:'gender',体态:'stature',体型:'stature',外貌:'stature',身形:'stature',stature:'stature',履历:'experience',阅历:'experience',背景:'experience',experience:'experience',性格:'persona',阵营:'persona',persona:'persona',mind:'mindNote',心智:'mindNote',心智补充:'mindNote'};
