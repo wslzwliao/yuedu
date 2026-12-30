@@ -57,6 +57,7 @@ import { SystemUpdatePanel } from './SystemUpdatePanel';
 import { LocalAiPluginPanel } from './LocalAiPluginPanel';
 import { prepareReaderPromptMessages } from '../lib/auditFilterReaderAdapter';
 import { translatePromptText } from '../lib/translator';
+import { fetchAiWithRotation } from '../lib/aiEndpointRouter';
 import type {
   AiProtocol,
   AspectPreset,
@@ -607,19 +608,19 @@ export function ConfigView(props: ConfigViewProps) {
       let drafts: ExtractedCharacterDraft[] = [];
       try {
         if (filtered.stats.changedMessages > 0) console.info('[audit-filter]', filtered.summary);
-        const res = await fetch('/api/proxy/openai', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-log-source': encodeURIComponent('角色提取') },
-          body: JSON.stringify({
-            baseUrl: openaiConfig.baseUrl,
-            protocol: openaiConfig.protocol || 'openai',
-            apiKey: openaiConfig.apiKey,
-            model: openaiConfig.model,
+        const { response: res } = await fetchAiWithRotation(
+          openaiConfig,
+          (endpoint) => ({
+            baseUrl: endpoint.baseUrl,
+            protocol: endpoint.protocol,
+            apiKey: endpoint.apiKey,
+            model: endpoint.model,
             messages: filtered.messages,
             temperature: 0.4,
             maxTokens: 1600,
           }),
-        });
+          '角色提取'
+        );
         const data = (await res.json()) as { content?: string; error?: string };
         if (!res.ok) throw new Error(data.error || `提取失败 (${res.status})`);
         drafts = parseExtractedCharacters(filtered.restoreText(data.content || ''), existingForBook);
