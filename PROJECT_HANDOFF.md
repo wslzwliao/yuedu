@@ -1137,3 +1137,15 @@ CI 证据：
 - fixture 覆盖 system/header 与 reader instructions 保留、TwinTail 对 system 改写回写、用户消息原生 text block、图片 base64 block、tool_use 与 tool_result。
 - 相关提交：66f2cf8b67577b394315d53bea1075f3950c2604、f542e15edb8944d7cfcbc3b4225fd228ba8261c3、320d4f164205e6bb0f2861d228ca5b9d76db0de7。
 - Actions run 52688899528 success（TypeScript、全部测试、TwinTail 嵌入源码组装与 production build 通过）。
+
+
+## 29. Gemini 原生双分支冲突修复（2026-12-30）
+
+- 审计 vendor/twintail/source/part-03.txt 发现：Gemini 原生 bridge 为让 TwinTail 分类器读取 Tag marker，会临时附加 messages；但原版 prepareRequest() 同时存在 Google-native contents 分支与 OpenAI-compatible messages 分支。
+- 原版此前只用 isGoogleNative 判断 native transform 分支；即使 isGoogleNative=true，只要 messages 非空，仍会继续执行 messages 分支并删除 generationConfig，还可能附加 OpenAI 专用 max_tokens 策略。这会污染原生 Gemini 请求。
+- 修复：在 TwinTail prepareRequest() 的 messages 分支增加 bodyObj.__yueduGoogleNativeBridge !== true 条件。带 yuedu Gemini bridge 标记时，只执行 Google-native contents 分支；classifier marker 仍可参与 tier 分类，但不触发第二套 OpenAI messages 改写。
+- scripts/assemble-twintail-embedded.mjs 增加源码完整性断言，防止后续组装时丢失该分支隔离条件。
+- 请求 fixture 增加 Gemini 原生 generationConfig.maxOutputTokens 与 temperature 在 bridge 输入/输出中保留的断言。注意 fixture/mock 本身不执行完整原版 prepareRequest；真正保障双分支隔离的是 vendored source guard + assembly integrity check。
+- 相关提交：c6a050156ebe548bae0aff11f25bc93b96fddee7、77247b0c697cd6b7b987fd8d6061a626f7d473bc、a386e00821255ee9d2aba3f54b64d0d4d1503436。
+- Actions run 52689269078 success（TypeScript、测试、TwinTail 源码组装及 production build）。
+- 原生思维链仍不属于目标；本次修复只保证 Gemini 原生请求不会被误送进 OpenAI-compatible 改写分支。
