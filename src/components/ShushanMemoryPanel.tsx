@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { loadShushanMemory, saveShushanMemory } from '../lib/db';
 import {
+  deleteShushanNpcMemo,
   generateShushanPersona,
   normalizeShushanMemory,
   parseShushanNpcMemoEntries,
@@ -130,6 +131,7 @@ export function ShushanMemoryPanel({ books, activeBookId }: Props) {
                     const result = undoShushanNpcMemoRevision(store, bookId, record.id);
                     if (result.undone) void persist(result.store);
                   }} className="text-xs text-[var(--text-secondary)] disabled:opacity-40">撤销上次修改</button>
+                  <button type="button" onClick={() => void persist(deleteShushanNpcMemo(store, bookId, record.id))} className="text-xs text-[var(--text-muted)]">删除</button>
                 </div>
               </div>
               {record.stature && <p className="text-xs text-[var(--text-secondary)]">体态：{record.stature}</p>}
