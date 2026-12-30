@@ -11,7 +11,6 @@ import type {
   PromptPreset,
   QueueTask,
   ReplaceRule,
-  Chapter,
 } from '../types';
 import {
   buildCharacterSyncInstruction,
