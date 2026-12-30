@@ -10,6 +10,7 @@ import type {
   PromptMode,
   PromptPreset,
   QueueTask,
+  ReaderSettings,
 } from '../types';
 import {
   buildCharacterSyncInstruction,
@@ -24,6 +25,8 @@ import {
   upsertCharacterMemory,
 } from './characterMemory';
 import { createRunRecord, finishRunRecord, loadRunHistory, saveRunHistory } from './runHistory';
+import { loadShushanMemory } from './db';
+import { buildShushanPromptContext, recallShushanNpcMemos } from './shushanAdapter';
 import { compressImageDataUrl } from './imageCompress';
 import {
   buildCharCaptionsInstruction,
@@ -55,6 +58,7 @@ export interface BackgroundExtractInput {
   scheme?: ImageScheme;
   endpoint?: ImageEndpoint;
   characters: CharacterCard[];
+  readerSettings?: ReaderSettings;
 
   fallbackContextSnippet?: string;
   previewOnly?: boolean;
@@ -431,6 +435,24 @@ class ImageQueueManager {
         });
 
         twinTailStoryboardEnabled = isTwinTailExternalPluginEnabled() && isTwinTailBaiBaiImageRequest(compiledMessages, cloudConfig.model);
+
+        if (input.readerSettings?.shushanEnabled && input.readerSettings.shushanRecallEnabled) {
+          try {
+            const shushanStore = await loadShushanMemory();
+            const shushanContext = buildShushanPromptContext(
+              recallShushanNpcMemos(shushanStore, book.id, chapter.index, 16)
+            );
+            if (shushanContext.trim()) {
+              compiledMessages.push({
+                role: 'system',
+                content: '【蜀山人物连续性档案｜辅助参考】\\n' + shushanContext +
+                  '\\n仅用于保持已知人物性格、经历、关系与状态连续；正文明确的新信息优先。档案中的人物未在目标正文出场时，严禁将其加入画面。',
+              });
+            }
+          } catch {
+            // Optional Shushan memory must never interrupt prompt extraction.
+          }
+        }
 
         if (memoryContext.trim()) {
           compiledMessages.push({
