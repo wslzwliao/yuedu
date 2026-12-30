@@ -90,8 +90,8 @@ interface ConfigViewProps {
   activePresetId: string;
   activeSchemeId: string;
   activeEndpointId: string;
-  schemePreviewImages[scheme.id]s: Record<string, Illustration>;
-  schemePreviewTaskIds[scheme.id]s: Record<string, string>;
+  schemePreviewImages: Record<string, Illustration>;
+  schemePreviewTaskIds: Record<string, string>;
   onPreviewScheme: (scheme: ImageScheme, previewText: string) => void;
   onSetEndpoints: (next: ImageEndpoint[]) => void;
   onSetReaderSettings: (patch: Partial<ReaderSettings>) => void;
@@ -258,8 +258,8 @@ export function ConfigView(props: ConfigViewProps) {
     activePresetId,
     activeSchemeId,
     activeEndpointId,
-    schemePreviewImages[scheme.id]s,
-    schemePreviewTaskIds[scheme.id]s,
+    schemePreviewImages,
+    schemePreviewTaskIds,
     onPreviewScheme,
     onSetEndpoints,
     onSetReaderSettings,
