@@ -187,7 +187,7 @@ export function PromptActionSheet({
       );
       if (t) lines.push(t);
     }
-    return lines.join('\\n');
+    return lines.join('\n');
   }, [target, openaiConfig.contextBefore, openaiConfig.contextAfter, stripTags]);
 
   useEffect(() => {
@@ -452,6 +452,41 @@ export function PromptActionSheet({
 
   const handleExtractPrompt = useCallback(async (autoEnqueueAfter = false) => {
     setError('');
+    if (!openaiConfig.baseUrl.trim() || !openaiConfig.model.trim() || compiledMessages.length === 0) {
+      if (activeScheme && rawSelection.trim()) {
+        const direct = buildDirectRawPrompt({
+          rawText: rawSelection,
+          matchedChars: chosenCharacters,
+          scheme: activeScheme,
+          promptMode,
+          femaleFocus: false,
+          userWish: userWish.trim(),
+        });
+        const translated = await translateRawTextForPrompt(direct.bodyPrompt, openaiConfig);
+        setPositivePrompt(translated.text);
+        const fallbackNeg = negativePrompt.trim() || direct.negativePrompt;
+        setNegativePrompt(fallbackNeg);
+        setCharCaptions([]);
+        setLastExtractedSignature(currentSourceSignature);
+        setError(
+          !openaiConfig.baseUrl.trim() || !openaiConfig.model.trim()
+            ? translated.translated
+              ? '未配置 AI 提炼接口，已将选中段原文自动译成英文并填入提示词框，可修改后直接生图'
+              : '未配置 AI 提炼接口，已自动填入选中段原文，可修改后直接生图'
+            : translated.translated
+              ? '当前无可用提示词预设，已将选中段原文自动译成英文并填入提示词框，可修改后直接生图'
+              : '当前无可用提示词预设，已自动填入选中段原文，可修改后直接生图'
+        );
+        if (autoEnqueueAfter) enqueueNow(translated.text, fallbackNeg, undefined, []);
+      } else {
+        setError(
+          !openaiConfig.baseUrl.trim() || !openaiConfig.model.trim()
+            ? '请先在“配置”中填写 AI 接口 Base URL 和模型名称'
+            : '请先在配置中添加提示词预设和画风方案'
+        );
+      }
+      return;
+    }
     const runStart = createRunRecord(loadRunHistory(), {
       kind: 'illustration-prompt',
       bookId: target?.book.id,
@@ -466,7 +501,7 @@ export function PromptActionSheet({
       let rawOutput = '';
       let parsed = parseLlmPromptOutput('', stripTags);
       let lastErr = '';
-              for (let attempt = 0; attempt < 2; attempt += 1) {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
           attemptsUsed = attempt + 1;
           const res = await fetch('/api/proxy/openai', {
             method: 'POST',
@@ -497,7 +532,6 @@ export function PromptActionSheet({
           if (parsed.positive) break;
           lastErr = '模型返回了空内容（空回），正在重试或请切换模型';
         }
-      }
       if (!parsed.positive) {
         throw new Error(lastErr || '模型返回为空（空回），请重试或切换模型');
       }
