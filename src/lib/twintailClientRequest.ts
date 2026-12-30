@@ -20,6 +20,25 @@ registerReaderRequestHook(twinTailIllustrationRequestHook);
 
 let currentChatMessages: Record<string, unknown>[] = [];
 let currentBookSessionId = '';
+const pendingShushanMemoContexts = new Map<string, unknown>();
+
+export function captureTwinTailShushanResponse(requestId: string, content: string): boolean {
+  const npcMemoCtx = pendingShushanMemoContexts.get(requestId);
+  pendingShushanMemoContexts.delete(requestId);
+  if (!npcMemoCtx || !content) return false;
+  const api = typeof window !== 'undefined' ? window.__twintailPlugin__ : undefined;
+  const Decoder = api?._internals?.StreamingUnmasker;
+  if (typeof Decoder !== 'function') return false;
+  try {
+    const decoder = new Decoder(true, { captureNpcMemo: true, npcMemoCtx });
+    decoder.feed(content);
+    decoder.flush();
+    return true;
+  } catch (error) {
+    console.warn('[yuedu][TwinTail] 原版 NPC 便笺捕获失败', error);
+    return false;
+  }
+}
 
 export function getCurrentTwinTailContext(): Record<string, unknown> | null {
   return currentBookSessionId ? { chatId: currentBookSessionId } : null;
@@ -251,6 +270,13 @@ export function prepareTwinTailClientBody(
       provider.endpoint,
       requestMeta,
     ) as Record<string, unknown> | undefined;
+    if (result?.npcMemoCtx) {
+      pendingShushanMemoContexts.set(requestId, result.npcMemoCtx);
+      while (pendingShushanMemoContexts.size > 32) {
+        const oldest = pendingShushanMemoContexts.keys().next().value;
+        if (oldest) pendingShushanMemoContexts.delete(oldest);
+      }
+    }
     const rawSummary = result?.summary && typeof result.summary === 'object'
       ? result.summary as Record<string, unknown>
       : undefined;
