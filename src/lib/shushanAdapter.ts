@@ -142,6 +142,10 @@ export function undoShushanNpcMemoRevision(input:ShushanMemoryStore,bookId:strin
   const records=[...store.records];records[i]={...r,gender:rev.gender,stature:rev.stature,experience:rev.experience,persona:rev.persona,mind:rev.mind,revisions:r.revisions.slice(0,-1),lastSeenAt:Date.now()};
   return {store:{version:1,records},undone:true};
 }
+export function deleteShushanNpcMemo(input:ShushanMemoryStore,bookId:string,memoId:string):ShushanMemoryStore {
+  const store=normalizeShushanMemory(input);
+  return {version:1,records:store.records.filter(record=>!(record.bookId===bookId&&record.id===memoId))};
+}
 export function setShushanMemoLocked(input:ShushanMemoryStore,bookId:string,memoId:string,locked:boolean):ShushanMemoryStore{
   const store=normalizeShushanMemory(input);return {version:1,records:store.records.map(r=>r.bookId===bookId&&r.id===memoId?{...r,locked}:r)};
 }
