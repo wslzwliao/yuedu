@@ -89,6 +89,7 @@ export function ShushanMemoryPanel({ books, activeBookId }: Props) {
       name: name.trim(),
       ...(editingName ? { oldName: editingName } : {}),
       locked: editingName ? editingLocked : false,
+      createOnly: !editingName,
       aliases: aliases.split(/[、,，/]/).map((item) => item.trim()).filter(Boolean),
       gender,
       stature: stature.trim(),
