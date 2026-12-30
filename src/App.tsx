@@ -186,7 +186,18 @@ export default function App() {
       if (!alive) return;
       setBooks(state.books);
       setIllustrations(state.illustrations);
-      setEndpoints(state.endpoints);
+      const normalizedEndpoints = state.endpoints.map((endpoint, index) => ({
+        ...endpoint,
+        priority: Number.isFinite(endpoint.priority) ? endpoint.priority : (index + 1) * 10,
+        rotationEnabled: endpoint.rotationEnabled ?? endpoint.id !== state.activeEndpointId,
+      }));
+      setEndpoints(normalizedEndpoints);
+      if (normalizedEndpoints.some((endpoint, index) =>
+        endpoint.priority !== state.endpoints[index]?.priority ||
+        endpoint.rotationEnabled !== state.endpoints[index]?.rotationEnabled
+      )) {
+        void saveKV('endpoints', normalizedEndpoints);
+      }
       setOpenaiConfig(state.openaiConfig);
       setPresets(state.presets);
       setSchemes(state.schemes);
