@@ -1004,3 +1004,26 @@ CI 证据：
 - Tag-only compatibility hook 隔离测试覆盖 Tag 注入、Char 不注入、Workflow 不注入；run `52681072061` success。
 - 模型资格过滤和策略诊断代码 run `52680930828` success。
 - 当前最新提交 `0e371818164646e95e68116a5aae2df1007ab187` 只更新本 handoff 的默认设置说明；对应 Actions run `52681166346` 已排队，代码验证已由前述成功 run 覆盖。
+
+## 23. 柏宝绘上下文链与模型资格边界复核（2026-12-30）
+
+### 上下文静态核对
+- 柏宝绘独立模式 `buildAutoTagMessages()` 会自行组装：柏宝书记忆、角色固定外貌库、任务备注、精选前文、目标正文；并异步读取世界书、角色卡描述与用户 persona，分别作为 system 消息加入。
+- current/named preset 模式不重复注入独立模式的世界书/角色卡/persona，而是通过 TavernHelper / SillyTavern 预设 prompt pipeline 生成最终 messages；柏宝绘再把只读剧情素材与任务 schema 放入预设 chatHistory 槽位，保留预设原有前后段落。
+- yuedu 的 TwinTail client adapter 在最终 provider body 构造前保留 messages，并将同一份消息映射给原版 TwinTail 的 chat context；没有发现独立组装模式的上述上下文被 adapter 主动删减。
+- `submit_story_output` 仅承载完整原始 JSON 字符串；服务端只解包 `response`，再交给原有分镜 parser。分镜帧的未知字段保留在 `raw`，`changes` 也单独保留，后续队列只映射生图所需字段，不会把原始 envelope 改写成单图协议。
+
+### 本轮发现并修复
+- 发现服务端分镜工具资格判断此前未传入实际模型名，导致非 Max Qwen 即使应按 TwinTail 原版规则旁路，也可能仅因 Tag prompt 特征而被服务端额外添加 `submit_story_output`。
+- `src/lib/queueManager.ts` 现在在发送 `twinTailStoryboardRequest` 时传入 `cloudConfig.model`。
+- `server.ts` 的兜底分类也传入 `logModel`，让客户端与服务端统一执行 vector/rerank 与非 Max Qwen 资格过滤。
+- 现有 `scripts/test-twintail-client-request.ts` 已覆盖 Gemini 4h / Qwen Max 允许、Qwen Plus / embedding 模型旁路；后续 CI 用于确认这两个服务端边界修复没有回归。
+
+### 本轮提交
+- `48aaa1bff8bc364e1a167908aa789f20450f56ad`：queue request 的 Tag 资格判断传入模型名。
+- `379797b06757cd688ec252b8e42ce397c89e121d`：server fallback 的 Tag 资格判断传入模型名。
+- Actions runs `52683921361` 与 `52683928369` 已创建，提交时处于 queued；最终结果需后续确认。
+
+### 当前判断与下一步
+- 已静态确认独立模式上下文组装和命名预设上下文交接路径；尚未对所有预设、不同 provider 协议逐一做真实模型联调。
+- 下一步优先补齐 OpenAI-compatible Gemini 工具调用 envelope 与 `images/pages + changes` 的端到端 fixture，重点检查 Responses / Gemini 原生协议和工具调用混合返回，不扩大到 Char / Workflow UI。
