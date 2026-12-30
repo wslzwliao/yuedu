@@ -342,10 +342,9 @@ export function prepareTwinTailClientBody(
     // TwinTail's passthrough-clean is not a full bypass: the original runtime
     // may have intentionally cleaned the payload before allowing it through.
     // Preserve that exact body. True bypass/lrl-skip results remain untouched.
-    const hasForwardableTwinTailBody =
-      (result?.kind === 'prepared' || result?.kind === 'passthrough-clean')
-      && typeof result.body === 'string';
-    if (!hasForwardableTwinTailBody) {
+    if (!result
+      || (result.kind !== 'prepared' && result.kind !== 'passthrough-clean')
+      || typeof result.body !== 'string') {
       const reason = typeof result?.reason === 'string' ? result.reason : undefined;
       diagnostic(
         typeof result?.kind === 'string' ? result.kind : 'invalid-result',
