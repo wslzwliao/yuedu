@@ -106,21 +106,46 @@ interface ConfigViewProps {
   onOpenLogs?: () => void;
 }
 
-type TwinTailJailbreakMode = 'follow' | 'on' | 'off';
+type TwinTailSettingOption = { value: string; label: string };
 
-function readTwinTailJailbreakMode(): TwinTailJailbreakMode {
+function readTwinTailSettings(): Record<string, unknown> {
   try {
     const api = window.__twintailPlugin__;
     const getter = api?.getSettings;
     if (typeof getter === 'function') {
-      const settings = getter.call(api) as Record<string, unknown>;
-      const value = settings.externalPluginJailbreak;
-      if (value === 'follow' || value === 'on' || value === 'off') return value;
+      const settings = (getter as () => unknown).call(api);
+      if (settings && typeof settings === 'object') return settings as Record<string, unknown>;
     }
   } catch {
-    // Fall back to the v5.6.31 factory default.
+    // Keep the original factory defaults as the display fallback.
   }
-  return 'on';
+  return {
+    externalPluginEnabled: true,
+    externalPluginPolicyMode: 'custom',
+    externalPluginRoutingLevel: 'clean',
+    externalPluginJailbreak: 'on',
+    pluginInputMode: 'b64',
+    pluginLrlEnabled: 'follow',
+    pluginLrlLang: 'follow',
+    pluginLrlStrength: 'follow',
+    pluginLrlIncludeWorldInfo: 'follow',
+    pluginLrlIncludeContext: 'follow',
+    pluginLrlIncludeCurrentTurn: 'follow',
+    pluginToolTransport: 'on',
+    pluginToolForceCall: 'off',
+    pluginToolForceNonVector: false,
+    pluginToolInputTransport: 'on',
+    pluginEscapeWorldInfo: 'follow',
+    pluginEscapeContext: 'follow',
+    pluginEscapeSyncStrength: 'medium',
+    pluginThinkingLevel: 'medium',
+    pluginSessionSalt: 'follow',
+    pluginSanitizeThinkingConflict: 'off',
+    pluginNativeThinkingMode: 'forbid',
+    pluginForbidReasoningEffort: 'auto',
+    pluginExtraInjection: 'off',
+    pluginEncourageGuide: 'off',
+  };
 }
 
 function makeId(prefix: string): string {
@@ -206,8 +231,7 @@ export function ConfigView(props: ConfigViewProps) {
     Record<string, { loading: boolean; ok?: boolean; text?: string }>
   >({});
   const [showOpenaiApiKey, setShowOpenaiApiKey] = useState(false);
-  const [twinTailJailbreakMode, setTwinTailJailbreakMode] =
-    useState<TwinTailJailbreakMode>(readTwinTailJailbreakMode);
+  const [twinTailSettings, setTwinTailSettings] = useState<Record<string, unknown>>(readTwinTailSettings);
 
   const [visibleEndpointKeys, setVisibleEndpointKeys] = useState<Record<string, boolean>>({});
 
@@ -226,6 +250,77 @@ export function ConfigView(props: ConfigViewProps) {
     setStatusMessage(msg);
     setTimeout(() => setStatusMessage(''), 3500);
   };
+
+  const applyTwinTailSetting = (
+    settingKey: string,
+    setterName: string,
+    value: unknown,
+    prefixArgs: unknown[] = [],
+  ) => {
+    const api = window.__twintailPlugin__;
+    const setter = api?.[setterName] as ((...args: unknown[]) => unknown) | undefined;
+    if (typeof setter !== 'function') {
+      notify('TwinTail 原版设置接口尚未就绪，请刷新页面后重试');
+      return;
+    }
+    try {
+      setter.apply(api, [...prefixArgs, value]);
+      const getter = api?.getSettings as (() => unknown) | undefined;
+      const latest = getter?.call(api);
+      setTwinTailSettings(
+        latest && typeof latest === 'object'
+          ? latest as Record<string, unknown>
+          : (previous) => ({ ...previous, [settingKey]: value }),
+      );
+      notify('已通过 TwinTail 原版接口保存设置');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : '保存 TwinTail 设置失败');
+    }
+  };
+
+  const twinTailEnabled = twinTailSettings.externalPluginEnabled !== false;
+  const renderTwinTailSelect = (
+    settingKey: string,
+    setterName: string,
+    label: string,
+    fallback: string,
+    options: TwinTailSettingOption[],
+    prefixArgs: unknown[] = [],
+  ) => (
+    <label className="block min-w-0 space-y-1.5">
+      <span className="text-xs text-[var(--text-secondary)]">{label}</span>
+      <select
+        value={String(twinTailSettings[settingKey] ?? fallback)}
+        disabled={!twinTailEnabled}
+        onChange={(event) => applyTwinTailSetting(settingKey, setterName, event.target.value, prefixArgs)}
+        className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] disabled:opacity-50"
+      >
+        {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+      </select>
+    </label>
+  );
+
+  const renderTwinTailCheckbox = (
+    settingKey: string,
+    setterName: string,
+    label: string,
+    description: string,
+    fallback = false,
+  ) => (
+    <label className="flex items-start gap-3 rounded-xl border border-[var(--border-hairline)] p-3 cursor-pointer">
+      <input
+        type="checkbox"
+        checked={(twinTailSettings[settingKey] ?? fallback) === true}
+        disabled={!twinTailEnabled}
+        onChange={(event) => applyTwinTailSetting(settingKey, setterName, event.target.checked)}
+        className="mt-1 accent-[var(--accent)]"
+      />
+      <span className="min-w-0">
+        <span className="block text-sm font-medium text-[var(--text-primary)]">{label}</span>
+        <span className="block text-xs text-[var(--text-secondary)] mt-1">{description}</span>
+      </span>
+    </label>
+  );
 
   const handleFetchModels = async () => {
     if (!openaiConfig.baseUrl.trim()) {
@@ -2642,62 +2737,84 @@ export function ConfigView(props: ConfigViewProps) {
             </p>
           </section>
 
-          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
-            <div>
-              <h3 className="text-sm font-semibold">原版破甲策略接口</h3>
-              <p className="text-xs text-[var(--text-secondary)] mt-1">
-                对接 TwinTail v5.6.31 的 externalPluginJailbreak 设置，直接调用原版 setPluginJailbreak 接口并由 TwinTail 自己保存配置。此开关控制原版请求清理/规范化策略，不代表能够绕过模型服务商的安全规则。
-              </p>
+          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3">
+            <div className="flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold">TwinTail 原版插件总开关</h3>
+                <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                  直接控制原版 externalPluginEnabled。关闭后，yuedu 不再执行 TwinTail 请求增强，也不会注入柏宝绘专用兼容提示或分镜工具；原版其他策略设置会保留，不会被重置。
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                aria-label="启用 TwinTail 原版插件"
+                checked={twinTailEnabled}
+                onChange={(event) => applyTwinTailSetting('externalPluginEnabled', 'setExternalPluginEnabled', event.target.checked)}
+                className="mt-1 h-5 w-5 shrink-0 accent-[var(--accent)]"
+              />
             </div>
-            <label className="block space-y-1.5">
-              <span className="text-xs text-[var(--text-secondary)]">柏宝绘等外部插件请求的破甲策略</span>
-              <select
-                value={twinTailJailbreakMode}
-                onChange={(event) => {
-                  const next = event.target.value as TwinTailJailbreakMode;
-                  const api = window.__twintailPlugin__;
-                  const setter = api?.setPluginJailbreak;
-                  if (typeof setter !== 'function') {
-                    notify('TwinTail 原版设置接口尚未就绪，请刷新页面后重试');
-                    return;
-                  }
-                  try {
-                    setter.call(api, next);
-                    setTwinTailJailbreakMode(next);
-                    notify('已通过 TwinTail 原版接口保存破甲策略');
-                  } catch (error) {
-                    notify(error instanceof Error ? error.message : '保存 TwinTail 破甲策略失败');
-                  }
-                }}
-                className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)]"
-              >
-                <option value="follow">跟随正文设置</option>
-                <option value="on">开启原版策略</option>
-                <option value="off">关闭原版策略</option>
-              </select>
-            </label>
             <p className="text-xs text-[var(--text-muted)]">
-              当前值：{twinTailJailbreakMode === 'on' ? '开启' : twinTailJailbreakMode === 'off' ? '关闭' : '跟随正文'}。原版默认值为开启；切换后由插件原生配置管理器持久化。
+              当前状态：{twinTailEnabled ? '已启用' : '已停用'}。默认值遵循 TwinTail v5.6.31（开启）。
             </p>
           </section>
 
           <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
             <div>
-              <h3 className="text-sm font-semibold">工具传输增强</h3>
+              <h3 className="text-sm font-semibold">原版插件功能选择</h3>
+              <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                以下选项直接读写 TwinTail v5.6.31 原生设置，不使用 yuedu 自行模拟的策略。初始显示原版当前值；未操作的选项不会被改写。
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {renderTwinTailSelect("externalPluginPolicyMode", "setExternalPluginPolicyMode", "插件策略模式", "custom", [{"value":"follow","label":"跟随正文设置"},{"value":"custom","label":"独立自定义"}], [])}
+              {renderTwinTailSelect("externalPluginRoutingLevel", "setPluginRoutingLevel", "请求路由清理级别", "clean", [{"value":"follow","label":"跟随正文"},{"value":"off","label":"关闭"},{"value":"clean","label":"清理"},{"value":"demote","label":"降级"}], [])}
+              {renderTwinTailSelect("externalPluginJailbreak", "setPluginJailbreak", "破甲策略", "on", [{"value":"follow","label":"跟随正文"},{"value":"on","label":"开启"},{"value":"off","label":"关闭"}], [])}
+              {renderTwinTailSelect("pluginInputMode", "setPluginInputMode", "输入编码方式", "b64", [{"value":"follow","label":"跟随正文"},{"value":"off","label":"关闭"},{"value":"json_escape","label":"整包转义"},{"value":"zhuyin","label":"注音"},{"value":"hybrid_image","label":"输入转图片"},{"value":"compact","label":"码点转义"},{"value":"b64","label":"Base64"}], [])}
+              {renderTwinTailSelect("pluginLrlEnabled", "setPluginLrlEnabled", "小语种转义", "follow", [{"value":"follow","label":"跟随正文"},{"value":"on","label":"开启"},{"value":"off","label":"关闭"}], [])}
+              {renderTwinTailSelect("pluginLrlLang", "setPluginLrlLang", "小语种目标语言", "follow", [{"value":"follow","label":"跟随正文"},{"value":"mi","label":"毛利语"},{"value":"mt","label":"马耳他语"},{"value":"xh","label":"科萨语"},{"value":"gd","label":"苏格兰盖尔语"},{"value":"cy","label":"威尔士语"},{"value":"haw","label":"夏威夷语"}], [])}
+              {renderTwinTailSelect("pluginLrlStrength", "setPluginLrlStrength", "小语种转义强度", "follow", [{"value":"follow","label":"跟随正文"},{"value":"low","label":"低"},{"value":"medium","label":"中"},{"value":"high","label":"高"},{"value":"extreme","label":"极限"}], [])}
+              {renderTwinTailSelect("pluginToolTransport", "setPluginToolTransport", "原版工具传输", "on", [{"value":"follow","label":"跟随正文"},{"value":"on","label":"开启"},{"value":"off","label":"关闭"}], [])}
+              {renderTwinTailSelect("pluginToolInputTransport", "setPluginToolInputTransport", "工具输入传输", "on", [{"value":"follow","label":"跟随正文"},{"value":"on","label":"开启"},{"value":"off","label":"关闭"}], [])}
+              {renderTwinTailSelect("pluginToolForceCall", "setPluginToolForceCall", "强制工具调用", "off", [{"value":"follow","label":"跟随正文"},{"value":"on","label":"开启"},{"value":"off","label":"关闭"}], [])}
+              {renderTwinTailSelect("pluginExtraInjection", "setPluginExtraInjection", "额外注入", "off", [{"value":"follow","label":"跟随正文"},{"value":"on","label":"开启"},{"value":"off","label":"关闭"}], [])}
+              {renderTwinTailSelect("pluginEncourageGuide", "setPluginEncourageGuide", "引导策略", "off", [{"value":"follow","label":"跟随正文"},{"value":"on","label":"开启"},{"value":"off","label":"关闭"}], [])}
+              {renderTwinTailSelect("pluginNativeThinkingMode", "setPluginNativeThinkingMode", "原生思考策略", "forbid", [{"value":"follow","label":"跟随正文"},{"value":"allow","label":"允许"},{"value":"preset","label":"按预设"},{"value":"forbid","label":"禁止"}], [])}
+              {renderTwinTailSelect("pluginThinkingLevel", "setPluginThinkingLevel", "思考等级", "medium", [{"value":"follow","label":"跟随正文"},{"value":"auto","label":"自动"},{"value":"low","label":"低"},{"value":"medium","label":"中"},{"value":"high","label":"高"},{"value":"xhigh","label":"极高"}], [])}
+              {renderTwinTailSelect("pluginForbidReasoningEffort", "setPluginForbidReasoningEffort", "限制 reasoning effort", "auto", [{"value":"auto","label":"自动"},{"value":"none","label":"不限制"},{"value":"minimal","label":"Minimal"},{"value":"low","label":"Low"}], [])}
+              {renderTwinTailSelect("pluginSanitizeThinkingConflict", "setPluginSanitizeThinkingConflict", "思考冲突清理", "off", [{"value":"follow","label":"跟随正文"},{"value":"on","label":"开启"},{"value":"off","label":"关闭"}], [])}
+              {renderTwinTailSelect("pluginSessionSalt", "setPluginSessionSalt", "会话编号策略", "follow", [{"value":"follow","label":"跟随正文"},{"value":"off","label":"关闭"},{"value":"fixed","label":"固定"},{"value":"random","label":"随机"}], [])}
+              {renderTwinTailSelect("pluginEscapeWorldInfo", "setPluginEscapeSync", "输入转义：世界书", "follow", [{"value":"follow","label":"跟随正文"},{"value":"on","label":"开启"},{"value":"off","label":"关闭"}], ["pluginEscapeWorldInfo"])}
+              {renderTwinTailSelect("pluginEscapeContext", "setPluginEscapeSync", "输入转义：聊天记录", "follow", [{"value":"follow","label":"跟随正文"},{"value":"on","label":"开启"},{"value":"off","label":"关闭"}], ["pluginEscapeContext"])}
+              {renderTwinTailSelect("pluginEscapeSyncStrength", "setPluginEscapeSync", "输入转义强度", "medium", [{"value":"follow","label":"跟随正文"},{"value":"low","label":"低"},{"value":"medium","label":"中"},{"value":"high","label":"高"},{"value":"extreme","label":"极限"}], ["pluginEscapeSyncStrength"])}
+              {renderTwinTailSelect("pluginLrlIncludeWorldInfo", "setPluginLrlScope", "小语种范围：世界书", "follow", [{"value":"follow","label":"跟随正文"},{"value":"on","label":"包含"},{"value":"off","label":"排除"}], ["pluginLrlIncludeWorldInfo"])}
+              {renderTwinTailSelect("pluginLrlIncludeContext", "setPluginLrlScope", "小语种范围：聊天记录", "follow", [{"value":"follow","label":"跟随正文"},{"value":"on","label":"包含"},{"value":"off","label":"排除"}], ["pluginLrlIncludeContext"])}
+              {renderTwinTailSelect("pluginLrlIncludeCurrentTurn", "setPluginLrlScope", "小语种范围：本轮输入", "follow", [{"value":"follow","label":"跟随正文"},{"value":"on","label":"包含"},{"value":"off","label":"排除"}], ["pluginLrlIncludeCurrentTurn"])}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {renderTwinTailCheckbox("pluginToolForceNonVector", "setPluginToolForceNonVector", "非向量请求强制工具传输", "按原版规则将工具传输扩展到非向量请求", false)}
+              {renderTwinTailCheckbox("externalPluginOnly", "setExternalPluginOnly", "只处理插件请求", "开启后正文请求原样放行，只处理外部插件请求", false)}
+              {renderTwinTailCheckbox("externalPluginWhitelistOnly", "setExternalPluginWhitelistOnly", "仅处理白名单接管项", "开启后仅对标记为接管的插件应用策略", false)}
+            </div>
+          </section>
+
+          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
+            <div>
+              <h3 className="text-sm font-semibold">yuedu 分镜工具传输</h3>
               <p className="text-xs text-[var(--text-secondary)] mt-1">
-                仅对识别到的柏宝绘请求生效。启用后，yuedu 会向模型提供 submit_story_output 工具，接收完整分镜 JSON；关闭时仍可直接解析模型输出的 JSON 文本。
+                这是 yuedu 为柏宝绘分镜结果增加的独立工具载体开关，不等同于 TwinTail 原版 pluginToolTransport。启用后模型可通过 submit_story_output 返回完整分镜 JSON。
               </p>
             </div>
             <label className="flex items-start gap-3 rounded-xl border border-[var(--border-hairline)] p-3 cursor-pointer">
               <input
                 type="checkbox"
                 checked={openaiConfig.twinTailToolTransportEnabled === true}
-                onChange={(e) => onSetOpenaiConfig({ ...openaiConfig, twinTailToolTransportEnabled: e.target.checked })}
-                className="mt-1 accent-[var(--accent)]"
+                disabled={!twinTailEnabled}
+                onChange={(event) => onSetOpenaiConfig({ ...openaiConfig, twinTailToolTransportEnabled: event.target.checked })}
+                className="mt-1 accent-[var(--accent)] disabled:opacity-50"
               />
               <span className="min-w-0">
                 <span className="block text-sm font-medium text-[var(--text-primary)]">启用 submit_story_output 工具传输</span>
-                <span className="block text-xs text-[var(--text-secondary)] mt-1">仅影响云端模型请求。云端模型服务支持 Function Calling 时可开启；本地模型仍使用普通 JSON 文本输出。默认关闭，不影响已经能正常返回 JSON 的模型。</span>
+                <span className="block text-xs text-[var(--text-secondary)] mt-1">仅对识别到的柏宝绘 Tag 分镜请求生效。关闭后仍可解析模型直接返回的 JSON 文本。</span>
               </span>
             </label>
           </section>
