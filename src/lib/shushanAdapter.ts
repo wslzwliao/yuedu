@@ -84,7 +84,7 @@ export function normalizeShushanMemory(input: unknown): ShushanMemoryStore {
           return [{
             id: clean(rev.id, 160) || 'rev-' + String(rev.at || Date.now()),
             at: Number(rev.at) || 0,
-            source: rev.source === 'manual' || rev.source === 'import' ? rev.source : 'model' as const,
+            source: (rev.source === 'manual' || rev.source === 'import' ? rev.source : 'model') as ShushanNpcMemoRevision['source'],
             summary: clean(rev.summary, 500),
             before: {
               personality: clean(before.personality), history: clean(before.history),
