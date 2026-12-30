@@ -1,7 +1,6 @@
 import type { Chapter, ChapterMemory, OpenAiConfig } from '../types';
 import { fetchAiWithRotation } from './aiEndpointRouter';
 import { normalizeChapterMemory } from './chapterMemory';
-import { loadKV } from './db';
 
 const MEMORY_MAX_SOURCE_CHARS = 12000;
 
@@ -124,8 +123,4 @@ export async function generateChapterMemory(
   if (!response.ok) throw new Error(data.error || '章节记忆生成失败（HTTP ' + response.status + '）');
   if (typeof data.content !== 'string' || !data.content.trim()) throw new Error('章节记忆模型返回空内容');
   return { memory: parseChapterMemoryResponse(data.content, chapter, previous), endpointName: endpoint.name };
-}
-
-export async function getChapterMemoryForGeneration(chapter: Chapter): Promise<ChapterMemory | undefined> {
-  return loadKV<ChapterMemory | undefined>('chapter-memory-cache:' + chapter.id, undefined);
 }
