@@ -275,8 +275,16 @@ export function prepareTwinTailClientBody(
       provider.endpoint,
       requestMeta,
     ) as Record<string, unknown> | undefined;
-    if (result?.npcMemoCtx) {
-      pendingShushanMemoContexts.set(requestId, result.npcMemoCtx);
+    if (result?.npcMemoCtx && typeof result.npcMemoCtx === 'object') {
+      // Chat floor indices have no stable equivalent in yuedu; keep the original
+      // memo record book-scoped instead of letting TwinTail's swipe/delete-floor
+      // cleanup mistake a changing prompt-message count for deleted chat floors.
+      const bookScopedMemoContext = {
+        ...(result.npcMemoCtx as Record<string, unknown>),
+        userFloorIndex: -1,
+        replyFloorIndex: -1,
+      };
+      pendingShushanMemoContexts.set(requestId, bookScopedMemoContext);
       while (pendingShushanMemoContexts.size > 32) {
         const oldest = pendingShushanMemoContexts.keys().next().value;
         if (oldest) pendingShushanMemoContexts.delete(oldest);
