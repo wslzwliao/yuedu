@@ -106,6 +106,23 @@ interface ConfigViewProps {
   onOpenLogs?: () => void;
 }
 
+type TwinTailJailbreakMode = 'follow' | 'on' | 'off';
+
+function readTwinTailJailbreakMode(): TwinTailJailbreakMode {
+  try {
+    const api = window.__twintailPlugin__;
+    const getter = api?.getSettings;
+    if (typeof getter === 'function') {
+      const settings = getter.call(api) as Record<string, unknown>;
+      const value = settings.externalPluginJailbreak;
+      if (value === 'follow' || value === 'on' || value === 'off') return value;
+    }
+  } catch {
+    // Fall back to the v5.6.31 factory default.
+  }
+  return 'on';
+}
+
 function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
@@ -189,6 +206,9 @@ export function ConfigView(props: ConfigViewProps) {
     Record<string, { loading: boolean; ok?: boolean; text?: string }>
   >({});
   const [showOpenaiApiKey, setShowOpenaiApiKey] = useState(false);
+  const [twinTailJailbreakMode, setTwinTailJailbreakMode] =
+    useState<TwinTailJailbreakMode>(readTwinTailJailbreakMode);
+
   const [visibleEndpointKeys, setVisibleEndpointKeys] = useState<Record<string, boolean>>({});
 
   // AI character extraction & novel-grouped view state
@@ -2619,6 +2639,45 @@ export function ConfigView(props: ConfigViewProps) {
             </div>
             <p className="text-xs text-[var(--text-secondary)]">
               启用后，从阅读页面生成插图时会按该预设规划 1–4 个分镜；每帧独立进入生图队列。你仍可在「提示词预设」中切换回其他预设。
+            </p>
+          </section>
+
+          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
+            <div>
+              <h3 className="text-sm font-semibold">原版破甲策略接口</h3>
+              <p className="text-xs text-[var(--text-secondary)] mt-1">
+                对接 TwinTail v5.6.31 的 externalPluginJailbreak 设置，直接调用原版 setPluginJailbreak 接口并由 TwinTail 自己保存配置。此开关控制原版请求清理/规范化策略，不代表能够绕过模型服务商的安全规则。
+              </p>
+            </div>
+            <label className="block space-y-1.5">
+              <span className="text-xs text-[var(--text-secondary)]">柏宝绘等外部插件请求的破甲策略</span>
+              <select
+                value={twinTailJailbreakMode}
+                onChange={(event) => {
+                  const next = event.target.value as TwinTailJailbreakMode;
+                  const api = window.__twintailPlugin__;
+                  const setter = api?.setPluginJailbreak;
+                  if (typeof setter !== 'function') {
+                    notify('TwinTail 原版设置接口尚未就绪，请刷新页面后重试');
+                    return;
+                  }
+                  try {
+                    setter.call(api, next);
+                    setTwinTailJailbreakMode(next);
+                    notify('已通过 TwinTail 原版接口保存破甲策略');
+                  } catch (error) {
+                    notify(error instanceof Error ? error.message : '保存 TwinTail 破甲策略失败');
+                  }
+                }}
+                className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)]"
+              >
+                <option value="follow">跟随正文设置</option>
+                <option value="on">开启原版策略</option>
+                <option value="off">关闭原版策略</option>
+              </select>
+            </label>
+            <p className="text-xs text-[var(--text-muted)]">
+              当前值：{twinTailJailbreakMode === 'on' ? '开启' : twinTailJailbreakMode === 'off' ? '关闭' : '跟随正文'}。原版默认值为开启；切换后由插件原生配置管理器持久化。
             </p>
           </section>
 
