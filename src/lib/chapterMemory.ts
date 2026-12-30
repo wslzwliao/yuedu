@@ -68,6 +68,14 @@ export function createEmptyChapterMemory(chapter: Chapter): ChapterMemory {
   };
 }
 
+/** Remove deleted gallery items without disturbing narrative memory or other illustration versions. */
+export function removeChapterIllustrationMemory(input: ChapterMemory, illustrationIds: string[]): ChapterMemory {
+  const removed = new Set(illustrationIds);
+  const history = input.illustrationHistory.filter((item) => !removed.has(item.illustrationId));
+  if (history.length === input.illustrationHistory.length) return input;
+  return { ...input, illustrationHistory: history, updatedAt: Date.now() };
+}
+
 /** Build bounded context for scene selection; this never includes chapter prose. */
 export function renderChapterMemoryContext(memories: ChapterMemory[], maxChars = 5000): string {
   const chunks: string[] = [];
