@@ -1165,3 +1165,14 @@ CI 证据：
 - 补充修复：Anthropic 多个连续 tool/function 结果会合并到同一条 user message 的多个 `tool_result` blocks，避免生成连续分离的 user tool-result 消息；对应 fixture 断言多个 `tool_use_id` 都保留。该项在 run 52691027998 完成后追加，需由后续 CI 再验证。
 
 - 再补充 Anthropic 元数据往返：assistant `tool_use` 的 `cache_control` block metadata 在转为下一轮原生 Anthropic messages 时一并保留，并加入回归断言。
+
+
+## 31. Provider 多轮工具消息经服务端校验的元数据保留（2026-12-30）
+
+- 继续审计真实后端链路发现：即使 `requestPipeline.ts` 保留 Gemini `thoughtSignature` 与 Anthropic `cache_control`，`server.ts` 的 `safeMessages` 仍会在入站消息校验时重建 tool_calls，只保留 id/name/arguments，导致多轮历史重新进入服务端时元数据再次丢失。
+- 新增 `sanitizeProviderToolCalls()`，采用白名单方式保留必要的 provider 元数据：Gemini `thoughtSignature` / `thought_signature` / `signature` / `extra_content.google.thought_signature`，Anthropic `cache_control.type`，以及已知 provider 标记；不透传未知字段。
+- `server.ts` 的安全消息校验改为使用该 sanitizer；原有工具调用数量、ID、名称、参数长度限制仍保留。
+- `test:request-pipeline` 新增入站消息清洗测试，验证 Gemini thought signature 和 Anthropic cache_control 跨服务端校验保留，并验证未知 provider metadata 被丢弃。
+- 最新代码提交：`ca3674ef7a0682fcc65d6e4dde05c73110af122e`、`069a93c5340a9b608046dab8073e33d39f58e56a`、`651efb54a166971e7c4d9dabfd77b98776e6f184`。
+- CI run `52691803167`：TypeScript、核心/审计/安全/reader/provider 多轮工具测试、TwinTail 适配测试和生产构建均已成功；当时仅剩 Actions 收尾步骤，最终状态待确认。
+- 真实多轮 provider endpoint 联调仍未完成；当前为服务端消息清洗与协议往返 fixture 验证。
