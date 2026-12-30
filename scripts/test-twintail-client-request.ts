@@ -229,6 +229,48 @@ try {
     assert.equal(diagnostics.at(-1)?.outcome, 'prepared');
     if (item.protocol !== 'gemini') assert.equal(capturedBody.model, 'test-model');
   }
+
+  const openAiGeminiTagMessages = [
+    { role: 'system', content: '[COMPANION ILLUSTRATION METADATA MODE v1]' },
+    { role: 'user', content: '【目标正文】夜幕降临。' },
+  ];
+  const openAiGeminiBody = prepareTwinTailClientBody({
+    protocol: 'openai',
+    baseUrl: 'https://openai-compatible.example/v1',
+    apiKey: 'test-key',
+    model: 'gemini-4-hydrogen',
+    messages: openAiGeminiTagMessages,
+    temperature: 0.25,
+    maxTokens: 4096,
+    reasoningEffort: 'low',
+    jsonMode: true,
+    twinTailToolTransport: true,
+  }).body;
+  assert.ok(openAiGeminiBody, 'OpenAI-compatible Gemini body is prepared');
+  assert.equal(openAiGeminiBody.model, 'gemini-4-hydrogen');
+  assert.equal(openAiGeminiBody.temperature, 0.25);
+  assert.equal(openAiGeminiBody.max_tokens, 4096);
+  assert.equal(openAiGeminiBody.reasoning_effort, 'low');
+  assert.equal(openAiGeminiBody.stream, false);
+  assert.equal(openAiGeminiBody.response_format, undefined, 'JSON mode is disabled when function transport is active');
+  assert.equal(openAiGeminiBody.tool_choice, 'auto');
+  assert.ok(Array.isArray(openAiGeminiBody.tools));
+  assert.ok((openAiGeminiBody.tools as Array<Record<string, unknown>>).some((tool) =>
+    (tool.function as Record<string, unknown> | undefined)?.name === 'submit_story_output'
+  ), 'TwinTail-prepared OpenAI-compatible Gemini body retains the storyboard carrier tool');
+
+  const qwenPlusStoryboardBody = prepareTwinTailClientBody({
+    protocol: 'openai',
+    baseUrl: 'https://openai-compatible.example/v1',
+    apiKey: 'test-key',
+    model: 'qwen-plus',
+    messages: openAiGeminiTagMessages,
+    temperature: 0.25,
+    maxTokens: 4096,
+    twinTailToolTransport: true,
+  }).body;
+  assert.ok(qwenPlusStoryboardBody, 'Qwen Plus request still builds a provider body');
+  assert.equal(qwenPlusStoryboardBody.tools, undefined, 'non-Max Qwen is not given the storyboard carrier tool');
   console.log('TwinTail browser request protocol fixtures passed');
 } finally {
   if (previousWindow === undefined) delete (globalThis as { window?: unknown }).window;
