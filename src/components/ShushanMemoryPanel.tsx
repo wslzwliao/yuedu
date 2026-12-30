@@ -124,6 +124,7 @@ export function ShushanMemoryPanel({ books, activeBookId }: Props) {
   };
 
   const clearAll = () => {
+    if (!window.confirm('确定清空这本书的全部 TwinTail 人物档案吗？此操作无法撤销。')) return;
     const api = getMemoApi();
     if (!api) return;
     api.clearShushanNpcMemos?.(sessionKey(bookId));
