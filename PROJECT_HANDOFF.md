@@ -913,3 +913,33 @@ CI 证据：
 - 不把柏宝绘独立副 API 与正文模型混用。
 - 不把 ComfyUI workflow 原版旁路任务强制改造成普通生图任务。
 - 只移植上下文组织、请求协议兼容、格式与结构处理、合法创作辅助等能力；不实现规避或禁用模型服务商安全防护的功能。
+
+
+## 19. 柏宝绘源码调用点核对补充（2026-12-30）
+
+已直接检查社区仓库 `baibai-git/ST-BaiBai-Image` 的 `runner.ts`、`charAnchors.ts`、`comfyWorkflowAssistant.ts`、`prompt.ts`、`context.ts` 和 `api/client.ts`，补充修正第 18 节的实施优先级：
+
+### Tag 主流程
+- `src/autoTag/runner.ts` 先调用 `buildAutoTagMessages()`，再按模式调用 `requestViaPreset()`、副渠道 `requestCompletion()` 或 `requestViaMainApi()`。
+- 独立模式下 `buildAutoTagMessages()` 自行装配激活世界书、角色卡 description/personality/scenario、用户 persona、精选剧情上下文、角色固定外貌库和目标正文。
+- current/named preset 模式不重复装配独立模式的世界书/角色卡/persona，而是由 TavernHelper 预设请求管线处理；请求仍带有柏宝绘自己的任务提示和正文材料。
+- 因此 yuedu 适配重点是保证实际发送的最终 provider messages/body 能进入 TwinTail 分类与策略流程；不要简单复制酒馆 API 或重复注入上下文。
+
+### Char 人物外貌转换
+- `src/autoTag/charAnchors.ts` 的 `generateCharTags()` 是角色管理页的手动一次性功能（“按柏宝书最新外貌生成”），并非自动 tag 主流程的必经步骤。
+- 它把中文人物外貌描述组成 `CONVERT_SPEC` system prompt 和 user list，调用指定副渠道 `requestCompletion()`，否则调用 `requestViaMainApi()`；随后解析为固定字段 JSON。
+- 自动 tag 主流程已改为在同一次 Tag 请求的 `changes` 字段中建档，不再调用独立转换请求。
+- 所以 `baibai_image_char` 属于绘画辅助的可选人物库管理能力，优先级低于 Tag 主链；若 yuedu 当前没有对应的“人物外貌库批量转换”入口，不应为了 tier 名称而凭空创建无用 UI。
+
+### Workflow ComfyUI 工作流助手
+- `src/backends/comfyWorkflowAssistant.ts` 的 `configureWorkflowWithAi()` 负责 ComfyUI API workflow 动态输入定位；请求包含专门的 SYSTEM_PROMPT 和 workflowAnalysisPayload，调用副渠道 `requestCompletion()` 或 `requestViaMainApi()`，再解析 bindings 并替换 workflow 输入。
+- TwinTail 原版将其识别为 `baibai_image_workflow`，并明确按纯技术 JSON 节点定位任务原样放行；它不是 Tag 提示词生成，也不应套用 Tag 的输入增强或 tool transport。
+- 用户当前给出的生图配置是 NAI 4.5 Full，不是 ComfyUI。因此 Workflow 不是当前 NAI 绘画主链的必要功能；只在 yuedu 实际支持/使用 ComfyUI 工作流时再接入这一分类及原样放行语义。
+
+### 对 yuedu 的优先级修正
+1. 第一优先：Tag 自动提示词/多分镜主链（已联调成功，后续完善分类、策略和回归测试）。
+2. 第二优先：Char 人物库转换（仅在 yuedu 有相应人物库功能/入口时接入；不是 Tag 自动生成的前置依赖）。
+3. 暂缓：Workflow ComfyUI（用户当前 NAI 配置不需要；将来支持 ComfyUI 时按原版 bypass/passthrough 语义接入）。
+4. 记忆摘要、查询重写、通用插件接管、三红/呼噜等不属于当前绘画提示词增强范围。
+
+上述是源码静态调用链核对，不代表 yuedu 已实现 Char/Workflow，也不代表这些功能已在真实模型上联调。
