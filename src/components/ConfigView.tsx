@@ -65,6 +65,7 @@ import type {
   ConfigSection,
   ImageEndpoint,
   ImageScheme,
+  Illustration,
   OpenAiConfig,
   PayloadFormat,
   PromptBlock,
@@ -92,6 +93,9 @@ interface ConfigViewProps {
   activePresetId: string;
   activeSchemeId: string;
   activeEndpointId: string;
+  schemePreviewImage: Illustration | null;
+  schemePreviewTaskId: string | null;
+  onPreviewScheme: (scheme: ImageScheme, previewText: string) => void;
   onSetEndpoints: (next: ImageEndpoint[]) => void;
   onSetReaderSettings: (patch: Partial<ReaderSettings>) => void;
   onSetOpenaiConfig: (next: OpenAiConfig) => void;
@@ -106,6 +110,9 @@ interface ConfigViewProps {
   onRetryTask: (taskId: string) => void;
   onOpenLogs?: () => void;
 }
+
+const DEFAULT_SCHEME_PREVIEW_TEXT =
+  '午后的阳光透过窗户洒进教室，少女坐在靠窗的位置，轻轻翻开手中的小说，微风吹动她的发梢。';
 
 type TwinTailSettingOption = { value: string; label: string };
 
@@ -191,6 +198,9 @@ export function ConfigView(props: ConfigViewProps) {
     activePresetId,
     activeSchemeId,
     activeEndpointId,
+    schemePreviewImage,
+    schemePreviewTaskId,
+    onPreviewScheme,
     onSetEndpoints,
     onSetReaderSettings,
     onSetOpenaiConfig,
@@ -1958,24 +1968,52 @@ export function ConfigView(props: ConfigViewProps) {
                   </div>
 
                   <label className="block">
-                    <span className="text-xs text-[var(--text-muted)] block mb-1">前置词 / 画师串</span>
+                    <span className="text-xs text-[var(--text-muted)] block mb-1">通用正向画风词 / 前置词</span>
                     <input
                       type="text"
                       value={scheme.prefixPrompt}
                       onChange={(e) => updateScheme({ prefixPrompt: e.target.value })}
-                      placeholder="例如：artist:xxx, year 2024"
+                      placeholder="只描述画风、线条、上色和材质，不写人物服饰、场景或特效"
                       className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular"
                     />
                   </label>
-                  <label className="block">
-                    <span className="text-xs text-[var(--text-muted)] block mb-1">后置质量词</span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <label className="block">
+                      <span className="text-xs text-[var(--text-muted)] block mb-1">后置质量词 / 补充画风词</span>
                     <input
                       type="text"
                       value={scheme.suffixPrompt}
                       onChange={(e) => updateScheme({ suffixPrompt: e.target.value })}
                       className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular"
                     />
-                  </label>
+                    </label>
+                    <label className="block">
+                      <span className="text-xs text-[var(--text-muted)] block mb-1">Noise Schedule</span>
+                      <input type="text" value={scheme.noiseSchedule}
+                        onChange={(e) => updateScheme({ noiseSchedule: e.target.value })}
+                        className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular" />
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <label className="block">
+                      <span className="text-xs text-[var(--text-muted)] block mb-1">自定义宽度（auto 画幅）</span>
+                      <input type="number" min={64} step={64} value={scheme.width}
+                        onChange={(e) => updateScheme({ width: Number(e.target.value) || scheme.width })}
+                        className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular" />
+                    </label>
+                    <label className="block">
+                      <span className="text-xs text-[var(--text-muted)] block mb-1">自定义高度（auto 画幅）</span>
+                      <input type="number" min={64} step={64} value={scheme.height}
+                        onChange={(e) => updateScheme({ height: Number(e.target.value) || scheme.height })}
+                        className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular" />
+                    </label>
+                    <label className="block">
+                      <span className="text-xs text-[var(--text-muted)] block mb-1">固定 Seed（留空随机）</span>
+                      <input type="number" min={-1} value={scheme.seed ?? ''}
+                        onChange={(e) => updateScheme({ seed: e.target.value.trim() === '' ? undefined : Number(e.target.value) })}
+                        className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular" />
+                    </label>
+                  </div>
                   <label className="block">
                     <span className="text-xs text-[var(--text-muted)] block mb-1">默认负面词</span>
                     <textarea
@@ -1985,6 +2023,36 @@ export function ConfigView(props: ConfigViewProps) {
                       className="w-full p-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular"
                     />
                   </label>
+                  <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h4 className="text-sm font-semibold">画风预览</h4>
+                        <p className="text-[11px] text-[var(--text-muted)]">使用当前生效预设与本方案参数，只生成一张临时预览图，不写入图库。</p>
+                      </div>
+                      <button type="button"
+                        onClick={() => onPreviewScheme(scheme, scheme.previewText?.trim() || DEFAULT_SCHEME_PREVIEW_TEXT)}
+                        disabled={queueTasks.some((task) => task.id === schemePreviewTaskId && ['preparing', 'queued', 'running'].includes(task.status))}
+                        className="h-9 px-3 rounded-lg bg-[var(--accent)] text-white text-xs font-medium disabled:opacity-50">
+                        {queueTasks.some((task) => task.id === schemePreviewTaskId && ['preparing', 'queued', 'running'].includes(task.status)) ? '正在生成…' : '应用并生成预览图'}
+                      </button>
+                    </div>
+                    <label className="block">
+                      <span className="text-xs text-[var(--text-muted)] block mb-1">预览正文</span>
+                      <textarea rows={3} value={scheme.previewText ?? DEFAULT_SCHEME_PREVIEW_TEXT}
+                        onChange={(e) => updateScheme({ previewText: e.target.value })}
+                        className="w-full p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs leading-6" />
+                    </label>
+                    {schemePreviewTaskId && (() => {
+                      const task = queueTasks.find((item) => item.id === schemePreviewTaskId);
+                      return task?.error ? <p className="text-xs text-[var(--danger)]">{task.error}</p> : null;
+                    })()}
+                    {schemePreviewImage && (
+                      <div className="space-y-2">
+                        <img src={schemePreviewImage.imageDataUrl} alt="画风方案预览结果" className="w-full max-w-md rounded-lg border border-[var(--border-hairline)]" />
+                        <p className="text-[11px] text-[var(--text-muted)]">模型：{schemePreviewImage.recipe.model} · {schemePreviewImage.recipe.width}×{schemePreviewImage.recipe.height} · Seed：{schemePreviewImage.recipe.seed}</p>
+                      </div>
+                    )}
+                  </section>
                 </div>
               );
             })}

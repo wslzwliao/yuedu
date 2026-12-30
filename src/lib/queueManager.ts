@@ -62,6 +62,7 @@ export interface BackgroundExtractInput {
   characters: CharacterCard[];
   replaceRules: ReplaceRule[];
   fallbackContextSnippet?: string;
+  previewOnly?: boolean;
 }
 
 function reportClientLog(payload: {
@@ -189,6 +190,8 @@ class ImageQueueManager {
       width: defaultDims.width,
       height: defaultDims.height,
       noiseSchedule: scheme?.noiseSchedule || 'karras',
+      seed: scheme?.seed,
+      ...(input.previewOnly ? { previewOnly: true } : {}),
       rawSelection,
       ...(input.fallbackContextSnippet?.trim()
         ? { contextSnippet: input.fallbackContextSnippet.trim() }
@@ -281,6 +284,7 @@ class ImageQueueManager {
         task.width = dims.width;
         task.height = dims.height;
         task.noiseSchedule = scheme.noiseSchedule;
+      task.seed = scheme.seed;
         task.promptMode = promptMode;
         task.presetName = missingLlm
           ? translatedBody.translated ? '原文直发（已自动译英 · 未配LLM）' : '原文直发（未配LLM）'
@@ -678,7 +682,7 @@ class ImageQueueManager {
       }
 
       // TwinTail changes.characters is review-only; never route it through the generic auto-sync extractor.
-      const charDrafts = twinTailStoryboardEnabled ? [] : parseCharacterUpdatesFromRaw(rawOutput, scopedCharacters);
+      const charDrafts = input.previewOnly || twinTailStoryboardEnabled ? [] : parseCharacterUpdatesFromRaw(rawOutput, scopedCharacters);
       const nextMemoryBeforeSync = charDrafts.length > 0 ? await loadCharacterMemory() : null;
       const lockedCharacterIds = nextMemoryBeforeSync
         ? nextMemoryBeforeSync.records
@@ -774,6 +778,8 @@ class ImageQueueManager {
             width: frameDims.width,
             height: frameDims.height,
             noiseSchedule: scheme.noiseSchedule,
+            seed: scheme.seed,
+            ...(input.previewOnly ? { previewOnly: true } : {}),
             contextSnippet,
             promptMode,
             presetName: preset?.name || '双马尾柏宝绘分镜',
@@ -837,6 +843,7 @@ class ImageQueueManager {
       task.width = dims.width;
       task.height = dims.height;
       task.noiseSchedule = scheme.noiseSchedule;
+      task.seed = scheme.seed;
       task.contextSnippet = contextSnippet;
       task.promptMode = promptMode;
       task.presetName = localAiEnabled
@@ -906,6 +913,7 @@ class ImageQueueManager {
         task.width = dims.width;
         task.height = dims.height;
         task.noiseSchedule = scheme.noiseSchedule;
+      task.seed = scheme.seed;
         task.promptMode = promptMode;
         task.presetName = translatedBody.translated ? '原文直发（已自动译英 · 提炼兜底）' : '原文直发（提炼失败兜底）';
         task.fallbackReason = reason;
@@ -1205,7 +1213,7 @@ class ImageQueueManager {
         },
       };
 
-      await saveIllustration(illustration);
+      if (!task.previewOnly) await saveIllustration(illustration);
       task.status = 'done';
       task.resultId = illustration.id;
       saveRunHistory(finishRunRecord(loadRunHistory(), imageRun.record.id, { status: 'success', outputPreview: 'illustration:' + illustration.id, attempts: attemptsUsed }));

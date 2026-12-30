@@ -200,6 +200,8 @@ export interface ImageScheme {
   negativePrompt: string;
   endpointId?: string;
   preferredPromptMode?: PromptMode;
+  seed?: number;
+  previewText?: string;
 }
 
 export interface CharacterCard {
@@ -289,6 +291,8 @@ export interface QueueTask {
   createdAt: number;
   resultId?: string;
   attemptedEndpointIds?: string[];
+  /** Preview tasks are not saved to the gallery/database. */
+  previewOnly?: boolean;
   /** TwinTail storyboard grouping; absent for ordinary single-image tasks. */
   storyboardBatchId?: string;
   storyboardFrameIndex?: number;

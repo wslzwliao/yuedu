@@ -95,6 +95,8 @@ export default function App() {
   const [queueTasks, setQueueTasks] = useState<QueueTask[]>([]);
   const [importOpen, setImportOpen] = useState(false);
   const [lightboxIll, setLightboxIll] = useState<Illustration | null>(null);
+  const [schemePreviewImage, setSchemePreviewImage] = useState<Illustration | null>(null);
+  const [schemePreviewTaskId, setSchemePreviewTaskId] = useState<string | null>(null);
   const [lockedCharacterIds, setLockedCharacterIds] = useState<string[]>([]);
   const [characterLocksReady, setCharacterLocksReady] = useState(false);
   const [characterLocksLoadFailed, setCharacterLocksLoadFailed] = useState(false);
@@ -251,7 +253,9 @@ export default function App() {
     const unsub = imageQueue.subscribe((tasks, newIll) => {
       setQueueTasks(tasks);
       if (newIll) {
-        setIllustrations((prev) => [newIll, ...prev.filter((i) => i.id !== newIll.id)]);
+        const previewTask = tasks.find((task) => task.resultId === newIll.id && task.previewOnly);
+        if (previewTask) setSchemePreviewImage(newIll);
+        else setIllustrations((prev) => [newIll, ...prev.filter((i) => i.id !== newIll.id)]);
       }
     });
     return unsub;
@@ -377,6 +381,35 @@ export default function App() {
   const persistActiveEndpointId = (id: string) => {
     setActiveEndpointId(id);
     void saveKV('activeEndpointId', id);
+  };
+
+  const handlePreviewScheme = (scheme: ImageScheme, previewText: string) => {
+    const endpoint =
+      endpoints.find((item) => item.id === scheme.endpointId && item.enabled) ||
+      endpoints.find((item) => item.id === activeEndpointId && item.enabled) ||
+      endpoints.find((item) => item.enabled);
+    if (!endpoint) { showNotice('没有可用的生图接入点，请先启用一个接入点'); return; }
+    const now = Date.now();
+    const book: Book = activeBook || {
+      id: 'scheme-preview-book', title: '画风方案预览', author: '', format: 'txt',
+      chapterCount: 1, totalChars: previewText.length, createdAt: now, lastReadAt: now,
+      progress: { chapterIndex: 0, paragraphIndex: 0 }, conversionMode: 'none',
+    };
+    const chapter: Chapter = {
+      id: 'scheme-preview-chapter', bookId: book.id, index: 0,
+      title: '画风预览正文', paragraphs: [previewText],
+    };
+    const effectivePreset =
+      presets.find((item) => item.id === (activeBook?.defaultPresetId || activePresetId)) ||
+      presets.find((item) => item.id === activePresetId) || presets[0];
+    setSchemePreviewImage(null);
+    const task = imageQueue.enqueueFromSelection({
+      book, chapter, paragraphIndex: 0, selectedText: previewText,
+      preset: effectivePreset, scheme, endpoint,
+      characters: activeBook ? characters.filter((item) => !item.bookId || item.bookId === activeBook.id) : [],
+      replaceRules, previewOnly: true,
+    });
+    setSchemePreviewTaskId(task.id);
   };
 
   const handleRegenerateFromLightbox = async (ill: Illustration, edits: LightboxRegeneratePayload) => {
@@ -835,6 +868,9 @@ export default function App() {
                   activePresetId={activePresetId}
                   activeSchemeId={activeSchemeId}
                   activeEndpointId={activeEndpointId}
+                  schemePreviewImage={schemePreviewImage}
+                  schemePreviewTaskId={schemePreviewTaskId}
+                  onPreviewScheme={handlePreviewScheme}
                   onSetEndpoints={persistEndpoints}
                   onSetReaderSettings={persistReaderSettings}
                   onSetOpenaiConfig={persistOpenaiConfig}
