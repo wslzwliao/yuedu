@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { ApiLogsPanel } from './ApiLogsPanel';
 import {
+  filterAutoPayloadsByMinGap,
   generateAutoChapterPayloadsWithMemory,
   generateAutoParagraphPayloadWithMemory,
   type AutoEnqueuePayload,
@@ -865,7 +866,7 @@ export function ReaderView({
 
     manualChapterGenLockRef.current.add(targetChapter.id);
     window.setTimeout(() => manualChapterGenLockRef.current.delete(targetChapter.id), 700);
-    const payloads = generateAutoChapterPayloadsWithMemory({
+    const payloads = filterAutoPayloadsByMinGap(generateAutoChapterPayloadsWithMemory({
       mode: readerSettings.autoGenSelectionMode || 'visual',
       memory: readerSettings.chapterMemoryEnabled ? chapterMemories.find((item) => item.chapterId === targetChapter.id) : undefined,
       book,
@@ -880,7 +881,7 @@ export function ReaderView({
       stripTags: openaiConfig.customStripTags,
       customFocus: readerSettings.autoGenCustomFocus,
       maxSearchChars: readerSettings.autoGenMaxSearchChars ?? 12000,
-    });
+    }), excludedIndices, readerSettings.autoGenMinImageGap ?? 0);
 
     if (payloads.length === 0) {
       showAutoToast(
@@ -912,6 +913,7 @@ export function ReaderView({
     bookImagesByChapter,
     queueTasks,
     readerSettings.autoGenChapterCount,
+    readerSettings.autoGenMinImageGap,
     readerSettings.autoGenMaxSearchChars,
     readerSettings.autoGenSelectionMode,
     readerSettings.chapterMemoryEnabled,
@@ -969,7 +971,7 @@ export function ReaderView({
     }
 
     autoTriggeredKeysRef.current.add(chKey);
-    const payloads = generateAutoChapterPayloadsWithMemory({
+    const payloads = filterAutoPayloadsByMinGap(generateAutoChapterPayloadsWithMemory({
       mode: readerSettings.autoGenSelectionMode || 'visual',
       memory: readerSettings.chapterMemoryEnabled ? chapterMemories.find((item) => item.chapterId === chapter.id) : undefined,
       book,
@@ -984,7 +986,7 @@ export function ReaderView({
       stripTags: openaiConfig.customStripTags,
       customFocus: readerSettings.autoGenCustomFocus,
       maxSearchChars: readerSettings.autoGenMaxSearchChars ?? 12000,
-    });
+    }), new Set<number>(), readerSettings.autoGenMinImageGap ?? 0);
     if (payloads.length === 0) {
       showAutoToast('本章未检测到符合条件的女性人物画面，已跳过');
       return;
@@ -1423,7 +1425,7 @@ export function ReaderView({
     if (usesChapterMemory && chapterMemoryLoadedKey !== book.id) return;
     if (usesChapterMemory && chapterMemoryPending && finalChapter.id === chapter?.id) return;
     const recentTexts = recentAutoTextsRef.current.get(finalChapter.id) || [];
-    const payload = generateAutoParagraphPayloadWithMemory({
+    const selectedPayload = generateAutoParagraphPayloadWithMemory({
       mode: readerSettings.autoGenSelectionMode || 'visual',
       memory: readerSettings.chapterMemoryEnabled ? chapterMemories.find((item) => item.chapterId === finalChapter.id) : undefined,
       book,
@@ -1441,6 +1443,9 @@ export function ReaderView({
       recentTexts,
       maxSearchChars: readerSettings.autoGenPageMaxSearchChars ?? 2200,
     });
+    const payload = selectedPayload
+      ? filterAutoPayloadsByMinGap([selectedPayload], targetExcluded, readerSettings.autoGenMinImageGap ?? 0)[0] || null
+      : null;
     if (!payload) {
       showAutoToast(
         isNextChapterTarget
@@ -1483,6 +1488,7 @@ export function ReaderView({
     readerSettings.autoGenPageIntervalEnabled,
     readerSettings.autoGenPageLead,
     readerSettings.autoGenPageMaxSearchChars,
+    readerSettings.autoGenMinImageGap,
     readerSettings.autoGenCustomFocus,
     readerSettings.autoGenUseAiPrompt,
     bookImagesByChapter,
@@ -3754,6 +3760,22 @@ export function ReaderView({
                         <p className="text-[11px] text-[var(--text-muted)]">
                           可选 1–6 张，自动按区间均匀分布于搜索范围内
                         </p>
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <span className="text-xs font-medium block">最小插图间距</span>
+                            <span className="text-[11px] text-[var(--text-muted)]">按正文段落计算；0 表示不限制</span>
+                          </div>
+                          <NumericStepper
+                            label="最小间距"
+                            value={readerSettings.autoGenMinImageGap ?? 0}
+                            min={0}
+                            max={200}
+                            step={1}
+                            unit="段"
+                            compact
+                            onChange={(next) => onUpdateReaderSettings({ autoGenMinImageGap: next })}
+                          />
+                        </div>
                       <div className="flex items-center justify-between gap-3">
                         <div className="min-w-0">
                           <span className="text-xs font-medium block">每章最大搜索字数</span>
