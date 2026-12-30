@@ -440,12 +440,13 @@ export function ConfigView(props: ConfigViewProps) {
     fallback: string,
     options: TwinTailSettingOption[],
     prefixArgs: unknown[] = [],
+    disabled = false,
   ) => (
     <label className="block min-w-0 space-y-1.5">
       <span className="text-xs text-[var(--text-secondary)]">{label}</span>
       <select
         value={String(twinTailSettings[settingKey] ?? fallback)}
-        disabled={!twinTailEnabled}
+        disabled={!twinTailEnabled || disabled}
         onChange={(event) => applyTwinTailSetting(settingKey, setterName, event.target.value, prefixArgs)}
         className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] disabled:opacity-50"
       >
@@ -460,12 +461,13 @@ export function ConfigView(props: ConfigViewProps) {
     label: string,
     description: string,
     fallback = false,
+    disabled = false,
   ) => (
     <label className="flex items-start gap-3 rounded-xl border border-[var(--border-hairline)] p-3 cursor-pointer">
       <input
         type="checkbox"
         checked={(twinTailSettings[settingKey] ?? fallback) === true}
-        disabled={!twinTailEnabled}
+        disabled={!twinTailEnabled || disabled}
         onChange={(event) => applyTwinTailSetting(settingKey, setterName, event.target.checked)}
         className="mt-1 accent-[var(--accent)]"
       />
@@ -2961,15 +2963,15 @@ export function ConfigView(props: ConfigViewProps) {
               <p className="mt-1 text-xs text-[var(--text-secondary)] leading-5">下面的开关直接调用 TwinTail v5.6.31 原版设置接口，原版负责规则、识别、随机性格和请求增强；yuedu 不复制或改写这些规则。</p>
             </div>
             {renderTwinTailCheckbox('shushanSpecEnabled', 'setShushanSpecEnabled', '蜀山特化', '原版蜀山特化总开关。', false)}
-            {renderTwinTailSelect('shushanSpecMode', 'setShushanSpecMode', '蜀山模式', 'map', [{ value: 'map', label: '原版映射模式' }])}
+            {renderTwinTailSelect('shushanSpecMode', 'setShushanSpecMode', '蜀山模式', 'map', [{ value: 'map', label: '原版映射模式' }], [], twinTailSettings.shushanSpecEnabled !== true)}
             <div className="grid gap-2 sm:grid-cols-2">
-              {renderTwinTailCheckbox('shushanAutoStatureAnchor', 'setShushanAutoStatureAnchor', '新登场蜀山防 OOC', '沿用原版新登场人物锚定策略。', true)}
-              {renderTwinTailCheckbox('shushanStatureAnchorEnabled', 'setShushanStatureAnchorEnabled', '体型修正', '沿用原版体型识别与修正规则。', true)}
-              {renderTwinTailCheckbox('shushanExperienceAnchorEnabled', 'setShushanExperienceAnchorEnabled', '阅历修正', '沿用原版履历与阅历锚定规则。', true)}
-              {renderTwinTailCheckbox('shushanMindAnchorEnabled', 'setShushanMindAnchorEnabled', '心智修正', '沿用原版心智锚点规则。', false)}
-              {renderTwinTailCheckbox('shushanAnchorForceEnabled', 'setShushanAnchorForceEnabled', '强制修正（单次）', '沿用原版单次强制修正策略。', false)}
-              {renderTwinTailCheckbox('shushanAnchorForcePersist', 'setShushanAnchorForcePersist', '强制修正持续生效', '沿用原版持续开关策略。', false)}
-              {renderTwinTailCheckbox('shushanMindAnchorEscapeEnabled', 'setShushanMindAnchorEscapeEnabled', '心智锚点转义', '沿用原版转义方式。', false)}
+              {renderTwinTailCheckbox('shushanAutoStatureAnchor', 'setShushanAutoStatureAnchor', '新登场蜀山防 OOC', '沿用原版新登场人物锚定策略。', true, twinTailSettings.shushanSpecEnabled !== true)}
+              {renderTwinTailCheckbox('shushanStatureAnchorEnabled', 'setShushanStatureAnchorEnabled', '体型修正', '沿用原版体型识别与修正规则。', true, twinTailSettings.shushanSpecEnabled !== true)}
+              {renderTwinTailCheckbox('shushanExperienceAnchorEnabled', 'setShushanExperienceAnchorEnabled', '阅历修正', '沿用原版履历与阅历锚定规则。', true, twinTailSettings.shushanSpecEnabled !== true)}
+              {renderTwinTailCheckbox('shushanMindAnchorEnabled', 'setShushanMindAnchorEnabled', '心智修正', '沿用原版心智锚点规则。', false, twinTailSettings.shushanSpecEnabled !== true)}
+              {renderTwinTailCheckbox('shushanAnchorForceEnabled', 'setShushanAnchorForceEnabled', '强制修正（单次）', '沿用原版单次强制修正策略。', false, twinTailSettings.shushanSpecEnabled !== true)}
+              {renderTwinTailCheckbox('shushanAnchorForcePersist', 'setShushanAnchorForcePersist', '强制修正持续生效', '沿用原版持续开关策略。', false, twinTailSettings.shushanSpecEnabled !== true)}
+              {renderTwinTailCheckbox('shushanMindAnchorEscapeEnabled', 'setShushanMindAnchorEscapeEnabled', '心智锚点转义', '沿用原版转义方式。', false, twinTailSettings.shushanSpecEnabled !== true)}
             </div>
             <label className="block space-y-1">
               <span className="text-xs text-[var(--text-secondary)]">原版心智锚点模板</span>
@@ -2988,9 +2990,9 @@ export function ConfigView(props: ConfigViewProps) {
             <p className="text-xs text-[var(--text-secondary)]">性格池、DND 阵营匹配、全年龄判定、强制生成及防重复逻辑均由 TwinTail 原版执行。</p>
             <div className="grid gap-2 sm:grid-cols-2">
               {renderTwinTailCheckbox('shushanPersonaAnchorEnabled', 'setShushanPersonaAnchorEnabled', '随机性格', '原版新登场人物随机性格开关。', false)}
-              {renderTwinTailCheckbox('shushanPersonaAllAgesEnabled', 'setShushanPersonaAllAgesEnabled', '全年龄生效', '沿用原版全年龄生效策略。', false)}
-              {renderTwinTailCheckbox('shushanPersonaForceEnabled', 'setShushanPersonaForceEnabled', '强制生成（单次）', '沿用原版单次强制生成策略。', false)}
-              {renderTwinTailCheckbox('shushanPersonaForcePersist', 'setShushanPersonaForcePersist', '强制生成持续生效', '沿用原版持续开关策略。', false)}
+              {renderTwinTailCheckbox('shushanPersonaAllAgesEnabled', 'setShushanPersonaAllAgesEnabled', '全年龄生效', '沿用原版全年龄生效策略。', false, twinTailSettings.shushanPersonaAnchorEnabled !== true)}
+              {renderTwinTailCheckbox('shushanPersonaForceEnabled', 'setShushanPersonaForceEnabled', '强制生成（单次）', '沿用原版单次强制生成策略。', false, twinTailSettings.shushanPersonaAnchorEnabled !== true)}
+              {renderTwinTailCheckbox('shushanPersonaForcePersist', 'setShushanPersonaForcePersist', '强制生成持续生效', '沿用原版持续开关策略。', false, twinTailSettings.shushanPersonaAnchorEnabled !== true)}
             </div>
           </section>
           <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3">
@@ -3000,7 +3002,7 @@ export function ConfigView(props: ConfigViewProps) {
             </div>
             <div className="grid gap-2 sm:grid-cols-2">
               {renderTwinTailCheckbox('shushanNpcMemoEnabled', 'setShushanNpcMemoEnabled', '启用人物存档', '沿用原版人物存档总开关。', true)}
-              {renderTwinTailCheckbox('shushanNpcMemoAutoCreateEnabled', 'setShushanNpcMemoAutoCreateEnabled', '自动为新人物建档', '沿用原版自动建档策略。', false)}
+              {renderTwinTailCheckbox('shushanNpcMemoAutoCreateEnabled', 'setShushanNpcMemoAutoCreateEnabled', '自动为新人物建档', '沿用原版自动建档策略。', false, twinTailSettings.shushanNpcMemoEnabled === false)}
             </div>
             <ShushanMemoryPanel books={books} activeBookId={activeBookId} />
           </section>
