@@ -233,7 +233,9 @@ export function buildProviderRequest(input:ProviderRequestInput):ProviderRequest
       if (responseParts.length) contents.push({role:'user',parts:responseParts});
       continue;
     }
-    const parts = geminiParts(message.content);
+    const parts = message.role === 'assistant' && typeof message.content === 'string' && !message.content.trim()
+      ? []
+      : geminiParts(message.content);
     if (message.role === 'assistant' && Array.isArray(message.tool_calls)) {
       for (const rawCall of message.tool_calls) {
         if (!rawCall || typeof rawCall !== 'object') continue;
