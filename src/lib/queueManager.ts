@@ -41,7 +41,7 @@ import { buildDirectRawPrompt } from './directRawPrompt';
 import { translateRawTextForPrompt } from './translator';
 import { fetchAiWithRotation } from './aiEndpointRouter';
 import { isTwinTailBaiBaiImageRequest, parseTwinTailStoryboardOutput, prepareTwinTailIllustrationMessages, validateTwinTailStoryboard } from './twintailIllustrationAdapter';
-import { captureTwinTailShushanResponse, prepareTwinTailClientBody } from './twintailClientRequest';
+import { processTwinTailResponse, prepareTwinTailClientBody } from './twintailClientRequest';
 import { isTwinTailExternalPluginEnabled } from './twintailEmbeddedHost';
 
 type Listener = (tasks: QueueTask[], newIllustration?: Illustration) => void;
@@ -526,9 +526,11 @@ class ImageQueueManager {
             if (!res.ok) {
               throw new Error(data.error || `提炼提示词失败 (${res.status})`);
             }
-            const responseContent = (data.content || '').trim();
-            if (twinTailRequestId) captureTwinTailShushanResponse(twinTailRequestId, responseContent);
-            return responseContent;
+            const providerContent = data.content || '';
+            const decodedContent = twinTailRequestId
+              ? processTwinTailResponse(twinTailRequestId, providerContent)
+              : providerContent;
+            return decodedContent.trim();
           } catch (error) {
             throw error;
           }
