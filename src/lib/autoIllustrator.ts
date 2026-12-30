@@ -39,6 +39,7 @@ export interface AutoEnqueuePayload {
   contextSnippet: string;
   promptMode: PromptMode;
   presetName?: string;
+  requiresContextualInference?: boolean;
 }
 
 function buildLocalAutoPayload(params: {
@@ -52,6 +53,7 @@ function buildLocalAutoPayload(params: {
   endpoint: ImageEndpoint;
   defaultPromptMode: PromptMode;
   customFocus?: string;
+  requiresContextualInference?: boolean;
 }): AutoEnqueuePayload {
   const {
     book,
@@ -64,6 +66,7 @@ function buildLocalAutoPayload(params: {
     endpoint,
     defaultPromptMode,
     customFocus,
+    requiresContextualInference = false,
   } = params;
 
   const promptMode: PromptMode = scheme.preferredPromptMode || defaultPromptMode;
@@ -100,6 +103,7 @@ function buildLocalAutoPayload(params: {
     contextSnippet,
     promptMode,
     presetName: '本地直发（视觉词库）',
+    ...(requiresContextualInference ? { requiresContextualInference: true } : {}),
   };
 }
 
