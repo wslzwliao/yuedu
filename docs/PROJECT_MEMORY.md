@@ -129,3 +129,10 @@
 - 队列再次校验方案绑定，防止调用方传入的全局接口覆盖方案接口。
 - `previewOnly` 任务严格固定到指定 endpointId，不参与轮换/故障转移；若该接口不支持当前模型或在排队期间失效，任务报错，不会悄悄发往其他服务商。普通生图任务仍遵循现有接口轮换策略。
 - 核心测试覆盖两个画风绑定不同接口、绑定接口禁用不回退、未绑定时跟随默认接口。
+
+
+## 画风预览结果隔离修复
+
+- 画风预览图和预览任务 ID 必须按 `ImageScheme.id` 分别保存，不能使用全局单一图片/任务状态；否则每个画风卡片都会渲染最后一次生成的同一张图。
+- `QueueTask.previewSchemeId` 在 `enqueueFromSelection()` 的 `previewOnly` 任务中记录归属方案；队列完成后，`App.tsx` 按该 ID 写入对应预览图。TwinTail 分镜预览拆分成帧任务时也必须保留该归属 ID。
+- `ConfigView` 每张方案卡只读取 `schemePreviewImages[scheme.id]` 和 `schemePreviewTaskIds[scheme.id]`。重新生成某方案只清空该方案旧图，不影响其他方案。
