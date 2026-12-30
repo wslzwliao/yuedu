@@ -164,6 +164,7 @@ function getDb() {
         }
       },
     }).catch((error: unknown) => {
+      idbOpenDiagnostics = '收到 open error：' + (error instanceof Error ? error.name + ': ' + error.message : String(error));
       // Do not cache a rejected open request; a later retry must be able to reopen it.
       dbPromise = null;
       throw error;
