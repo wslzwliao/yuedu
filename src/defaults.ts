@@ -347,7 +347,7 @@ export const SAMPLE_BOOKS: Book[] = [
     progress: { chapterIndex: 0, paragraphIndex: 0 },
     conversionMode: 'none',
     defaultSchemeId: 'scheme-ln-portrait',
-    defaultPresetId: 'preset-balanced',
+    defaultPresetId: 'preset-yuedu-independent',
     encoding: 'UTF-8',
   },
   {
@@ -363,7 +363,7 @@ export const SAMPLE_BOOKS: Book[] = [
     progress: { chapterIndex: 0, paragraphIndex: 0 },
     conversionMode: 'none',
     defaultSchemeId: 'scheme-cinema-wide',
-    defaultPresetId: 'preset-balanced',
+    defaultPresetId: 'preset-yuedu-independent',
     encoding: 'EPUB',
   },
 ];
