@@ -1,5 +1,7 @@
 import type { CharacterCard } from '../types';
 
+// Shushan adapter maps TwinTail NPC memo semantics onto yuedu book/chapter storage.
+
 export type ShushanGender = 'female' | 'male' | 'neutral';
 export type ShushanAlignmentCode = 'LG' | 'NG' | 'CG' | 'LN' | 'TN' | 'CN' | 'LE' | 'NE' | 'CE';
 export interface ShushanMindMeta { tierCode: string; age: number | null; grade: string; note: string; }
