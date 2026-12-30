@@ -169,11 +169,7 @@ const SECTION_TABS: Array<{ id: ConfigSection; label: string }> = [
   { id: 'presets', label: '提示词预设' },
   { id: 'schemes', label: '画风方案' },
   { id: 'characters', label: '角色卡' },
-  { id: 'rules', label: '替换净化' },
-  { id: 'cleaning', label: '原文清洗' },
   { id: 'visual-lexicon', label: '视觉词库' },
-  { id: 'audit', label: '审核过滤' },
-  { id: 'local-ai', label: '本地 AI 插件' },
   { id: 'twintail', label: '双马尾接入' },
   { id: 'system', label: '系统更新' },
 ];
