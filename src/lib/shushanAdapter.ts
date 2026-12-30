@@ -125,16 +125,20 @@ export function upsertShushanNpcMemo(input:ShushanMemoryStore, params:{
   const records=[...store.records];if(index>=0)records[index]=next;else records.push(next);
   return normalizeShushanMemory({version:1,records});
 }
-export function recallShushanNpcMemos(input:ShushanMemoryStore,bookId:string,chapterIndex:number,limit=4):ShushanNpcMemo[]{
+export function recallShushanNpcMemos(input:ShushanMemoryStore,bookId:string,chapterIndex:number,limit=4,queryText=''):ShushanNpcMemo[]{
   return normalizeShushanMemory(input).records.filter(r=>r.bookId===bookId).sort((a,b)=>{
     const da=a.lastSeenChapterIndex<0?Number.MAX_SAFE_INTEGER:Math.abs(chapterIndex-a.lastSeenChapterIndex);
     const db=b.lastSeenChapterIndex<0?Number.MAX_SAFE_INTEGER:Math.abs(chapterIndex-b.lastSeenChapterIndex);
     return da-db||b.lastSeenAt-a.lastSeenAt;
+  }).filter((record) => {
+    const text = clean(queryText, 6000).toLocaleLowerCase();
+    if (!text) return false;
+    return [record.name, ...record.aliases].some((name) => name.length > 1 && text.includes(name.toLocaleLowerCase()));
   }).slice(0,Math.max(1,Math.min(12,limit)));
 }
 export function undoShushanNpcMemoRevision(input:ShushanMemoryStore,bookId:string,memoId:string):{store:ShushanMemoryStore;undone:boolean}{
   const store=normalizeShushanMemory(input),i=store.records.findIndex(r=>r.bookId===bookId&&r.id===memoId);
-  if(i<0)return {store,undone:false};const r=store.records[i],rev=r.revisions.at(-1);if(!rev)return {store,undone:false};
+  if(i<0)return {store,undone:false};const r=store.records[i],rev=r.revisions[r.revisions.length-1];if(!rev)return {store,undone:false};
   const records=[...store.records];records[i]={...r,gender:rev.gender,stature:rev.stature,experience:rev.experience,persona:rev.persona,mind:rev.mind,revisions:r.revisions.slice(0,-1),lastSeenAt:Date.now()};
   return {store:{version:1,records},undone:true};
 }
