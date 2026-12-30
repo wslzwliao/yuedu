@@ -222,7 +222,7 @@ export function prepareTwinTailClientBody(
               const body: Record<string, unknown> = { ...provider.body, messages: [...requestMessages] };
               const system = typeof body.system === 'string' ? body.system : '';
               delete body.system;
-              body.messages.unshift({
+              (body.messages as PipelineMessage[]).unshift({
                 role: 'system',
                 name: anthropicSystemBridgeName,
                 content: '[COMPANION ILLUSTRATION METADATA MODE v1]' + (system ? '\n\n' + system : ''),
