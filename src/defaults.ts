@@ -66,7 +66,7 @@ export const DEFAULT_ENDPOINTS: ImageEndpoint[] = [
     payloadFormat: 'novelai',
     concurrency: 1,
     enabled: true,
-    rotationEnabled: true,
+    rotationEnabled: false,
     priority: 10,
   },
   {
