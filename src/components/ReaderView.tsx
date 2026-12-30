@@ -84,7 +84,8 @@ interface ReaderViewProps {
     chapter: Chapter,
     paragraphIndex: number,
     selectedText: string,
-    userWish?: string
+    userWish?: string,
+    storyboardFramePolicy?: 'single' | 'preset'
   ) => void;
   onEnqueueImage: (payload: AutoEnqueuePayload) => void;
   onOpenLightbox: (ill: Illustration) => void;
@@ -783,7 +784,7 @@ export function ReaderView({
       const recent = recentAutoTextsRef.current.get(targetChapter.id) || [];
       recentAutoTextsRef.current.set(targetChapter.id, [...recent.slice(-9), payload.rawSelection]);
       if (useAi) {
-        onEnqueueFromSelection(targetChapter, payload.paragraphIndex, payload.rawSelection, focusWish);
+        onEnqueueFromSelection(targetChapter, payload.paragraphIndex, payload.rawSelection, focusWish, 'preset');
       } else {
         onEnqueueImage(payload);
       }
@@ -871,7 +872,7 @@ export function ReaderView({
       const prevList = recentAutoTextsRef.current.get(chapter.id) || [];
       recentAutoTextsRef.current.set(chapter.id, [...prevList.slice(-9), payload.rawSelection]);
       if (useAi) {
-        onEnqueueFromSelection(chapter, payload.paragraphIndex, payload.rawSelection, focusWish);
+        onEnqueueFromSelection(chapter, payload.paragraphIndex, payload.rawSelection, focusWish, 'preset');
       } else {
         onEnqueueImage(payload);
       }
@@ -1317,7 +1318,7 @@ export function ReaderView({
     autoTriggeredKeysRef.current.add(`p:${finalChapter.id}:${payload.paragraphIndex}`);
     recentAutoTextsRef.current.set(finalChapter.id, [...recentTexts.slice(-9), payload.rawSelection]);
     if (useAi) {
-      onEnqueueFromSelection(finalChapter, payload.paragraphIndex, payload.rawSelection, focusWish);
+      onEnqueueFromSelection(finalChapter, payload.paragraphIndex, payload.rawSelection, focusWish, 'preset');
     } else {
       onEnqueueImage(payload);
     }
