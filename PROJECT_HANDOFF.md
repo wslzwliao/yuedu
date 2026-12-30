@@ -989,4 +989,4 @@ CI 证据：
 
 ### CI 状态
 - classifier exact-signature fixtures 修复后，run `52680735266`（commit `975194d37ca0f6ec319c2d64b3096bd82074fed2`）通过。
-- model-family gate 与诊断字段的后续提交已推送；最新 run `52680930828`（commit `6e1333487dec97e94d80f50d5efc47488625365e`）当时仍在执行，待最终结果更新。
+- model-family gate 与诊断字段的后续提交已推送；run `52680930828`（commit `6e1333487dec97e94d80f50d5efc47488625365e`）已 success。随后新增 Tag-only compatibility hook 隔离测试，commit `f37af3a309f7626d6129d1e2fa98e41f21d0ab09`，等待其 CI 结果。
