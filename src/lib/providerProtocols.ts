@@ -72,6 +72,36 @@ function responsesContent(content:unknown):unknown {
   }
   return parts;
 }
+
+/** Convert the provider-neutral message representation to Responses API input items. */
+export function responsesInputFromMessages(messages: PipelineMessage[]): Record<string,unknown>[] {
+  const inputItems: Record<string,unknown>[] = [];
+  for (const message of messages) {
+    if (message.role === 'tool' || message.role === 'function') {
+      if (message.tool_call_id) inputItems.push({
+        type:'function_call_output',
+        call_id:message.tool_call_id,
+        output:textOf(message.content),
+      });
+      continue;
+    }
+    const content = responsesContent(message.content);
+    if (content && (typeof content === 'string' ? content.length > 0 : Array.isArray(content) && content.length > 0)) {
+      inputItems.push({role:message.role,content});
+    }
+    if (message.role === 'assistant' && Array.isArray(message.tool_calls)) {
+      for (const rawCall of message.tool_calls) {
+        if (!rawCall || typeof rawCall !== 'object') continue;
+        const call = rawCall as Record<string,unknown>;
+        const fn = call.function as Record<string,unknown>|undefined;
+        if (typeof call.id === 'string' && typeof fn?.name === 'string' && typeof fn.arguments === 'string') {
+          inputItems.push({type:'function_call',call_id:call.id,name:fn.name,arguments:fn.arguments});
+        }
+      }
+    }
+  }
+  return inputItems;
+}
 function anthropicContent(content:unknown):unknown {
   if(typeof content==='string')return content;
   if(!Array.isArray(content))return '';
@@ -107,24 +137,7 @@ export function buildProviderRequest(input:ProviderRequestInput):ProviderRequest
   }
   if(protocol==='responses'){
     const url=base.endsWith('/responses')?base:base.endsWith('/v1')?base+'/responses':base+'/v1/responses';
-    const inputItems: Record<string,unknown>[] = [];
-    for (const message of messages) {
-      if (message.role === 'tool' || message.role === 'function') {
-        if (message.tool_call_id) inputItems.push({type:'function_call_output',call_id:message.tool_call_id,output:textOf(message.content)});
-        continue;
-      }
-      const content = responsesContent(message.content);
-      if (content && (typeof content === 'string' ? content.length > 0 : Array.isArray(content) && content.length > 0)) inputItems.push({role:message.role,content});
-      if (message.role === 'assistant' && Array.isArray(message.tool_calls)) {
-        for (const rawCall of message.tool_calls) {
-          if (!rawCall || typeof rawCall !== 'object') continue;
-          const call = rawCall as Record<string,unknown>, fn = call.function as Record<string,unknown>|undefined;
-          if (typeof call.id === 'string' && typeof fn?.name === 'string' && typeof fn.arguments === 'string') {
-            inputItems.push({type:'function_call',call_id:call.id,name:fn.name,arguments:fn.arguments});
-          }
-        }
-      }
-    }
+    const inputItems = responsesInputFromMessages(messages);
     const body:Record<string,unknown>={model,input:inputItems,max_output_tokens:maxTokens,temperature};
     if(reasoningEffort)body.reasoning={effort:reasoningEffort};
     if(jsonMode)body.text={format:{type:'json_object'}};
