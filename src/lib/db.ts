@@ -11,6 +11,7 @@ import {
   SAMPLE_CHAPTERS,
 } from '../defaults';
 import { normalizeCharacterMemoryStore, type CharacterMemoryStore } from './characterMemory';
+import { appendChapterIllustrationMemory } from './chapterMemory';
 import type {
   Book,
   BookAsset,
@@ -542,7 +543,27 @@ export async function getChapterMemory(chapterId: string): Promise<ChapterMemory
 
 export async function saveChapterMemory(memory: ChapterMemory): Promise<void> {
   const db = await getDb();
-  await db.put('chapterMemories', memory);
+  const tx = db.transaction('chapterMemories', 'readwrite');
+  const existing = await tx.store.index('by-chapter').get(memory.chapterId);
+  // AI refreshes and manual edits must never erase illustration history recorded
+  // while the model request was in flight.
+  await tx.store.put({
+    ...memory,
+    illustrationHistory: existing?.illustrationHistory ?? memory.illustrationHistory,
+  });
+  await tx.done;
+}
+
+export async function appendSavedIllustrationToChapterMemory(
+  chapter: Chapter,
+  image: { id: string; paragraphIndex: number; summary: string; sceneKey?: string; createdAt: number }
+): Promise<void> {
+  const db = await getDb();
+  const tx = db.transaction('chapterMemories', 'readwrite');
+  const existing = await tx.store.index('by-chapter').get(chapter.id);
+  const updated = appendChapterIllustrationMemory(existing, chapter, image);
+  await tx.store.put(updated);
+  await tx.done;
 }
 
 export async function deleteChapterMemory(chapterId: string): Promise<void> {
