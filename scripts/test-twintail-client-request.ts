@@ -104,6 +104,14 @@ const tierCases = [
     messages: [{ role: 'user', content: '正文提到 positive_prompt 和 char_captions 字段，请解释字段含义。' }],
   },
 ] as const;
+const tagFixture = tierCases.find((item) => item.tier === 'baibai_image_tag');
+assert.ok(tagFixture, 'Tag fixture exists');
+const tagMessages = tagFixture.messages as unknown as import('../src/lib/requestPipeline').PipelineMessage[];
+assert.equal(isTwinTailBaiBaiImageRequest(tagMessages, 'gemini-4-hydrogen'), true);
+assert.equal(isTwinTailBaiBaiImageRequest(tagMessages, 'qwen-max'), true);
+assert.equal(isTwinTailBaiBaiImageRequest(tagMessages, 'qwen-plus'), false);
+assert.equal(isTwinTailBaiBaiImageRequest(tagMessages, 'text-embedding-3-large'), false);
+
 for (const item of tierCases) {
   assert.equal(
     classifyTwinTailBaiBaiTask(item.messages as unknown as import('../src/lib/requestPipeline').PipelineMessage[]),
