@@ -117,7 +117,7 @@ export function ShushanMemoryPanel({ books, activeBookId }: Props) {
     setEditingName(record.name);
     setEditingLocked(record.locked);
     setName(record.name);
-    setGender(record.gender || 'neutral');
+    setGender(record.gender === '女' ? 'female' : record.gender === '男' ? 'male' : 'neutral');
     setAliases(record.aliases?.join('、') || '');
     setStature(record.stature || '');
     setExperience(record.experience || '');
