@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { FileText, Image as ImageIcon, Library, Plus, SlidersHorizontal, X } from 'lucide-react';
 import { BookshelfView } from './components/BookshelfView';
+import { VisualTextReviewPanel } from './components/VisualTextReviewPanel';
 import type { LightboxRegeneratePayload } from './components/ImageLightbox';
 
 const ConfigView = lazy(() =>
@@ -32,6 +33,7 @@ import {
 import {
   mergeCharacterDrafts,
   type ExtractedCharacterDraft,
+  type VisualTextChangeDraft,
 } from './lib/characterExtractor';
 import {
   deleteBookAndData,
@@ -86,6 +88,7 @@ export default function App() {
   const [presets, setPresets] = useState<PromptPreset[]>(DEFAULT_PRESETS);
   const [schemes, setSchemes] = useState<ImageScheme[]>(DEFAULT_SCHEMES);
   const [characters, setCharacters] = useState<CharacterCard[]>(DEFAULT_CHARACTERS);
+  const [pendingVisualTextChanges, setPendingVisualTextChanges] = useState<VisualTextChangeDraft[]>([]);
   const [readerSettings, setReaderSettings] = useState<ReaderSettings>(DEFAULT_READER_SETTINGS);
 
   const [activePresetId, setActivePresetId] = useState<string>(DEFAULT_PRESETS[0].id);
@@ -283,6 +286,18 @@ export default function App() {
     imageQueue.setOpenAiConfigProvider(() => openaiConfigRef.current);
     imageQueue.setCharactersProvider(() => charactersRef.current);
     imageQueue.setCharacterUpdatesHandler(handleApplyCharacterUpdates);
+    imageQueue.setVisualTextChangesHandler((_bookId, drafts) => {
+      setPendingVisualTextChanges((previous) => {
+        const seen = new Set(previous.map((item) => `${item.name.toLowerCase()}|${item.action}|${item.details || ''}`));
+        const additions = drafts.filter((item) => {
+          const key = `${item.name.toLowerCase()}|${item.action}|${item.details || ''}`;
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
+        return [...previous, ...additions];
+      });
+    });
     const unsub = imageQueue.subscribe((tasks, newIll) => {
       setQueueTasks(tasks);
       if (newIll) {
@@ -392,6 +407,32 @@ export default function App() {
     setCharacters(next);
     void saveKV('characters', next);
   };
+  const confirmVisualTextChange = (draft: VisualTextChangeDraft) => {
+    if (!draft.matchedExistingId) return;
+    const current = charactersRef.current;
+    const target = current.find((character) => character.id === draft.matchedExistingId);
+    if (!target) {
+      showNotice('角色卡已不存在，请重新提炼后审核');
+      setPendingVisualTextChanges((items) => items.filter((item) => item.id !== draft.id));
+      return;
+    }
+    const next = current.map((character) => {
+      if (character.id !== draft.matchedExistingId) return character;
+      if (draft.action === 'remove') {
+        return { ...character, visualTextDetails: undefined };
+      }
+      return { ...character, visualTextDetails: draft.details?.trim() || character.visualTextDetails };
+    });
+    charactersRef.current = next;
+    persistCharacters(next);
+    setPendingVisualTextChanges((items) => items.filter((item) => item.id !== draft.id));
+    showNotice(draft.action === 'remove' ? '已从角色卡移除固定视觉设定' : '已保存角色固定视觉设定');
+  };
+
+  const dismissVisualTextChange = (draftId: string) => {
+    setPendingVisualTextChanges((items) => items.filter((item) => item.id !== draftId));
+  };
+
   const persistReaderSettings = (patch: Partial<ReaderSettings>) => {
     setReaderSettings((prev) => {
       const next = { ...prev, ...patch };
@@ -983,6 +1024,12 @@ export default function App() {
           />
         )}
       </Suspense>
+
+      <VisualTextReviewPanel
+        drafts={pendingVisualTextChanges}
+        onConfirm={confirmVisualTextChange}
+        onDismiss={dismissVisualTextChange}
+      />
 
       {notice && (
         <div className="fixed left-1/2 -translate-x-1/2 bottom-20 lg:bottom-8 z-50 px-4 py-2 rounded-full bg-[var(--text-primary)] text-[var(--bg-canvas)] text-xs font-medium shadow-lg pointer-events-none whitespace-nowrap">
