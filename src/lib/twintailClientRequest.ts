@@ -266,9 +266,17 @@ export function prepareTwinTailClientBody(
           delete body.messages;
           delete body.__yueduGoogleNativeBridge;
         }
-        if (input.protocol === 'responses' && Array.isArray(body.messages)) {
-          body.input = responsesInputFromMessages(body.messages as PipelineMessage[]);
-          delete body.messages;
+        if (input.protocol === 'responses') {
+          if (Array.isArray(body.messages)) {
+            body.input = responsesInputFromMessages(body.messages as PipelineMessage[]);
+            delete body.messages;
+          }
+          // TwinTail's Gemini-family Story policy uses the OpenAI-compatible
+          // max_tokens field; Responses API names the same limit max_output_tokens.
+          if (typeof body.max_tokens === 'number') {
+            body.max_output_tokens = body.max_tokens;
+            delete body.max_tokens;
+          }
         }
         let anthropicNormalized = false;
         if (input.protocol === 'anthropic') {
