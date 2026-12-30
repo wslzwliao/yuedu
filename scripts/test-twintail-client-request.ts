@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { prepareTwinTailClientBody } from '../src/lib/twintailClientRequest';
-import { classifyTwinTailBaiBaiTask, isTwinTailBaiBaiImageRequest } from '../src/lib/twintailIllustrationAdapter';
+import { classifyTwinTailBaiBaiTask, isTwinTailBaiBaiImageRequest, twinTailIllustrationRequestHook } from '../src/lib/twintailIllustrationAdapter';
 
 const previousWindow = (globalThis as { window?: unknown }).window;
 const host = {
@@ -104,6 +104,28 @@ const tierCases = [
     messages: [{ role: 'user', content: '正文提到 positive_prompt 和 char_captions 字段，请解释字段含义。' }],
   },
 ] as const;
+const tagHookMessages = [{ role: 'system', content: '你是严谨的剧情画面规划与生图提示词编写员。' }];
+const tagHookResult = twinTailIllustrationRequestHook.beforeRequest!(
+  tagHookMessages as unknown as import('../src/lib/requestPipeline').PipelineMessage[],
+  { protocol: 'openai', model: 'gemini-4-hydrogen', taskKind: 'illustration-prompt', attempt: 0 },
+);
+assert.notEqual(tagHookResult, tagHookMessages, 'Tag request receives illustration compatibility guidance');
+assert.ok(String(tagHookResult[0]?.content).includes('[Yuedu × TwinTail illustration compatibility]'));
+
+const charHookMessages = [{ role: 'system', content: '你是外貌 tag 转换器。把给出的角色中文外貌描述拆成固定字段的 danbooru 短 tag。' }];
+const charHookResult = twinTailIllustrationRequestHook.beforeRequest!(
+  charHookMessages as unknown as import('../src/lib/requestPipeline').PipelineMessage[],
+  { protocol: 'openai', model: 'gemini-4-hydrogen', taskKind: 'character-extraction', attempt: 0 },
+);
+assert.equal(charHookResult, charHookMessages, 'Char task does not receive Tag-specific guidance');
+
+const workflowHookMessages = [{ role: 'system', content: '你是 ComfyUI API 格式工作流的动态参数定位器。' }];
+const workflowHookResult = twinTailIllustrationRequestHook.beforeRequest!(
+  workflowHookMessages as unknown as import('../src/lib/requestPipeline').PipelineMessage[],
+  { protocol: 'openai', model: 'gemini-4-hydrogen', taskKind: 'text-analysis', attempt: 0 },
+);
+assert.equal(workflowHookResult, workflowHookMessages, 'Workflow passthrough does not receive Tag-specific guidance');
+
 const tagFixture = tierCases.find((item) => item.tier === 'baibai_image_tag');
 assert.ok(tagFixture, 'Tag fixture exists');
 const tagMessages = tagFixture.messages as unknown as import('../src/lib/requestPipeline').PipelineMessage[];
