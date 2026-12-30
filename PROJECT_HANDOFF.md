@@ -1127,3 +1127,13 @@ CI 证据：
 - Gemini 原生路径沿用 TwinTail 原版 Google-native 分支；该原版分支不会执行其 OpenAI messages 路径的插件 helper-tool transport 决策。yuedu 自己的 submit_story_output 分镜 carrier 仍按 Gemini functionDeclarations 提供，但不能把这视为 TwinTail 原生 helper-tool transport 已支持。
 - 原生思维链不是目标；继续保留 TwinTail 默认 pluginNativeThinkingMode=forbid。
 - 上述新桥接仍是 adapter/mock contract 与源码组装/CI 验证，尚未替代用户实际 provider endpoint 联调。
+
+
+### 28.1 Anthropic 原生消息双向序列化补充
+- 进一步审计发现，不能把内部 PipelineMessage 数组直接放入 Anthropic 请求的 messages：那会把 system/developer 角色、OpenAI image_url 块和 OpenAI tool_calls 原样泄漏到 Anthropic endpoint。
+- providerProtocols.ts 抽出并导出 anthropicSystemFromPipeline() 与 anthropicMessagesFromPipeline()；普通 provider builder 和 TwinTail 桥接后的回写共用同一序列化逻辑。
+- Anthropic 桥接现在只把非 system/developer 对话消息作为临时 messages，并把合并后的 system 内容放入专用临时 system message；TwinTail 处理后，system/developer 改写回到顶层 system，user/assistant/tool 消息重新序列化为 Anthropic 原生消息。
+- 回写支持 Anthropic 原生 text block、base64 image block、assistant tool_use、tool_result；临时 bridge message 与内部 name 标记不会发送给 provider。
+- fixture 覆盖 system/header 与 reader instructions 保留、TwinTail 对 system 改写回写、用户消息原生 text block、图片 base64 block、tool_use 与 tool_result。
+- 相关提交：66f2cf8b67577b394315d53bea1075f3950c2604、f542e15edb8944d7cfcbc3b4225fd228ba8261c3、320d4f164205e6bb0f2861d228ca5b9d76db0de7。
+- Actions run 52688899528 success（TypeScript、全部测试、TwinTail 嵌入源码组装与 production build 通过）。
