@@ -9,7 +9,7 @@ export interface PipelineMessage {
 }
 export interface ResponseClassification {
   outcome: 'success' | 'empty' | 'refusal' | 'truncated' | 'tool-call' | 'error';
-  finishReason: string; text: string; reasoning: string; refusal: string; toolCalls: unknown[];
+  finishReason: string; rawFinishReason?: string; text: string; reasoning: string; refusal: string; toolCalls: unknown[];
 }
 const REFUSAL_PATTERNS = [
   /我无法(?:根据|按照|基于|为您|为你|处理|生成|提供|完成)/,
@@ -168,7 +168,7 @@ export function extractProviderResponse(raw: unknown): ResponseClassification {
     const call = (part as Record<string, unknown>).functionCall;
     if (call && typeof call === 'object') {
       const fn = call as Record<string, unknown>;
-      if (typeof fn.name === 'string') toolCalls.push({id:typeof fn.id==='string'?fn.id:'gemini-function-call',type:'function',function:{name:fn.name,arguments:JSON.stringify(fn.args ?? {})}});
+      if (typeof fn.name === 'string') toolCalls.push({...call, id:typeof fn.id==='string'?fn.id:'gemini-function-call', provider:'gemini', type:'function', function:{name:fn.name,arguments:JSON.stringify(fn.args ?? {})}});
     }
   }
   if (Array.isArray(data.content)) {
@@ -176,7 +176,7 @@ export function extractProviderResponse(raw: unknown): ResponseClassification {
       if (!block || typeof block !== 'object') continue;
       const item = block as Record<string, unknown>;
       if (item.type === 'tool_use' && typeof item.name === 'string') {
-        toolCalls.push({id:typeof item.id==='string'?item.id:'anthropic-tool-use',type:'function',function:{name:item.name,arguments:JSON.stringify(item.input ?? {})}});
+        toolCalls.push({...item, id:typeof item.id==='string'?item.id:'anthropic-tool-use', provider:'anthropic', type:'function', function:{name:item.name,arguments:JSON.stringify(item.input ?? {})}});
       }
     }
   }
@@ -185,16 +185,16 @@ export function extractProviderResponse(raw: unknown): ResponseClassification {
       if (!item || typeof item !== 'object') continue;
       const call = item as Record<string, unknown>;
       if (call.type === 'function_call' && typeof call.name === 'string') {
-        toolCalls.push({id:typeof call.call_id==='string'?call.call_id:'responses-function-call',type:'function',function:{name:call.name,arguments:typeof call.arguments==='string'?call.arguments:JSON.stringify(call.arguments ?? {})}});
+        toolCalls.push({...call, id:typeof call.call_id==='string'?call.call_id:'responses-function-call', provider:'responses', type:'function', function:{name:call.name,arguments:typeof call.arguments==='string'?call.arguments:JSON.stringify(call.arguments ?? {})}});
       }
     }
   }
   const isRefusal = refusal.trim() || finishRaw === 'refusal' || finishRaw === 'SAFETY' || Boolean(promptFeedback?.blockReason) || REFUSAL_PATTERNS.some(re => re.test(text));
   const recoveredToolCalls = recoverToolCallArguments(toolCalls);
-  if (isRefusal) return { outcome:'refusal', finishReason, text, reasoning, refusal:refusal || ((finishRaw === 'refusal' || finishRaw === 'SAFETY') ? finishRaw : String(promptFeedback?.blockReason ?? '')), toolCalls:recoveredToolCalls };
-  if (recoveredToolCalls.length) return { outcome:'tool-call', finishReason, text, reasoning, refusal, toolCalls:recoveredToolCalls };
-  if (finishReason === 'length') return { outcome:'truncated', finishReason, text, reasoning, refusal, toolCalls:recoveredToolCalls };
-  return { outcome: text ? 'success' : 'empty', finishReason, text, reasoning, refusal, toolCalls:recoveredToolCalls };
+  if (isRefusal) return { outcome:'refusal', finishReason, rawFinishReason:finishRaw, text, reasoning, refusal:refusal || ((finishRaw === 'refusal' || finishRaw === 'SAFETY') ? finishRaw : String(promptFeedback?.blockReason ?? '')), toolCalls:recoveredToolCalls };
+  if (recoveredToolCalls.length) return { outcome:'tool-call', finishReason, rawFinishReason:finishRaw, text, reasoning, refusal, toolCalls:recoveredToolCalls };
+  if (finishReason === 'length') return { outcome:'truncated', finishReason, rawFinishReason:finishRaw, text, reasoning, refusal, toolCalls:recoveredToolCalls };
+  return { outcome: text ? 'success' : 'empty', finishReason, rawFinishReason:finishRaw, text, reasoning, refusal, toolCalls:recoveredToolCalls };
 }
 /** Output hygiene: remove known internal helper tails, not ordinary prose. */
 export function cleanReaderOutput(input: string, customTags: string[] = []): string {
