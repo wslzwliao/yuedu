@@ -387,7 +387,6 @@ class ImageQueueManager {
       const memoryStore = await loadCharacterMemory();
       const bookMemoryRecords = memoryStore.records.filter((r) => r.bookId === book.id);
       const chapterCastHint = formatChapterCastHint(bookMemoryRecords, chapter.index);
-      const protectedCharTerms = scopedCharacters.flatMap((c) => [c.name, ...(c.aliases || [])]);
       // Keep original text/context intact; the retired cleaning layer is no longer applied.
       const cleanedSelection = rawSelection;
       const cleanedContext = contextSnippet;
@@ -538,7 +537,7 @@ class ImageQueueManager {
           allowJsonMode = true,
           sourceLabel = '手动选区'
         ): Promise<string> => {
-          const filtered = { messages: msgs };
+          const filtered = msgs;
           try {
             const requestProtocol = cloudConfig.protocol || 'openai';
             const requestTokens = Math.max(cloudConfig.maxTokens || 1600, tokens);
@@ -552,7 +551,7 @@ class ImageQueueManager {
               baseUrl: cloudConfig.baseUrl,
               apiKey: cloudConfig.apiKey,
               model: cloudConfig.model,
-              messages: filtered.messages as unknown as Record<string, unknown>[],
+              messages: filtered as unknown as Record<string, unknown>[],
               temperature: cloudConfig.temperature,
               maxTokens: requestTokens,
               reasoningEffort: cloudConfig.reasoningEffort || '',
@@ -576,7 +575,7 @@ class ImageQueueManager {
                 protocol: requestProtocol,
                 apiKey: cloudConfig.apiKey,
                 model: cloudConfig.model,
-                messages: filtered.messages,
+                messages: filtered,
                 temperature: cloudConfig.temperature,
                 maxTokens: requestTokens,
                 reasoningEffort: cloudConfig.reasoningEffort || '',
@@ -591,9 +590,9 @@ class ImageQueueManager {
             if (!res.ok) {
               throw new Error(data.error || `提炼提示词失败 (${res.status})`);
             }
-            return filtered.restoreText((data.content || '').trim());
-          } finally {
-            filtered.dispose();
+            return (data.content || '').trim();
+          } catch (error) {
+            throw error;
           }
         };
 
