@@ -99,8 +99,8 @@ export default function App() {
   const [queueTasks, setQueueTasks] = useState<QueueTask[]>([]);
   const [importOpen, setImportOpen] = useState(false);
   const [lightboxIll, setLightboxIll] = useState<Illustration | null>(null);
-  const [schemePreviewImage, setSchemePreviewImage] = useState<Illustration | null>(null);
-  const [schemePreviewTaskId, setSchemePreviewTaskId] = useState<string | null>(null);
+  const [schemePreviewImages, setSchemePreviewImages] = useState<Record<string, Illustration>>({});
+  const [schemePreviewTaskIds, setSchemePreviewTaskIds] = useState<Record<string, string>>({});
   const [lockedCharacterIds, setLockedCharacterIds] = useState<string[]>([]);
   const [characterLocksReady, setCharacterLocksReady] = useState(false);
   const [characterLocksLoadFailed, setCharacterLocksLoadFailed] = useState(false);
@@ -303,7 +303,9 @@ export default function App() {
       setQueueTasks(tasks);
       if (newIll) {
         const previewTask = tasks.find((task) => task.resultId === newIll.id && task.previewOnly);
-        if (previewTask) setSchemePreviewImage(newIll);
+        if (previewTask?.previewSchemeId) {
+          setSchemePreviewImages((previous) => ({ ...previous, [previewTask.previewSchemeId!]: newIll }));
+        }
         else setIllustrations((prev) => [newIll, ...prev.filter((i) => i.id !== newIll.id)]);
       }
     });
@@ -477,7 +479,11 @@ export default function App() {
     const effectivePreset =
       presets.find((item) => item.id === (activeBook?.defaultPresetId || activePresetId)) ||
       presets.find((item) => item.id === activePresetId) || presets[0];
-    setSchemePreviewImage(null);
+    setSchemePreviewImages((previous) => {
+      const next = { ...previous };
+      delete next[scheme.id];
+      return next;
+    });
     const task = imageQueue.enqueueFromSelection({
       book, chapter, paragraphIndex: 0, selectedText: previewText,
       preset: effectivePreset, scheme, endpoint,
@@ -485,7 +491,7 @@ export default function App() {
       readerSettings,
       previewOnly: true,
     });
-    setSchemePreviewTaskId(task.id);
+    setSchemePreviewTaskIds((previous) => ({ ...previous, [scheme.id]: task.id }));
   };
 
   const handleRegenerateFromLightbox = async (ill: Illustration, edits: LightboxRegeneratePayload) => {
@@ -947,8 +953,8 @@ export default function App() {
                   activePresetId={activePresetId}
                   activeSchemeId={activeSchemeId}
                   activeEndpointId={activeEndpointId}
-                  schemePreviewImage={schemePreviewImage}
-                  schemePreviewTaskId={schemePreviewTaskId}
+                  schemePreviewImages={schemePreviewImages}
+                  schemePreviewTaskIds={schemePreviewTaskIds}
                   onPreviewScheme={handlePreviewScheme}
                   onSetEndpoints={persistEndpoints}
                   onSetReaderSettings={persistReaderSettings}
