@@ -1423,6 +1423,7 @@ CI 证据：
 - `src/lib/queueManager.ts` 在正式插图成功写入 IndexedDB 后，读取对应章节记忆并追加插图历史；记录包含插图 ID、段落索引、正文片段摘要和创建时间。
 - 仅正式插图走该流程；画风预览任务不记录。排队中或生图失败不会写入。插图已保存后，即使章节记忆读取/写入失败，也不会把成功图片任务改判为失败。
 - 章节尚无 AI 记忆时会创建状态为 `empty` 的轻量记录，不会把它伪装成 `ready`；已有 `ready/stale` 状态与摘要/视觉片段保持原样，重复插图 ID 会更新而不重复追加，历史最多保留 40 条。
+- IndexedDB 追加使用单个 readwrite transaction；普通记忆保存也会保留数据库中最新的 illustrationHistory，避免后台 AI 分析与生图并发时互相覆盖。修正了章节解析逻辑：前一章记忆只作为上下文，不再把前一章的插图历史错误复制到本章。
 - 新增 `scripts/test-chapter-memory-history.ts`，覆盖首次记录、ready/stale 状态保留、重复 ID 幂等和 40 条上限；已加入 npm script 与 GitHub Actions。
 - 本轮提交：`4577e4bf`（队列接线）、`6261c19c`（测试）、`b58fc524`（测试脚本）、`301156a9`（CI）、`7fc2d483`（修正重复类型导入）。
 - 等待最新 GitHub Actions 验证；尚未在用户本机浏览器实测真实生图后的 IndexedDB 记录。
