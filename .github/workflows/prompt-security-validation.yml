@@ -33,6 +33,8 @@ jobs:
       - name: Chapter memory AI tests
         run: npm run test:chapter-memory-ai
 
+      - name: Chapter illustration history tests
+        run: npm run test:chapter-memory-history
       - name: Automatic selection tests
         run: npm run test:auto-selection
 
