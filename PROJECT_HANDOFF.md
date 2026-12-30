@@ -943,3 +943,24 @@ CI 证据：
 4. 记忆摘要、查询重写、通用插件接管、三红/呼噜等不属于当前绘画提示词增强范围。
 
 上述是源码静态调用链核对，不代表 yuedu 已实现 Char/Workflow，也不代表这些功能已在真实模型上联调。
+
+
+## 20. BaiBai tier classifier 首轮适配（2026-12-30）
+
+### 本轮代码变更
+- `src/lib/twintailIllustrationAdapter.ts` 新增 `classifyTwinTailBaiBaiTask()`，显式返回 `baibai_image_tag` / `baibai_image_char` / `baibai_image_workflow` / `null)。
+- Tag 分类保留当前已联调成功的识别条件，并补上原版分类器中“角色固定外貌库 + 目标正文”组合特征；Tag 优先级高于 Char / Workflow。
+- Char 使用原版专属 system prompt 与 Danbooru 字段说明的强特征识别。
+- Workflow 使用 ComfyUI workflow assistant 的 system prompt / user prompt 强特征识别。
+- 旧 `isTwinTailBaiBaiImageRequest()` 保留为兼容包装，仅当 tier 为 `baibai_image_tag` 时返回 true。因此现有 `submit_story_output` 工具传输仍只用于 Tag/分镜，不会错误应用到 Char 或 Workflow。
+- `scripts/test-twintail-client-request.ts` 新增 Tag / Char / Workflow / 普通文本的正反例，并断言只有 Tag 有分镜工具传输资格。
+- `.github/workflows/prompt-security-validation.yml` 新增执行 `test:twintail-client-request` 的步骤。
+
+### GitHub 提交
+- `7131e9634c8a1a4a3f9e1ec948fede258e50ea4b`：原版 BaiBai tier classifier 映射。
+- `68d90f2aa41d5f916b1826a0cea75819821e8245`：增加 tier fixtures。
+- `c06f22bd02453da682432a41da7e0fb66aba0ef9`：将 fixture 纳入 main 验证 workflow。
+- 当前验证 run `52679266679` 正在执行；完成前不能宣称本轮测试通过。
+
+### 当前阶段结论
+本轮只建立了明确的任务分类和回归保护，没有改变已验证的 Tag 请求处理/工具传输行为；Char / Workflow 目前只是分类能力，尚未新增独立产品调用入口或真实联调。下一步先等待 CI 结果，再根据失败修正；CI 通过后继续核对 Tag 的策略参数和请求上下文映射。
