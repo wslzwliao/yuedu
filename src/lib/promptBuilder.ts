@@ -513,7 +513,7 @@ export function ensureSelectionInMessages(
     `【本次必须围绕的目标正文（优先级最高，请严格依此段画面提炼）】\n${selection}`,
     ...(context
       ? [
-          `【前后文参考（仅用于确认人称指代与角色延续状态，勿把其中其他动作或场景画入）】\n${context}`,
+          `${contextLabel}\n${context}`,
         ]
       : []),
     ...(wish ? [`【用户画面要求（高权重）】\n${wish}`] : []),
