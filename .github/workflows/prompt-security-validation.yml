@@ -41,6 +41,8 @@ jobs:
 
       - name: Reader adapter tests
         run: npm run test:reader-adapter
+      - name: TwinTail client request and BaiBai tier fixtures
+        run: npm run test:twintail-client-request
 
       - name: Production build
         run: npm run build
