@@ -1,4 +1,5 @@
 import type { OpenAiConfig } from '../types';
+import { fetchAiWithRotation } from './aiEndpointRouter';
 import { loadKV } from './db';
 import { DEFAULT_LOCAL_AI_SETTINGS, type LocalAiSettings } from './localAiPlugin';
 import { extractTagHintsFromText } from './visualSceneLexicon';
@@ -279,7 +280,8 @@ async function callOpenAiCompatibleTranslate(
     protocol?: string;
     maxTokens?: number;
   },
-  isLocal = false
+  isLocal = false,
+  rotationConfig?: OpenAiConfig
 ): Promise<string> {
   if (!config.baseUrl.trim() || !config.model.trim()) {
     throw new Error(
@@ -338,24 +340,34 @@ async function callOpenAiCompatibleTranslate(
     }
   }
 
-  const res = await fetch('/api/proxy/openai', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-log-source': encodeURIComponent(isLocal ? '本地模型翻译' : '提示词翻译'),
-    },
-    body: JSON.stringify({
+  const { response: res } = await fetchAiWithRotation(
+    rotationConfig || ({
+      protocol: (config.protocol || 'openai') as OpenAiConfig['protocol'],
       baseUrl: config.baseUrl,
-      protocol: config.protocol || 'openai',
       apiKey: config.apiKey,
       model: config.model,
+      temperature: 0.2,
+      maxTokens,
+      contextBefore: 0,
+      contextAfter: 0,
+      promptMode: 'tags',
+      customStripTags: '',
+      reasoningEffort: '',
+      jsonMode: false,
+    } as OpenAiConfig),
+    (endpoint) => ({
+      baseUrl: endpoint.baseUrl,
+      protocol: endpoint.protocol,
+      apiKey: endpoint.apiKey,
+      model: endpoint.model,
       messages,
       temperature: 0.2,
       maxTokens,
       reasoningEffort: '',
       jsonMode: false,
     }),
-  });
+    isLocal ? '本地模型翻译' : '提示词翻译'
+  );
   const data = (await res.json().catch(() => ({}))) as { content?: string; error?: string };
   if (!res.ok) {
     throw new Error(data.error || `翻译请求失败（HTTP ${res.status}）`);
@@ -456,7 +468,8 @@ export async function translatePromptText(
       protocol: openaiConfig.protocol || 'openai',
       maxTokens: openaiConfig.maxTokens,
     },
-    false
+    false,
+    openaiConfig
   );
   return { text: translated, backend: 'cloud' };
 }
