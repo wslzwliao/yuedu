@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { prepareTwinTailClientBody } from '../src/lib/twintailClientRequest';
 import { classifyTwinTailBaiBaiTask, extractTwinTailStoryboardToolOutput, isTwinTailBaiBaiImageRequest, parseTwinTailStoryboardOutput, twinTailIllustrationRequestHook } from '../src/lib/twintailIllustrationAdapter';
 import { extractProviderResponse } from '../src/lib/requestPipeline';
+import { anthropicMessagesFromPipeline } from '../src/lib/providerProtocols';
 import { parseLlmPromptOutput } from '../src/lib/promptBuilder';
 
 const previousWindow = (globalThis as { window?: unknown }).window;
@@ -341,6 +342,17 @@ try {
   assert.ok((anthropicSystemBridgeBody?.system as string).includes('画面内容以本轮明确标记的目标正文为唯一来源'), 'reader compatibility instructions remain in the restored system prompt');
   assert.ok((anthropicSystemBridgeBody?.system as string).endsWith('[TwinTail transformed]'), 'TwinTail system transformations survive restoration');
   assert.ok(!(anthropicSystemBridgeBody?.messages as Array<Record<string, unknown>>).some((message) => message.name === '__yuedu_twintail_system_bridge__'), 'temporary Anthropic system message is removed before provider delivery');
+  const restoredAnthropicMessages = anthropicSystemBridgeBody?.messages as Array<Record<string, unknown>>;
+  assert.equal(restoredAnthropicMessages[0]?.role, 'user', 'Anthropic bridge restores only provider-supported conversation roles');
+  assert.deepEqual(restoredAnthropicMessages[0]?.content, [{ type: 'text', text: '【目标正文】夜幕降临。' }], 'Anthropic bridge serializes transformed user text into native content blocks');
+  const anthropicNativeMessages = anthropicMessagesFromPipeline([
+    { role: 'user', content: [{ type: 'text', text: 'image input' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }] },
+    { role: 'assistant', content: '', tool_calls: [{ id: 'call-1', type: 'function', function: { name: 'submit_story_output', arguments: '{"ok":true}' } }] },
+    { role: 'tool', name: 'submit_story_output', tool_call_id: 'call-1', content: 'tool result' },
+  ]);
+  assert.deepEqual((anthropicNativeMessages[0]?.content as Array<Record<string, unknown>>)[1], { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }, 'Anthropic image content is restored to native base64 blocks');
+  assert.deepEqual((anthropicNativeMessages[1]?.content as Array<Record<string, unknown>>)[0], { type: 'tool_use', id: 'call-1', name: 'submit_story_output', input: { ok: true } }, 'Anthropic assistant tool calls are restored to tool_use blocks');
+  assert.deepEqual((anthropicNativeMessages[2]?.content as Array<Record<string, unknown>>)[0], { type: 'tool_result', tool_use_id: 'call-1', content: 'tool result' }, 'Anthropic tool results are restored to tool_result blocks');
 
   const responsesRestoredBody = prepareTwinTailClientBody({
     protocol: 'responses',
