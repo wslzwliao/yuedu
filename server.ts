@@ -9,7 +9,7 @@ import dns from 'dns/promises';
 import net from 'net';
 import os from 'os';
 import path from 'path';
-import { extractProviderResponse } from './src/lib/requestPipeline.ts';
+import { extractProviderResponse, sanitizeProviderToolCalls } from './src/lib/requestPipeline.ts';
 import { validateNativeCharacterSlotCompatibility } from './src/lib/imageEndpointCompatibility.ts';
 import { buildProviderRequest, type ProviderProtocol } from './src/lib/providerProtocols.ts';
 import { prepareReaderRequest, finalizeReaderResponse, registerReaderRequestHook, prepareProviderRequestBody } from './src/lib/readerRequestAdapter.ts';
@@ -1272,17 +1272,7 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
         }
         // Preserve assistant tool/function calls instead of silently dropping them.
         if (role === 'assistant' && Array.isArray((m as { tool_calls?: unknown }).tool_calls)) {
-          const calls = ((m as { tool_calls: unknown[] }).tool_calls).slice(0, 32).flatMap((rawCall) => {
-            if (!rawCall || typeof rawCall !== 'object') return [];
-            const call = rawCall as Record<string, unknown>;
-            const fn = call.function as Record<string, unknown> | undefined;
-            if (typeof call.id !== 'string' || !fn || typeof fn.name !== 'string' || typeof fn.arguments !== 'string') return [];
-            return [{
-              id: call.id.slice(0, 128),
-              type: 'function',
-              function: { name: fn.name.slice(0, 128), arguments: fn.arguments.slice(0, 200000) },
-            }];
-          });
+          const calls = sanitizeProviderToolCalls((m as { tool_calls: unknown[] }).tool_calls);
           if (calls.length) out.tool_calls = calls;
         }
         if (role === 'assistant' && (m as { function_call?: unknown }).function_call &&
