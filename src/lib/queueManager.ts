@@ -95,7 +95,8 @@ class ImageQueueManager {
   private charactersProvider: () => CharacterCard[] = () => [];
   private characterUpdatesHandler: (
     bookId: string,
-    drafts: ExtractedCharacterDraft[]
+    drafts: ExtractedCharacterDraft[],
+    lockedCharacterIds?: string[]
   ) => string[] = () => [];
   private listeners = new Set<Listener>();
 
@@ -116,7 +117,7 @@ class ImageQueueManager {
   }
 
   setCharacterUpdatesHandler(
-    handler: (bookId: string, drafts: ExtractedCharacterDraft[]) => string[]
+    handler: (bookId: string, drafts: ExtractedCharacterDraft[], lockedCharacterIds?: string[]) => string[]
   ) {
     this.characterUpdatesHandler = handler;
   }
@@ -682,10 +683,18 @@ class ImageQueueManager {
 
       // TwinTail changes.characters is review-only; never route it through the generic auto-sync extractor.
       const charDrafts = twinTailStoryboardEnabled ? [] : parseCharacterUpdatesFromRaw(rawOutput, scopedCharacters);
+      const nextMemoryBeforeSync = charDrafts.length > 0 ? await loadCharacterMemory() : null;
+      const lockedCharacterIds = nextMemoryBeforeSync
+        ? nextMemoryBeforeSync.records
+            .filter((record) => record.bookId === book.id && record.locked)
+            .map((record) => record.characterId)
+        : [];
       const syncedCharIds =
-        charDrafts.length > 0 ? this.characterUpdatesHandler(book.id, charDrafts) : [];
-      if (charDrafts.length > 0) {
-        let nextMemory = await loadCharacterMemory();
+        charDrafts.length > 0
+          ? this.characterUpdatesHandler(book.id, charDrafts, lockedCharacterIds)
+          : [];
+      if (charDrafts.length > 0 && nextMemoryBeforeSync) {
+        let nextMemory = nextMemoryBeforeSync;
         const refreshedCharacters = this.charactersProvider();
         charDrafts.forEach((draft, index) => {
           const name = draft.name.trim().toLowerCase();
