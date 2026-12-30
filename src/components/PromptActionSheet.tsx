@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, Languages, Loader2, Plus, Replace, Sparkles, Trash2, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Languages, Loader2, Plus, Sparkles, Trash2, X } from 'lucide-react';
 import {
   buildCharCaptionsInstruction,
   compilePresetMessages,
@@ -22,18 +22,15 @@ import type {
   OpenAiConfig,
   PromptMode,
   PromptPreset,
-  ReplaceRule,
 } from '../types';
-import { applyOutputReplaceRules, stripCustomXmlTags, transformNovelText } from '../lib/textEngine';
-import { applyTextCleaning, loadTextCleaningConfig } from '../lib/textCleaner';
+import { applyConversion, stripCustomXmlTags } from '../lib/textEngine';
 import { DEFAULT_STRIP_TAGS, isNaturalLanguageModel } from '../defaults';
-import { loadAuditFilterConfig, prepareReaderPromptMessages } from '../lib/auditFilterReaderAdapter';
 import {
   buildCharacterSyncInstruction,
   parseCharacterUpdatesFromRaw,
   type ExtractedCharacterDraft,
 } from '../lib/characterExtractor';
-import { loadCharacterMemory, loadKV, saveCharacterMemory } from '../lib/db';
+import { loadCharacterMemory, saveCharacterMemory } from '../lib/db';
 import {
   formatChapterCastHint,
   upsertCharacterMemory,
@@ -41,7 +38,6 @@ import {
 } from '../lib/characterMemory';
 import { buildDirectRawPrompt } from '../lib/directRawPrompt';
 import { hasChineseChars, translatePromptText, translateRawTextForPrompt } from '../lib/translator';
-import { localAiPlugin, type LocalAiSettings } from '../lib/localAiPlugin';
 import { createRunRecord, finishRunRecord, loadRunHistory, saveRunHistory } from '../lib/runHistory';
 
 export interface ParagraphTarget {
@@ -66,7 +62,6 @@ interface PromptActionSheetProps {
   presets: PromptPreset[];
   schemes: ImageScheme[];
   characters: CharacterCard[];
-  replaceRules: ReplaceRule[];
   defaultPresetId: string;
   defaultSchemeId: string;
   defaultEndpointId: string;
@@ -101,7 +96,6 @@ interface PromptActionSheetProps {
     presetName?: string;
     userWish?: string;
   }) => void;
-  onQuickAddReplaceRule: (pattern: string, bookId: string) => void;
   onApplyCharacterUpdates?: (bookId: string, drafts: ExtractedCharacterDraft[]) => string[];
   onJumpToConfig: () => void;
 }
@@ -113,13 +107,11 @@ export function PromptActionSheet({
   presets,
   schemes,
   characters,
-  replaceRules,
   defaultPresetId,
   defaultSchemeId,
   defaultEndpointId,
   onClose,
   onEnqueueImage,
-  onQuickAddReplaceRule,
   onApplyCharacterUpdates,
   onJumpToConfig,
 }: PromptActionSheetProps) {
@@ -138,8 +130,6 @@ export function PromptActionSheet({
   const [seedInput, setSeedInput] = useState('');
   const [thinking, setThinking] = useState('');
   const [showMessagesPreview, setShowMessagesPreview] = useState(false);
-  const [cleaningEnabled, setCleaningEnabled] = useState<boolean>(() => loadTextCleaningConfig().enabled);
-  const [showCleaningDiff, setShowCleaningDiff] = useState(false);
   const [selectionText, setSelectionText] = useState('');
   const [userWish, setUserWish] = useState('');
   const [lastExtractedSignature, setLastExtractedSignature] = useState('');
@@ -173,13 +163,7 @@ export function PromptActionSheet({
 
   const fullParagraphText = target
     ? stripCustomXmlTags(
-        transformNovelText(
-          target.chapter.paragraphs[target.paragraphIndex] || '',
-          replaceRules,
-          target.book.conversionMode,
-          target.book.id,
-          true
-        ),
+        applyConversion(target.chapter.paragraphs[target.paragraphIndex] || '', target.book.conversionMode),
         stripTags
       )
     : '';
@@ -193,27 +177,18 @@ export function PromptActionSheet({
   const contextSnippet = useMemo(() => {
     if (!target) return '';
     const start = Math.max(0, target.paragraphIndex - openaiConfig.contextBefore);
-    const end = Math.min(
-      target.chapter.paragraphs.length - 1,
-      target.paragraphIndex + openaiConfig.contextAfter
-    );
+    const end = Math.min(target.chapter.paragraphs.length - 1, target.paragraphIndex + openaiConfig.contextAfter);
     const lines: string[] = [];
     for (let i = start; i <= end; i += 1) {
       if (i === target.paragraphIndex) continue;
       const t = stripCustomXmlTags(
-        transformNovelText(
-          target.chapter.paragraphs[i],
-          replaceRules,
-          target.book.conversionMode,
-          target.book.id,
-          true
-        ),
+        applyConversion(target.chapter.paragraphs[i] || '', target.book.conversionMode),
         stripTags
       );
       if (t) lines.push(t);
     }
-    return lines.join('\n');
-  }, [target, openaiConfig.contextBefore, openaiConfig.contextAfter, replaceRules, stripTags]);
+    return lines.join('\\n');
+  }, [target, openaiConfig.contextBefore, openaiConfig.contextAfter, stripTags]);
 
   useEffect(() => {
     if (!target || !targetKey) {
@@ -260,8 +235,6 @@ export function PromptActionSheet({
     setThinking('');
     setError('');
     setShowMessagesPreview(false);
-    setCleaningEnabled(loadTextCleaningConfig().enabled);
-    setShowCleaningDiff(false);
 
     let resolvedCharIds: string[];
     if (target.initialCharacterIds) {
@@ -338,56 +311,22 @@ export function PromptActionSheet({
     return formatChapterCastHint(memoryRecords, target.chapter.index);
   }, [memoryRecords, target]);
 
-  const protectedCharTerms = useMemo(
-    () => availableCharacters.flatMap((c) => [c.name, ...(c.aliases || [])]),
-    [availableCharacters]
-  );
-
-  const cleaningConfig = useMemo(
-    () => loadTextCleaningConfig(),
-    [targetKey, cleaningEnabled]
-  );
-
-  const cleaningPreview = useMemo(
-    () =>
-      applyTextCleaning(
-        rawSelection,
-        { ...cleaningConfig, enabled: cleaningEnabled },
-        { protectedTerms: protectedCharTerms }
-      ),
-    [rawSelection, cleaningConfig, cleaningEnabled, protectedCharTerms]
-  );
-
-  const cleanedSelection = cleaningPreview.text || rawSelection;
-
-  const cleanedContext = useMemo(
-    () =>
-      cleaningEnabled
-        ? applyTextCleaning(
-            contextSnippet,
-            { ...cleaningConfig, enabled: true },
-            { protectedTerms: protectedCharTerms }
-          ).text
-        : contextSnippet,
-    [contextSnippet, cleaningConfig, cleaningEnabled, protectedCharTerms]
-  );
-
   const compiledMessages = useMemo(() => {
     if (!activePreset || !activeScheme || !target) return [];
     const base = ensureSelectionInMessages(
       compilePresetMessages({
         preset: activePreset,
         promptMode,
-        selection: cleanedSelection,
-        context: cleanedContext,
+        selection: rawSelection,
+        context: contextSnippet,
         matchedCharacters: chosenCharacters,
         contextCandidates: contextCandidateCharacters,
         chapterCastHint,
         scheme: activeScheme,
       }),
-      cleanedSelection,
+      rawSelection,
       {
-        contextSnippet: cleanedContext,
+        contextSnippet: contextSnippet,
         userWish,
         matchedCharacters: chosenCharacters,
         contextCandidates: contextCandidateCharacters,
@@ -418,7 +357,7 @@ export function PromptActionSheet({
         ].join('\n'),
       },
     ];
-  }, [activePreset, activeScheme, target, promptMode, cleanedSelection, cleanedContext, chosenCharacters, contextCandidateCharacters, chapterCastHint, availableCharacters, memoryRecords, userWish]);
+  }, [activePreset, activeScheme, target, promptMode, rawSelection, contextSnippet, chosenCharacters, contextCandidateCharacters, chapterCastHint, availableCharacters, memoryRecords, userWish]);
 
   const enqueueNow = useCallback(
     (
@@ -513,55 +452,12 @@ export function PromptActionSheet({
 
   const handleExtractPrompt = useCallback(async (autoEnqueueAfter = false) => {
     setError('');
-    const localAiSettings = await loadKV<LocalAiSettings>('localAiSettings');
-    const localAiEnabled = Boolean(localAiSettings?.enabled);
-    if (!localAiEnabled && (!openaiConfig.baseUrl.trim() || !openaiConfig.model.trim() || compiledMessages.length === 0)) {
-      if (activeScheme && rawSelection.trim()) {
-        const direct = buildDirectRawPrompt({
-          rawText: rawSelection,
-          matchedChars: chosenCharacters,
-          scheme: activeScheme,
-          promptMode,
-          femaleFocus: false,
-          userWish: userWish.trim(),
-        });
-        const translated = await translateRawTextForPrompt(direct.bodyPrompt, openaiConfig);
-        setPositivePrompt(translated.text);
-        const fallbackNeg = negativePrompt.trim() || direct.negativePrompt;
-        setNegativePrompt(fallbackNeg);
-        setCharCaptions([]);
-        setLastExtractedSignature(currentSourceSignature);
-        setError(
-          !openaiConfig.baseUrl.trim() || !openaiConfig.model.trim()
-            ? translated.translated
-              ? '未配置 AI 提炼接口，已将选中段原文自动译成英文并填入提示词框，可修改后直接生图'
-              : '未配置 AI 提炼接口，已自动填入选中段原文，可修改后直接生图'
-            : translated.translated
-              ? '当前无可用提示词预设，已将选中段原文自动译成英文并填入提示词框，可修改后直接生图'
-              : '当前无可用提示词预设，已自动填入选中段原文，可修改后直接生图'
-        );
-        if (autoEnqueueAfter) {
-          enqueueNow(translated.text, fallbackNeg, undefined, []);
-        }
-        return;
-      }
-      setError(
-        !openaiConfig.baseUrl.trim() || !openaiConfig.model.trim()
-          ? '请先在“配置”中填写 AI 接口 Base URL 和模型名称'
-          : '请先在配置中添加提示词预设和画风方案'
-      );
-      return;
-    }
-    setLlmLoading(true);
-    const filteredRequest = localAiEnabled
-      ? null
-      : prepareReaderPromptMessages(compiledMessages, loadAuditFilterConfig());
     const runStart = createRunRecord(loadRunHistory(), {
       kind: 'illustration-prompt',
       bookId: target?.book.id,
       chapterId: target?.chapter.id,
-      model: localAiEnabled ? (localAiSettings?.model || 'local-model') : openaiConfig.model,
-      endpoint: localAiEnabled ? (localAiSettings?.baseUrl || '') : openaiConfig.baseUrl,
+      model: openaiConfig.model,
+      endpoint: openaiConfig.baseUrl,
       inputPreview: rawSelection,
     });
     saveRunHistory(runStart.history);
@@ -570,73 +466,7 @@ export function PromptActionSheet({
       let rawOutput = '';
       let parsed = parseLlmPromptOutput('', stripTags);
       let lastErr = '';
-      if (localAiEnabled && localAiSettings) {
-        attemptsUsed = 1;
-        const localPresetMessages = activePreset && activeScheme
-          ? [
-              ...ensureSelectionInMessages(
-                compilePresetMessages({
-                  preset: activePreset,
-                  promptMode,
-                  selection: cleanedSelection,
-                  context: cleanedContext,
-                  matchedCharacters: chosenCharacters,
-                  contextCandidates: contextCandidateCharacters,
-                  chapterCastHint,
-                  scheme: activeScheme,
-                }),
-                cleanedSelection,
-                {
-                  contextSnippet: cleanedContext,
-                  userWish,
-                  matchedCharacters: chosenCharacters,
-                  contextCandidates: contextCandidateCharacters,
-                  chapterCastHint,
-                }
-              ),
-              {
-                role: 'system' as const,
-                content: [
-                  STRICT_SCENE_BOUNDARY_INSTRUCTION,
-                  ...(userWish.trim() ? [`【最高优先级画面指令｜用户明确指定】\n${userWish.trim()}`] : []),
-                  '请直接输出有效的英文绘图提示词或符合要求的 JSON，不要输出拒绝语或多余解释。',
-                ].join('\n'),
-              },
-            ]
-          : undefined;
-        const localCharLines = [
-          ...(chosenCharacters.length > 0
-            ? [
-                '【本段直接出场角色】',
-                ...chosenCharacters.map((c) => (c.note?.trim() ? `${c.name}（${c.note.trim()}）: ${c.appearanceTags}` : `${c.name}: ${c.appearanceTags}`)),
-              ]
-            : []),
-          ...(contextCandidateCharacters.length > 0
-            ? [
-                '【前后文候选角色（仅用于确认代词/称呼，未在本段出场禁止画入）】',
-                ...contextCandidateCharacters.map((c) => (c.note?.trim() ? `${c.name}（${c.note.trim()}）: ${c.appearanceTags}` : `${c.name}: ${c.appearanceTags}`)),
-              ]
-            : []),
-        ].join('\n');
-        const localResult = await localAiPlugin.generatePrompt(localAiSettings, {
-          selection: cleanedSelection,
-          context: cleanedContext,
-          characters: localCharLines,
-          style: activeScheme?.name || '',
-          userWish: userWish.trim(),
-          promptMode,
-          ...(localPresetMessages && localPresetMessages.length > 1 ? { messages: localPresetMessages } : {}),
-        });
-        rawOutput = localResult.text;
-        parsed = parseLlmPromptOutput(rawOutput, stripTags, promptMode === 'natural');
-        if (parsed.rejectedReason) {
-          throw new Error(parsed.rejectedReason);
-        }
-        if (!parsed.positive) {
-          throw new Error('本地模型没有生成有效的英文绘图提示词');
-        }
-      } else if (filteredRequest) {
-        for (let attempt = 0; attempt < 2; attempt += 1) {
+              for (let attempt = 0; attempt < 2; attempt += 1) {
           attemptsUsed = attempt + 1;
           const res = await fetch('/api/proxy/openai', {
             method: 'POST',
@@ -646,7 +476,7 @@ export function PromptActionSheet({
               protocol: openaiConfig.protocol || 'openai',
               apiKey: openaiConfig.apiKey,
               model: openaiConfig.model,
-              messages: filteredRequest.messages,
+              messages: compiledMessages,
               temperature: openaiConfig.temperature,
               maxTokens: Math.max(openaiConfig.maxTokens || 1600, 1800 + attempt * 600),
               reasoningEffort: openaiConfig.reasoningEffort || '',
@@ -659,7 +489,7 @@ export function PromptActionSheet({
             if (attempt === 0 && (res.status >= 500 || lastErr.includes('空'))) continue;
             throw new Error(lastErr);
           }
-          rawOutput = filteredRequest.restoreText(data.content || '');
+          rawOutput = data.content || '';
           parsed = parseLlmPromptOutput(rawOutput, stripTags, promptMode === 'natural');
           if (parsed.rejectedReason) {
             throw new Error(parsed.rejectedReason);
@@ -726,15 +556,14 @@ export function PromptActionSheet({
         }
       }
 
-      const bookId = target?.book.id || '__global__';
-      const cleanedPositive = applyOutputReplaceRules(parsed.positive, replaceRules, bookId);
-      const cleanedNegative = applyOutputReplaceRules(parsed.negative, replaceRules, bookId);
+      const cleanedPositive = parsed.positive;
+      const cleanedNegative = parsed.negative;
       const cleanedSlots = (parsed.charCaptions || [])
         .map((slot) => ({
           ...slot,
-          caption: applyOutputReplaceRules(slot.caption, replaceRules, bookId),
+          caption: slot.caption,
           ...(slot.negative
-            ? { negative: applyOutputReplaceRules(slot.negative, replaceRules, bookId) }
+            ? { negative: slot.negative }
             : {}),
         }))
         .filter((slot) => slot.caption.trim().length > 0);
@@ -789,7 +618,6 @@ export function PromptActionSheet({
         setError(message);
       }
     } finally {
-      filteredRequest?.dispose();
       setLlmLoading(false);
     }
   }, [
@@ -804,7 +632,6 @@ export function PromptActionSheet({
     compiledMessages,
     activeScheme,
     aspectOverride,
-    replaceRules,
     stripTags,
     target,
     availableCharacters,
@@ -927,17 +754,6 @@ export function PromptActionSheet({
           <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
-              onClick={() => {
-                onQuickAddReplaceRule(rawSelection, target.book.id);
-                onClose();
-              }}
-              className="min-h-[40px] px-2.5 rounded-lg text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] flex items-center gap-1 whitespace-nowrap"
-            >
-              <Replace className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">替换净化</span>
-            </button>
-            <button
-              type="button"
               onClick={onClose}
               aria-label="关闭"
               className="min-w-[40px] min-h-[40px] rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
@@ -1018,86 +834,6 @@ export function PromptActionSheet({
               ))}
             </select>
           </label>
-
-          {/* Compact raw-text cleaning toggle */}
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs">
-              <label className="inline-flex items-center gap-2 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={cleaningEnabled}
-                  onChange={(e) => {
-                    setCleaningEnabled(e.target.checked);
-                    if (!e.target.checked) setShowCleaningDiff(false);
-                  }}
-                  className="w-4 h-4 accent-[var(--accent)]"
-                />
-                <span className="font-medium text-[var(--text-primary)]">发送前启用原文清洗</span>
-              </label>
-              <div className="flex items-center gap-2 text-[11px] text-[var(--text-muted)]">
-                {cleaningEnabled ? (
-                  <>
-                    <span>
-                      {cleaningPreview.changed
-                        ? `已清洗 ${cleaningPreview.hits.reduce((sum, h) => sum + h.count, 0)} 处`
-                        : '原文无需清洗'}
-                    </span>
-                    {(cleaningPreview.checks.expansionWarning ||
-                      cleaningPreview.checks.duplicateWarnings.length > 0) && (
-                      <span className="text-amber-600 dark:text-amber-400 font-medium">
-                        注意检查
-                      </span>
-                    )}
-                    {cleaningPreview.changed && (
-                      <button
-                        type="button"
-                        onClick={() => setShowCleaningDiff((v) => !v)}
-                        className="text-[var(--accent)] hover:underline"
-                      >
-                        {showCleaningDiff ? '收起对比' : '查看对比'}
-                      </button>
-                    )}
-                  </>
-                ) : (
-                  <span>已关闭（按原文发送）</span>
-                )}
-              </div>
-            </div>
-
-            {cleaningEnabled && showCleaningDiff && cleaningPreview.changed && (
-              <div className="p-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] space-y-2 text-[11px]">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <div>
-                    <div className="text-[var(--text-muted)] mb-1">清洗前（保留原文）</div>
-                    <div className="max-h-28 overflow-y-auto p-2 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] whitespace-pre-wrap break-words text-[var(--text-secondary)]">
-                      {cleaningPreview.originalText}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-[var(--text-muted)] mb-1">清洗后（发送给 AI）</div>
-                    <div className="max-h-28 overflow-y-auto p-2 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] whitespace-pre-wrap break-words text-[var(--text-primary)]">
-                      {cleaningPreview.text}
-                    </div>
-                  </div>
-                </div>
-                {cleaningPreview.checks.expansionWarning && (
-                  <div className="text-amber-600 dark:text-amber-400">
-                    {cleaningPreview.checks.expansionWarning}
-                  </div>
-                )}
-                {cleaningPreview.traces.length > 0 && (
-                  <div className="text-[var(--text-muted)]">
-                    追溯：
-                    {cleaningPreview.traces
-                      .slice(0, 6)
-                      .map((t) => `「${t.ruleName}」${t.original}→${t.replacement || '删除'}`)
-                      .join('；')}
-                    {cleaningPreview.traces.length > 6 ? ` 等 ${cleaningPreview.traces.length} 处` : ''}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
 
           {/* LLM Extract / Direct-Raw buttons + Preview toggle */}
           <div className="flex flex-wrap items-center justify-between gap-2.5">
