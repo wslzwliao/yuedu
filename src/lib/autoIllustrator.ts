@@ -122,6 +122,7 @@ export function generateAutoParagraphPayload(params: {
   customFocus?: string;
   recentTexts?: string[];
   maxSearchChars?: number;
+  fallbackToLatestFemaleScene?: boolean;
 }): AutoEnqueuePayload | null {
   const {
     book,
@@ -138,6 +139,7 @@ export function generateAutoParagraphPayload(params: {
     customFocus,
     recentTexts = [],
     maxSearchChars = 2200,
+    fallbackToLatestFemaleScene = false,
   } = params;
 
   const cleanPara = (idx: number) =>
@@ -185,6 +187,7 @@ export function generateAutoParagraphPayload(params: {
 
     stripTags,
     recentTexts,
+    fallbackToLatestFemaleScene,
   });
   if (!picked) return null;
 
@@ -231,6 +234,7 @@ export function generateAutoChapterPayloads(params: {
   stripTags?: string;
   customFocus?: string;
   maxSearchChars?: number;
+  fallbackToLatestFemaleScene?: boolean;
 }): AutoEnqueuePayload[] {
   const {
     book,
@@ -245,6 +249,7 @@ export function generateAutoChapterPayloads(params: {
     stripTags = DEFAULT_STRIP_TAGS,
     customFocus,
     maxSearchChars = 12000,
+    fallbackToLatestFemaleScene = false,
   } = params;
 
   const targetCount = Math.max(1, Math.min(6, Math.round(count)));
@@ -293,6 +298,7 @@ export function generateAutoChapterPayloads(params: {
 
       stripTags,
       recentTexts: pickedRawTexts,
+      fallbackToLatestFemaleScene,
     });
     if (!picked) continue;
     pickedRawTexts.push(picked.text);
@@ -341,6 +347,7 @@ export function generateAutoChapterPayloadsWithMemory(params: {
   stripTags?: string;
   customFocus?: string;
   maxSearchChars?: number;
+  fallbackToLatestFemaleScene?: boolean;
 }): AutoEnqueuePayload[] {
   const { mode, memory, count } = params;
   const targetCount = Math.max(1, Math.min(6, Math.round(count)));
@@ -437,6 +444,7 @@ export function generateAutoParagraphPayloadWithMemory(params: {
   customFocus?: string;
   recentTexts?: string[];
   maxSearchChars?: number;
+  fallbackToLatestFemaleScene?: boolean;
 }): AutoEnqueuePayload | null {
   const { mode, memory } = params;
   if (mode === 'visual' || !memory || memory.status !== 'ready' || memory.visualMoments.length === 0) {
