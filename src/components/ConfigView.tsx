@@ -2984,7 +2984,7 @@ export function ConfigView(props: ConfigViewProps) {
             </div>
             {([
               ['shushanNpcMemoEnabled', '启用人物存档'],
-              ['shushanNpcMemoAutoCreateEnabled', '为新人物自动建档'],
+              ['shushanNpcMemoAutoCreateEnabled', '自动建档（识别原版便笺标签）'],
             ] as const).map(([key, label]) => (
               <label key={key} className="flex items-center justify-between gap-3 text-sm">
                 <span>{label}</span>
@@ -2994,7 +2994,7 @@ export function ConfigView(props: ConfigViewProps) {
             <ShushanMemoryPanel books={books} activeBookId={activeBookId} />
           </section>
           <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
-            <p className="text-xs text-[var(--text-secondary)] leading-6">接口边界：yuedu 是阅读与插图提示词生成器，不是酒馆聊天宿主。人物存档可适配到书籍/章节；原版针对真实聊天楼层、重摇、删楼的会话清理机制不能原样照搬。原版的完整体型识别、心智锚点编码和自动便笺捕获还需要继续移植与测试。</p>
+            <p className="text-xs text-[var(--text-secondary)] leading-6">当前已接通：独立人物档案存储、按当前选区中出现的人名/别名回注体态与阅历等记忆、手动建档、导入原版 <xxs_npc_memo> 便笺、锁定、删除、版本回滚，以及手动生成 DND 阵营 / ACG 性格。自动建档开关目前只会在选区包含原版便笺标签时触发。待继续移植：从模型回复自动捕获便笺、原版完整 67 项性格池与防重复抽取、按年龄/体态触发的完整体型修正、强制修正与心智锚点编码。yuedu 不是酒馆聊天宿主，因此原版按真实聊天楼层、重摇和删楼清理的机制需要改为书籍/章节版本管理。</p>
           </section>
         </div>
       )}
