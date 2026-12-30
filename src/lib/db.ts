@@ -616,6 +616,29 @@ export async function hydrateDatabase(): Promise<HydratedState> {
     await db.put('kv', true, 'builtInPresetsV7Seeded');
   }
 
+  // Replace the previous near-duplicate built-in style schemes while preserving user-created schemes.
+  const builtInSchemesV2Seeded = await db.get('kv', 'builtInSchemesV2Seeded');
+  const previousBuiltInSchemeIds = new Set([
+    'scheme-ln-portrait',
+    'scheme-nai5-natural',
+    'scheme-cinema-wide',
+    'scheme-nai5-fast',
+  ]);
+  let mergedSchemes = (schemes as ImageScheme[])?.length ? [...(schemes as ImageScheme[])] : [...DEFAULT_SCHEMES];
+  let resolvedActiveSchemeId = typeof activeSchemeId === 'string' ? activeSchemeId : DEFAULT_SCHEMES[0].id;
+  if (!builtInSchemesV2Seeded) {
+    const hadPreviousBuiltIns = mergedSchemes.some((scheme) => previousBuiltInSchemeIds.has(scheme.id));
+    const customSchemes = mergedSchemes.filter((scheme) => !previousBuiltInSchemeIds.has(scheme.id));
+    mergedSchemes = [...customSchemes, ...DEFAULT_SCHEMES];
+    if (previousBuiltInSchemeIds.has(resolvedActiveSchemeId) || !resolvedActiveSchemeId) {
+      resolvedActiveSchemeId = DEFAULT_SCHEMES[0].id;
+    }
+    await db.put('kv', mergedSchemes, 'schemes');
+    await db.put('kv', resolvedActiveSchemeId, 'activeSchemeId');
+    await db.put('kv', true, 'builtInSchemesV2Seeded');
+    void hadPreviousBuiltIns;
+  }
+
   reportHydrationStage('书库数据读取完成，正在显示书架…');
   return {
     books: sortedBooks,
@@ -623,7 +646,7 @@ export async function hydrateDatabase(): Promise<HydratedState> {
     endpoints: rawEndpoints,
     openaiConfig: mergedOpenAi,
     presets: mergedPresets,
-    schemes: (schemes as ImageScheme[])?.length ? (schemes as ImageScheme[]) : DEFAULT_SCHEMES,
+    schemes: mergedSchemes,
     characters: (characters as CharacterCard[]) || DEFAULT_CHARACTERS,
     readerSettings: (() => {
       const merged = { ...DEFAULT_READER_SETTINGS, ...((readerSettings as Partial<ReaderSettings>) || {}) };
@@ -643,7 +666,7 @@ export async function hydrateDatabase(): Promise<HydratedState> {
     activePresetId: mergedPresets.some((preset) => preset.id === resolvedActivePresetId)
       ? resolvedActivePresetId
       : DEFAULT_PRESETS[0].id,
-    activeSchemeId: (activeSchemeId as string) || DEFAULT_SCHEMES[0].id,
+    activeSchemeId: resolvedActiveSchemeId,
     activeEndpointId: (activeEndpointId as string) || DEFAULT_ENDPOINTS[0].id,
   };
 }
