@@ -150,7 +150,13 @@ export function anthropicMessagesFromPipeline(messages: PipelineMessage[]): Reco
         if (typeof call.id === 'string' && typeof fn?.name === 'string') {
           let args: unknown = {};
           try { args = typeof fn.arguments === 'string' ? JSON.parse(fn.arguments) : {}; } catch { args = {}; }
-          blocks.push({type:'tool_use',id:call.id,name:fn.name,input:args});
+          blocks.push({
+            type:'tool_use',
+            id:call.id,
+            name:fn.name,
+            input:args,
+            ...(call.cache_control && typeof call.cache_control === 'object' ? {cache_control:call.cache_control} : {}),
+          });
         }
       }
     }
