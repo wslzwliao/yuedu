@@ -702,7 +702,7 @@ export function pickBestFemaleScene(params: {
       const directChars = matchCharactersInText(text, characters, bookId);
       const prevClean = cleanExcerptForImage(cleanAt(item.index - 1));
       const nextClean = cleanExcerptForImage(cleanAt(item.index + 1));
-      const neighborText = [prevClean, nextClean].filter(Boolean).join('\\n');
+      const neighborText = [prevClean, nextClean].filter(Boolean).join('\n');
       const neighborChars = neighborText
         ? matchCharactersInText(neighborText, characters, bookId).filter(
             (nc) => !directChars.some((dc) => dc.id === nc.id)
@@ -726,7 +726,7 @@ export function pickBestFemaleScene(params: {
       });
       if (femaleDirect.length === 0 && !hasFemaleCue && !hasFemaleGate) continue;
 
-      const attached = [...femaleDirect, ...( /她/.test(text) ? femaleNeighbors : [])];
+      const attached = [...femaleDirect, ...(/她/.test(text) ? femaleNeighbors : [])];
       const deduped = Array.from(new Map(attached.map((c) => [c.id, c])).values());
       return {
         index: item.index,
