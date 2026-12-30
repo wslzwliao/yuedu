@@ -369,6 +369,45 @@ export async function hydrateDatabase(): Promise<HydratedState> {
     await db.put('kv', true, 'builtInPresetsV4Seeded');
   }
 
+  // Consolidate built-in illustration presets: retain only the independent and TwinTail presets.
+  // Imported/custom presets are preserved; removed built-in IDs are migrated to the independent preset.
+  const presetsV6Seeded = await db.get('kv', 'builtInPresetsV6Seeded');
+  if (!presetsV6Seeded) {
+    const removedBuiltInIds = new Set([
+      'preset-balanced',
+      'preset-director-checklist',
+      'preset-dramatic-tension',
+      'preset-streamlined-bypass',
+    ]);
+    const canonicalPresetIds = new Set(DEFAULT_PRESETS.map((preset) => preset.id));
+    const filteredPresets = mergedPresets.filter((preset) => !removedBuiltInIds.has(preset.id));
+    const hasIndependent = filteredPresets.some((preset) => preset.id === 'preset-yuedu-independent');
+    const hasTwinTail = filteredPresets.some((preset) => preset.id === 'preset-twintail-storyboard');
+    if (!hasIndependent || !hasTwinTail) {
+      for (const preset of DEFAULT_PRESETS) {
+        if (!filteredPresets.some((existing) => existing.id === preset.id)) filteredPresets.push(preset);
+      }
+    }
+    mergedPresets = filteredPresets;
+    await db.put('kv', mergedPresets, 'presets');
+
+    const nextActivePresetId = typeof activePresetId === 'string' &&
+      !removedBuiltInIds.has(activePresetId) && canonicalPresetIds.has(activePresetId)
+        ? activePresetId
+        : (typeof activePresetId === 'string' && !removedBuiltInIds.has(activePresetId) && mergedPresets.some((p) => p.id === activePresetId)
+          ? activePresetId
+          : 'preset-yuedu-independent');
+    if (nextActivePresetId !== activePresetId) await db.put('kv', nextActivePresetId, 'activePresetId');
+
+    for (const book of sortedBooks) {
+      if (book.defaultPresetId && removedBuiltInIds.has(book.defaultPresetId)) {
+        const migratedBook = { ...book, defaultPresetId: 'preset-yuedu-independent' };
+        await db.put('books', migratedBook);
+      }
+    }
+    await db.put('kv', true, 'builtInPresetsV6Seeded');
+  }
+
   // Seed the bundled TwinTail storyboard preset for existing reader databases.
   // This is additive: keep user presets and their current active selection intact.
   const presetsV5Seeded = await db.get('kv', 'builtInPresetsV5Seeded');
