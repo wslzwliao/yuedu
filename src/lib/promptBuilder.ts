@@ -499,7 +499,7 @@ export function ensureSelectionInMessages(
   const isPlotInferenceMode = wish.includes('【自动选段剧情推断模式】');
   const contextLabel = isPlotInferenceMode
     ? '【前后文参考（用于识别角色并推断目标角色当前动作的合理延续；不得凭空添加新事件或场景）】'
-    : '${contextLabel}';
+    : '【前后文参考（仅用于确认人称指代与角色延续状态，勿把其中其他动作或场景画入）】';
   const appendedContent = [
     ...(chars.length > 0
       ? [`【本段直接出现的角色（优先入画）】\n${chars.map(formatCharacterLine).join('\n')}`]
