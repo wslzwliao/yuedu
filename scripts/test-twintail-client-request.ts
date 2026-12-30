@@ -41,6 +41,16 @@ Object.defineProperty(globalThis, 'window', {
           const last = bridgeMessages.at(-1);
           if (last && typeof last.content === 'string') last.content += ' [TwinTail transformed]';
         }
+        if (['responses-mixed-tools-fixture', 'gemini-mixed-tools-fixture'].includes(String(preparedBody.model))) {
+          preparedBody.tools = [{
+            type: 'function',
+            function: {
+              name: 'twintail_helper',
+              description: 'TwinTail helper tool',
+              parameters: { type: 'object', properties: { value: { type: 'string' } } },
+            },
+          }];
+        }
         return {
           kind: 'prepared',
           body: JSON.stringify(preparedBody),
@@ -344,6 +354,23 @@ try {
   const bridgedResponsesTools = responsesBridgeBody?.tools as Array<Record<string, unknown>>;
   assert.ok(bridgedResponsesTools.some((tool) => tool.name === 'submit_story_output'), 'Responses storyboard carrier survives the native protocol bridge');
 
+  const responsesMixedToolsBody = prepareTwinTailClientBody({
+    protocol: 'responses',
+    baseUrl: 'https://provider.example/v1',
+    apiKey: 'test-key',
+    model: 'responses-mixed-tools-fixture',
+    messages: openAiGeminiTagMessages,
+    temperature: 0.25,
+    maxTokens: 4096,
+    twinTailToolTransport: true,
+  }).body;
+  const responsesMixedTools = responsesMixedToolsBody?.tools as Array<Record<string, unknown>>;
+  const responsesHelper = responsesMixedTools.find((tool) => tool.name === 'twintail_helper');
+  assert.ok(responsesHelper, 'TwinTail helper tool is retained for Responses');
+  assert.equal(responsesHelper.type, 'function');
+  assert.equal(responsesHelper.function, undefined, 'Responses helper is normalized away from OpenAI wrapper');
+  assert.ok(responsesMixedTools.some((tool) => tool.name === 'submit_story_output'), 'Responses carrier is merged with TwinTail helper tools');
+
   const geminiRestoredBody = prepareTwinTailClientBody({
     protocol: 'gemini',
     baseUrl: 'https://generativelanguage.googleapis.com',
@@ -360,6 +387,23 @@ try {
   assert.equal(geminiRestoredBody?.messages, undefined, 'classifier-only messages are not sent to Gemini');
   assert.equal(geminiRestoredBody?.__yueduGoogleNativeBridge, undefined, 'internal Gemini bridge marker is not sent to provider');
   assert.equal((geminiRestoredBody?.generationConfig as Record<string, unknown>)?.maxOutputTokens, 4096, 'native Gemini generationConfig remains intact');
+  const geminiMixedToolsBody = prepareTwinTailClientBody({
+    protocol: 'gemini',
+    baseUrl: 'https://generativelanguage.googleapis.com',
+    apiKey: 'test-key',
+    model: 'gemini-mixed-tools-fixture',
+    messages: openAiGeminiTagMessages,
+    temperature: 0.25,
+    maxTokens: 4096,
+    twinTailToolTransport: true,
+  }).body;
+  const geminiMixedToolGroups = geminiMixedToolsBody?.tools as Array<Record<string, unknown>>;
+  const geminiMixedDeclarations = geminiMixedToolGroups.flatMap((tool) =>
+    Array.isArray(tool.functionDeclarations) ? tool.functionDeclarations as Array<Record<string, unknown>> : []
+  );
+  assert.ok(geminiMixedDeclarations.some((tool) => tool.name === 'twintail_helper'), 'TwinTail helper tool is normalized for Gemini native');
+  assert.ok(geminiMixedDeclarations.some((tool) => tool.name === 'submit_story_output'), 'Gemini native carrier is merged with TwinTail helper tools');
+
   const restoredGeminiTools = geminiRestoredBody?.tools as Array<Record<string, unknown>>;
   assert.ok(restoredGeminiTools?.length, 'Gemini native carrier tool is restored after TwinTail removes it');
   assert.equal(restoredGeminiTools.some((tool) => tool.type === 'function' || tool.function), false, 'Gemini tools contain no OpenAI tool wrappers');
