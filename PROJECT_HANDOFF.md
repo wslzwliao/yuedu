@@ -1253,3 +1253,11 @@ CI 证据：
 - 协议边界：此面板覆盖当前审计出的 external plugin 策略设置，不代表 TwinTail 所有 SillyTavern 专属 UI、白名单管理界面、TRANS-AM/Hulu 专项模式、fetch 拦截或所有原版宿主功能已移植。
 
 - 补充语义核对：TwinTail 原版另有 `pluginEnabled`（核心总开关），与 `externalPluginEnabled`（外部插件策略总开关）不是同一项。yuedu 现已把两者分别呈现；请求适配器要求两者均未关闭才会执行原版增强。
+
+## 2026-12-30 选中段生图单张约束
+- `src/lib/queueManager.ts` 的 `enqueueFromSelection` / `runExtraction` 是手动选中段生图入口；TwinTail 柏宝绘提示词目前会要求输出 1–4 个分镜，队列再将每帧拆成独立图片任务，这会导致选中一段文字时出现多张图。
+- 提示词已改为：选中段任务仍沿用当前预设的画风、角色资料和 JSON schema，但 `images/pages` 只能输出 1 个分镜；保留 `changes` 供审核。
+- 队列增加严格校验：如果模型仍返回 0 或多于 1 个分镜，本次选中段任务报错并提示重试，不会悄悄丢弃额外分镜或生成多张图。
+- 章节自动生图入口未在本次改动中修改；其图片数量应继续由自动生图自己的数量设置控制。需要另行审计该入口是否正确读取设置。
+- 当前不需要复制一套完整预设：同一预设保留画风/角色/schema，通过入口级任务指令区分单张选段与多张章节自动生成。
+- Commit: `499de3156625bdde55fc1c62dae6ab63924be976`。本提交暂未返回 GitHub Actions push run 记录，不能标记为 CI 已通过。
