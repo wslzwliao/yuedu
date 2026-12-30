@@ -439,6 +439,7 @@ export function ReaderView({
   } | null>(null);
   const mouseDownPosRef = useRef<{ x: number; y: number } | null>(null);
   const lastTouchTimeRef = useRef(0);
+  const suppressImageClickAfterSwipeRef = useRef(false);
   const highlightTimerRef = useRef<number | null>(null);
   const autoToastTimerRef = useRef<number | null>(null);
   const autoTriggeredKeysRef = useRef<Set<string>>(new Set());
@@ -2103,10 +2104,12 @@ export function ReaderView({
     const dt = Math.max(1, Date.now() - state.time);
     const wasHorizontalDrag = state.lockedAxis === 'x';
     const paraIdx = state.paraIdx;
+    const endedOnSwipeImage = e.target instanceof Element && Boolean(e.target.closest('[data-reader-swipe-image]'));
+    if (wasHorizontalDrag && endedOnSwipeImage) suppressImageClickAfterSwipeRef.current = true;
 
     resetTouchDrag();
 
-    if (isInteractiveTarget(e.target)) return;
+    if (isInteractiveTarget(e.target) && !endedOnSwipeImage) return;
 
     const selText = window.getSelection()?.toString().trim() || '';
     if (selText.length > 0) return;
@@ -2515,6 +2518,11 @@ export function ReaderView({
                               type="button"
                               onClick={(e) => {
                                 e.currentTarget.blur();
+                                if (suppressImageClickAfterSwipeRef.current) {
+                                  suppressImageClickAfterSwipeRef.current = false;
+                                  e.preventDefault();
+                                  return;
+                                }
                                 onOpenLightbox(ill);
                               }}
                               className="w-full flex items-center justify-center"
