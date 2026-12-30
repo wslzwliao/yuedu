@@ -1439,7 +1439,7 @@ export function ReaderView({
       stripTags: openaiConfig.customStripTags,
       customFocus: readerSettings.autoGenCustomFocus,
       recentTexts,
-      maxSearchChars: readerSettings.autoGenMaxSearchChars ?? 12000,
+      maxSearchChars: readerSettings.autoGenPageMaxSearchChars ?? 2200,
     });
     if (!payload) {
       showAutoToast(
@@ -1482,7 +1482,7 @@ export function ReaderView({
     readerSettings.autoGenEnabled,
     readerSettings.autoGenPageIntervalEnabled,
     readerSettings.autoGenPageLead,
-    readerSettings.autoGenMaxSearchChars,
+    readerSettings.autoGenPageMaxSearchChars,
     readerSettings.autoGenCustomFocus,
     readerSettings.autoGenUseAiPrompt,
     bookImagesByChapter,
@@ -3768,6 +3768,22 @@ export function ReaderView({
                           unit="字"
                           compact
                           onChange={(next) => onUpdateReaderSettings({ autoGenMaxSearchChars: next })}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <span className="text-xs font-medium block">翻页单张搜索字数</span>
+                          <span className="text-[11px] text-[var(--text-muted)]">每次翻页只选一段，限制当前翻页窗口的正文范围</span>
+                        </div>
+                        <NumericStepper
+                          label="翻页搜索字数"
+                          value={readerSettings.autoGenPageMaxSearchChars ?? 2200}
+                          min={1000}
+                          max={20000}
+                          step={500}
+                          unit="字"
+                          compact
+                          onChange={(next) => onUpdateReaderSettings({ autoGenPageMaxSearchChars: next })}
                         />
                       </div>
                       </div>
