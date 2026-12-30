@@ -220,7 +220,7 @@ export async function hydrateDatabase(): Promise<HydratedState> {
               '安全上下文：' + secure,
               '浏览器信息：' + browser,
               '请不要清除浏览器数据。可以先关闭其他 yuedu 页面后重试；若仍失败，请把以上诊断信息发给开发者。'
-            ].join('\\n')
+            ].join('\n')
           ));
         }, 15000);
       }),
