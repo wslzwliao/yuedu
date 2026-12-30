@@ -786,7 +786,7 @@ export default function App() {
           onUpdateProgress={handleUpdateProgress}
           onUpdateBook={(patch) => activeBookId && handleUpdateBook(activeBookId, patch)}
           onUpdateReaderSettings={persistReaderSettings}
-          onEnqueueFromSelection={(chapter, paragraphIndex, selectedText, userWish) => {
+          onEnqueueFromSelection={(chapter, paragraphIndex, selectedText, userWish, storyboardFramePolicy = 'single') => {
             if (!activeBook) return;
             const preset =
               presets.find((p) => p.id === (activeBook.defaultPresetId || activePresetId)) ||
@@ -806,6 +806,7 @@ export default function App() {
               paragraphIndex,
               selectedText,
               userWish,
+              storyboardFramePolicy,
               preset,
               scheme,
               endpoint,
