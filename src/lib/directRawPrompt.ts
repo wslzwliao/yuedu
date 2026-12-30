@@ -1,4 +1,5 @@
 import { combineFullPrompt, matchCharactersInText } from './promptBuilder';
+import { AGE_CONSISTENCY_INSTRUCTION } from './promptBuilder';
 import { DEFAULT_STRIP_TAGS } from '../defaults';
 import { applyConversion, stripCustomXmlTags } from './textEngine';
 import {
@@ -802,6 +803,7 @@ export function buildDirectRawPrompt(params: {
   const truncated = excerpt.length < promptExcerpt.length;
 
   const bodyParts = [
+    AGE_CONSISTENCY_INSTRUCTION,
     leadPart,
     ...(wish ? [wish] : []),
     ...(charPart ? [charPart] : []),
