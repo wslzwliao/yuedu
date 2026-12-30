@@ -360,7 +360,7 @@ export function generateAutoChapterPayloadsWithMemory(params: {
     .filter((item) => item.paragraphIndex >= 0 && item.paragraphIndex < params.chapter.paragraphs.length)
     .filter((item) => allowed.has(item.paragraphIndex) && !params.excludedIndices.has(item.paragraphIndex))
     .filter((item) => (params.chapter.paragraphs[item.paragraphIndex] || '').trim().length >= 16)
-    .filter((item) => !params.chapter.paragraphs[item.paragraphIndex].match(/^第[一二三四五六七八九十百千万零\\d]+[章节卷回]/))
+    .filter((item) => !params.chapter.paragraphs[item.paragraphIndex].match(/^第[一二三四五六七八九十百千万零\d]+[章节卷回]/))
 ;
   if (moments.length === 0) return generateAutoChapterPayloads(params);
   const buildMemoryPayload = (moment: typeof moments[number]): AutoEnqueuePayload => {
@@ -371,7 +371,7 @@ export function generateAutoChapterPayloadsWithMemory(params: {
     ).trim();
     const context = [index > 0 ? params.chapter.paragraphs[index - 1] : '', index + 1 < params.chapter.paragraphs.length ? params.chapter.paragraphs[index + 1] : '']
       .map((value) => stripCustomXmlTags(transformNovelText(value, params.replaceRules, params.book.conversionMode, params.book.id, true), params.stripTags || DEFAULT_STRIP_TAGS).trim())
-      .filter(Boolean).join('\\n').slice(0, 1200);
+      .filter(Boolean).join('\n').slice(0, 1200);
     const matched = matchCharactersInText(raw, params.characters, params.book.id);
     return buildLocalAutoPayload({
       book: params.book, chapter: params.chapter, paragraphIndex: index,
@@ -420,7 +420,6 @@ export function generateAutoParagraphPayloadWithMemory(params: {
   if (mode === 'visual' || !memory || memory.status !== 'ready' || memory.visualMoments.length === 0) {
     return generateAutoParagraphPayload(params);
   }
-  const visual = generateAutoParagraphPayload(params);
   if (mode === 'hybrid') {
     // AI ranks the remembered moments; the legacy visual scorer validates each candidate.
     const window = new Set(params.windowIndices || []);
@@ -431,7 +430,7 @@ export function generateAutoParagraphPayloadWithMemory(params: {
       const candidate = generateAutoParagraphPayload({ ...params, windowIndices: [item.paragraphIndex] });
       if (candidate) return candidate;
     }
-    return visual;
+    return generateAutoParagraphPayload(params);
   }
   const window = new Set(params.windowIndices || []);
   const maxChars = Math.max(1000, Math.min(100000, Math.round(params.maxSearchChars || 12000)));
@@ -453,7 +452,7 @@ export function generateAutoParagraphPayloadWithMemory(params: {
   const raw = stripCustomXmlTags(transformNovelText(params.chapter.paragraphs[index] || '', params.replaceRules, params.book.conversionMode, params.book.id, true), params.stripTags || DEFAULT_STRIP_TAGS).trim();
   const context = [index > 0 ? params.chapter.paragraphs[index - 1] : '', index + 1 < params.chapter.paragraphs.length ? params.chapter.paragraphs[index + 1] : '']
     .map((value) => stripCustomXmlTags(transformNovelText(value, params.replaceRules, params.book.conversionMode, params.book.id, true), params.stripTags || DEFAULT_STRIP_TAGS).trim())
-    .filter(Boolean).join('\\n').slice(0, 1200);
+    .filter(Boolean).join('\n').slice(0, 1200);
   return buildLocalAutoPayload({
     book: params.book, chapter: params.chapter, paragraphIndex: index,
     rawSelection: raw, contextSnippet: context,
