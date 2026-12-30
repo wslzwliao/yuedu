@@ -54,6 +54,7 @@ function buildLocalAutoPayload(params: {
   defaultPromptMode: PromptMode;
   customFocus?: string;
   requiresContextualInference?: boolean;
+  audience?: 'male' | 'female';
 }): AutoEnqueuePayload {
   const {
     book,
@@ -67,6 +68,7 @@ function buildLocalAutoPayload(params: {
     defaultPromptMode,
     customFocus,
     requiresContextualInference = false,
+    audience = 'male',
   } = params;
 
   const promptMode: PromptMode = scheme.preferredPromptMode || defaultPromptMode;
@@ -75,7 +77,7 @@ function buildLocalAutoPayload(params: {
     matchedChars,
     scheme,
     promptMode,
-    femaleFocus: true,
+    femaleFocus: audience === 'male',
     userWish: customFocus,
   });
   const dims = resolveDimensions(scheme);
@@ -127,6 +129,7 @@ export function generateAutoParagraphPayload(params: {
   recentTexts?: string[];
   maxSearchChars?: number;
   fallbackToLatestFemaleScene?: boolean;
+  audience?: 'male' | 'female';
 }): AutoEnqueuePayload | null {
   const {
     book,
@@ -144,6 +147,7 @@ export function generateAutoParagraphPayload(params: {
     recentTexts = [],
     maxSearchChars = 2200,
     fallbackToLatestFemaleScene = false,
+    audience = 'male',
   } = params;
 
   const cleanPara = (idx: number) =>
@@ -192,6 +196,7 @@ export function generateAutoParagraphPayload(params: {
     stripTags,
     recentTexts,
     fallbackToLatestFemaleScene,
+    audience,
   });
   if (!picked) return null;
 
@@ -219,6 +224,7 @@ export function generateAutoParagraphPayload(params: {
     defaultPromptMode,
     customFocus,
     requiresContextualInference: Boolean(picked.requiresContextualInference),
+    audience,
   });
 }
 
@@ -240,6 +246,7 @@ export function generateAutoChapterPayloads(params: {
   customFocus?: string;
   maxSearchChars?: number;
   fallbackToLatestFemaleScene?: boolean;
+  audience?: 'male' | 'female';
 }): AutoEnqueuePayload[] {
   const {
     book,
@@ -330,6 +337,7 @@ export function generateAutoChapterPayloads(params: {
         defaultPromptMode,
         customFocus,
         requiresContextualInference: Boolean(picked.requiresContextualInference),
+        audience,
       })
     );
   }
@@ -354,6 +362,7 @@ export function generateAutoChapterPayloadsWithMemory(params: {
   customFocus?: string;
   maxSearchChars?: number;
   fallbackToLatestFemaleScene?: boolean;
+  audience?: 'male' | 'female';
 }): AutoEnqueuePayload[] {
   const { mode, memory, count } = params;
   const targetCount = Math.max(1, Math.min(6, Math.round(count)));
@@ -389,7 +398,7 @@ export function generateAutoChapterPayloadsWithMemory(params: {
       book: params.book, chapter: params.chapter, paragraphIndex: index,
       rawSelection: raw, contextSnippet: context, matchedChars: matched,
       scheme: params.scheme, endpoint: params.endpoint,
-      defaultPromptMode: params.defaultPromptMode, customFocus: params.customFocus,
+      defaultPromptMode: params.defaultPromptMode, customFocus: params.customFocus, audience: params.audience,
     });
   };
   if (mode === 'ai') {
@@ -451,6 +460,7 @@ export function generateAutoParagraphPayloadWithMemory(params: {
   recentTexts?: string[];
   maxSearchChars?: number;
   fallbackToLatestFemaleScene?: boolean;
+  audience?: 'male' | 'female';
 }): AutoEnqueuePayload | null {
   const { mode, memory } = params;
   if (mode === 'visual' || !memory || memory.status !== 'ready' || memory.visualMoments.length === 0) {
@@ -506,7 +516,7 @@ export function generateAutoParagraphPayloadWithMemory(params: {
     rawSelection: raw, contextSnippet: context,
     matchedChars: matchCharactersInText(raw, params.characters, params.book.id),
     scheme: params.scheme, endpoint: params.endpoint,
-    defaultPromptMode: params.defaultPromptMode, customFocus: params.customFocus,
+    defaultPromptMode: params.defaultPromptMode, customFocus: params.customFocus, audience: params.audience,
   });
 }
 
