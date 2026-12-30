@@ -14,7 +14,7 @@ import {
   prepareTwinTailToolTransportMessages,
   twinTailIllustrationRequestHook,
 } from './twintailIllustrationAdapter';
-import { getTwinTailApi } from './twintailEmbeddedHost';
+import { getTwinTailApi, isTwinTailExternalPluginEnabled } from './twintailEmbeddedHost';
 import { recordPluginLog } from './pluginLogs';
 registerReaderRequestHook(twinTailIllustrationRequestHook);
 
@@ -97,7 +97,8 @@ export function reportTwinTailRequestSkipped(input: {
 export function prepareTwinTailClientBody(
   input: TwinTailClientRequestInput,
 ): { endpoint: string; body?: Record<string, unknown>; result?: Record<string, unknown>; requestId: string } {
-  const storyboardToolTransport = input.twinTailToolTransport === true &&
+  const twinTailEnabled = isTwinTailExternalPluginEnabled();
+  const storyboardToolTransport = twinTailEnabled && input.twinTailToolTransport === true &&
     isTwinTailBaiBaiImageRequest(input.messages as unknown as PipelineMessage[], input.model);
   const sourceMessages = storyboardToolTransport
     ? prepareTwinTailToolTransportMessages(input.messages as unknown as PipelineMessage[]) as unknown as Record<string, unknown>[]
@@ -157,6 +158,10 @@ export function prepareTwinTailClientBody(
       }
     } catch { /* Diagnostics must never affect request delivery. */ }
   };
+  if (!twinTailEnabled) {
+    diagnostic('bypass', 'external-plugin-disabled');
+    return { endpoint: provider.endpoint, body: provider.body, requestId };
+  }
   if (!host) {
     diagnostic('host-unavailable', 'TwinTail embedded host 未安装');
     return { endpoint: provider.endpoint, requestId };
