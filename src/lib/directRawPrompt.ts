@@ -724,9 +724,9 @@ export function pickBestFemaleScene(params: {
         const rule = getGroupRule(group, activeProfile);
         return group.isFemaleGate && rule.enabled && matchLexiconTerms(text, group.terms).length > 0;
       });
-      if (femaleDirect.length === 0 && femaleNeighbors.length === 0 && !hasFemaleCue && !hasFemaleGate) continue;
+      if (femaleDirect.length === 0 && !hasFemaleCue && !hasFemaleGate) continue;
 
-      const attached = [...femaleDirect, ...femaleNeighbors];
+      const attached = [...femaleDirect, ...( /她/.test(text) ? femaleNeighbors : [])];
       const deduped = Array.from(new Map(attached.map((c) => [c.id, c])).values());
       return {
         index: item.index,
