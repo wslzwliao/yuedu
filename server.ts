@@ -1309,7 +1309,7 @@ app.post('/api/proxy/openai', async (req: Request, res: Response) => {
     let requestMessages = preparedRequest.messages;
     const isTwinTailStoryboardRequest = twinTailStoryboardRequest === true ||
       (preparedRequest.taskKind === 'illustration-prompt' &&
-        isTwinTailBaiBaiImageRequest(requestMessages as unknown as Parameters<typeof isTwinTailBaiBaiImageRequest>[0]));
+        isTwinTailBaiBaiImageRequest(requestMessages as unknown as Parameters<typeof isTwinTailBaiBaiImageRequest>[0], logModel));
     const useTwinTailToolTransport = twinTailToolTransportEnabled === true && isTwinTailStoryboardRequest;
     const twinTailTools = useTwinTailToolTransport ? [buildTwinTailStoryboardTool()] : undefined;
     if (useTwinTailToolTransport) {
