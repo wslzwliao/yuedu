@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { prepareTwinTailClientBody } from '../src/lib/twintailClientRequest';
+import { classifyTwinTailBaiBaiTask, isTwinTailBaiBaiImageRequest } from '../src/lib/twintailIllustrationAdapter';
 
 const previousWindow = (globalThis as { window?: unknown }).window;
 const host = {
@@ -58,6 +59,48 @@ const cases = [
     expectedShape: 'contents',
   },
 ];
+
+
+const tierCases = [
+  {
+    tier: 'baibai_image_tag',
+    messages: [{ role: 'system', content: '你是严谨的剧情画面规划与生图提示词编写员。' }],
+  },
+  {
+    tier: 'baibai_image_tag',
+    messages: [{ role: 'user', content: '【角色固定外貌库】\n--- 目标正文｜本轮选段' }],
+  },
+  {
+    tier: 'baibai_image_char',
+    messages: [
+      { role: 'system', content: '你是外貌 tag 转换器。把给出的角色中文外貌描述拆成固定字段的 danbooru 短 tag。' },
+      { role: 'user', content: '- 小雪：银色长发，红色眼睛' },
+    ],
+  },
+  {
+    tier: 'baibai_image_workflow',
+    messages: [
+      { role: 'system', content: '你是 ComfyUI API 格式工作流的动态参数定位器。' },
+      { role: 'user', content: '请定位以下 ComfyUI API 工作流的动态输入。' },
+    ],
+  },
+  {
+    tier: null,
+    messages: [{ role: 'user', content: '请总结这段普通小说正文。' }],
+  },
+] as const;
+for (const item of tierCases) {
+  assert.equal(
+    classifyTwinTailBaiBaiTask(item.messages as unknown as import('../src/lib/requestPipeline').PipelineMessage[]),
+    item.tier,
+    `TwinTail tier classification: ${item.tier ?? 'none'}`,
+  );
+  assert.equal(
+    isTwinTailBaiBaiImageRequest(item.messages as unknown as import('../src/lib/requestPipeline').PipelineMessage[]),
+    item.tier === 'baibai_image_tag',
+    `storyboard tool transport eligibility: ${item.tier ?? 'none'}`,
+  );
+}
 
 try {
   for (const item of cases) {
