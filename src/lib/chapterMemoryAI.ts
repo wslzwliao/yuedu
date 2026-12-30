@@ -54,7 +54,7 @@ export function parseChapterMemoryResponse(
   previous?: ChapterMemory
 ): ChapterMemory {
   const clean = raw.trim().replace(/^\uFEFF/, '').replace(/<thinking>[\s\S]*?<\/thinking>/gi, '').trim();
-  const fenced = clean.match(/```(?:json)?\\s*([\\s\\S]*?)\\s*```/i);
+  const fenced = clean.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
   const candidate = fenced ? fenced[1].trim() : clean;
   const start = candidate.indexOf('{');
   const end = candidate.lastIndexOf('}');
