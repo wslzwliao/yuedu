@@ -33,6 +33,7 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   autoGenSelectionMode: 'visual',
   chapterMemoryEnabled: false,
   autoGenMaxSearchChars: 12000,
+  autoGenPageMaxSearchChars: 2200,
   bgImageDataUrl: '',
   bgImageOpacity: 0.72,
   bgImageTextTone: 'auto',
