@@ -59,6 +59,35 @@ interface InkReaderDB extends DBSchema {
 let dbPromise: Promise<IDBPDatabase<InkReaderDB>> | null = null;
 let idbOpenDiagnostics = '尚未收到数据库打开事件';
 
+function inspectExistingReaderDatabase(): Promise<string> {
+  return new Promise((resolve) => {
+    let settled = false;
+    let timer: number | undefined;
+    const finish = (message: string) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+      resolve(message);
+    };
+    try {
+      // No version is supplied: this opens the existing database without requesting an upgrade.
+      const request = indexedDB.open('inkframe-reader-v1');
+      request.onsuccess = () => {
+        const db = request.result;
+        const stores = Array.from(db.objectStoreNames);
+        const version = db.version;
+        db.close();
+        finish('目标数据库只读打开：成功（版本 ' + version + '；数据表：' + (stores.join(', ') || '无') + '；连接已关闭）');
+      };
+      request.onerror = () => finish('目标数据库只读打开：失败（' + (request.error?.name || '未知错误') + ': ' + (request.error?.message || '无错误详情') + '）');
+      request.onblocked = () => finish('目标数据库只读打开：收到 blocked 事件');
+      timer = window.setTimeout(() => finish('目标数据库只读打开：5 秒内没有响应'), 5000);
+    } catch (error) {
+      finish('目标数据库只读打开：调用异常（' + (error instanceof Error ? error.message : String(error)) + '）');
+    }
+  });
+}
+
 async function inspectReaderDatabase(): Promise<string> {
   try {
     if (typeof indexedDB.databases !== 'function') {
@@ -269,7 +298,7 @@ export async function hydrateDatabase(): Promise<HydratedState> {
       opening,
       new Promise<never>((_, reject) => {
         openTimeout = window.setTimeout(() => {
-          void Promise.all([probeIndexedDbRuntime(), inspectReaderDatabase()]).then(([probeResult, databaseResult]) => {
+          void Promise.all([probeIndexedDbRuntime(), inspectReaderDatabase(), inspectExistingReaderDatabase()]).then(([probeResult, databaseResult, readonlyResult]) => {
             const browser = typeof navigator !== 'undefined' ? navigator.userAgent : 'unknown';
             const origin = typeof location !== 'undefined' ? location.origin : 'unknown';
             const secure = typeof window !== 'undefined' ? String(window.isSecureContext) : 'unknown';
@@ -278,6 +307,7 @@ export async function hydrateDatabase(): Promise<HydratedState> {
                 '打开本地数据库超过 15 秒仍未完成（IndexedDB open pending）。',
                 probeResult,
                 databaseResult,
+                readonlyResult,
                 '目标数据库打开事件：' + idbOpenDiagnostics,
                 '当前连接：' + origin,
                 '安全上下文：' + secure,
