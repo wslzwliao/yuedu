@@ -3469,6 +3469,21 @@ export function ReaderView({
                   </p>
                 </div>
 
+                <label className="flex items-center justify-between min-h-[44px] cursor-pointer">
+                  <div className="min-w-0 pr-3">
+                    <span className="text-sm font-medium block">章节记忆</span>
+                    <span className="text-[11px] text-[var(--text-muted)]">
+                      阅读到章节时尝试用当前 AI 接口生成摘要、人物状态、场景和可视化片段；失败时静默跳过，不影响阅读和本地选段
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={readerSettings.chapterMemoryEnabled !== false}
+                    onChange={(e) => onUpdateReaderSettings({ chapterMemoryEnabled: e.target.checked })}
+                    className="w-5 h-5 shrink-0 accent-[var(--accent)]"
+                  />
+                </label>
+
                 {/* Auto-illustration settings */}
                 <div className="pt-4 border-t border-[var(--border-hairline)] space-y-3.5">
                   <label className="flex items-center justify-between min-h-[44px] cursor-pointer">
