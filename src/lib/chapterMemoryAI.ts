@@ -4,6 +4,21 @@ import { normalizeChapterMemory } from './chapterMemory';
 
 const MEMORY_MAX_SOURCE_CHARS = 12000;
 
+function getChapterMemorySource(chapter: Chapter): { text: string; includedIndices: Set<number> } {
+  let remaining = MEMORY_MAX_SOURCE_CHARS;
+  const lines: string[] = [];
+  const includedIndices = new Set<number>();
+  chapter.paragraphs.forEach((paragraph, index) => {
+    if (remaining <= 0) return;
+    const line = `[段落 ${index}] ${paragraph.slice(0, Math.max(0, remaining - 12))}`;
+    if (line.length <= 12) return;
+    lines.push(line);
+    includedIndices.add(index);
+    remaining -= line.length + 1;
+  });
+  return { text: lines.join('\n'), includedIndices };
+}
+
 export function hashChapterContent(chapter: Chapter): string {
   // Stable, dependency-free FNV-1a fingerprint; used only for stale detection, not security.
   const source = chapter.title + '\n' + chapter.paragraphs.join('\n');
@@ -16,7 +31,7 @@ export function hashChapterContent(chapter: Chapter): string {
 }
 
 export function buildChapterMemoryMessages(chapter: Chapter, previous?: ChapterMemory) {
-  const source = chapter.paragraphs.join('\n').slice(0, MEMORY_MAX_SOURCE_CHARS);
+  const source = getChapterMemorySource(chapter).text;
   const prior = previous?.status === 'ready'
     ? [
         '【已有章节记忆，仅用于延续人物状态，不得覆盖本章明确的新变化】',
@@ -31,7 +46,7 @@ export function buildChapterMemoryMessages(chapter: Chapter, previous?: ChapterM
         '你是小说阅读辅助系统的章节记忆整理器。只依据正文记录事实，不推测未写明的信息。',
         '请只返回 JSON 对象，不要 Markdown 或解释。字段：',
         '{"summary":"本章摘要","keyEvents":["关键事件"],"characters":[{"name":"人物名","aliases":["别名"],"state":"本章结束时状态","relationship":"关系变化"}],"scenes":[{"location":"地点","description":"场景概述","mood":"氛围"}],"visualMoments":[{"paragraphIndex":0,"summary":"可视化瞬间","reason":"适合插图的原因","sceneKey":"稳定场景标识"}]}',
-        'paragraphIndex 必须对应提供正文的段落序号，从 0 开始。只记录值得保留的视觉瞬间，不要为了凑数制造场景。',
+        '正文已用 [段落 N] 明确标注原始段落序号。paragraphIndex 必须使用这些标签中的 N，不得猜测或编造序号。只记录值得保留的视觉瞬间，不要为了凑数制造场景。',
         '摘要简洁，事件最多 12 条，人物最多 20 个，场景最多 12 个，视觉瞬间最多 20 个。',
       ].join('\n'),
     },
@@ -78,12 +93,13 @@ export function parseChapterMemoryResponse(
     const location = asText(value.location, 160);
     return location ? [{ location, description: asText(value.description, 300), mood: asText(value.mood, 120) }] : [];
   }).slice(0, 12);
+  const includedParagraphIndices = getChapterMemorySource(chapter).includedIndices;
   const visualMoments = list(row.visualMoments).flatMap((item) => {
     if (!item || typeof item !== 'object') return [];
     const value = item as Record<string, unknown>;
     const paragraphIndex = Number(value.paragraphIndex);
     const summary = asText(value.summary, 400);
-    if (!Number.isInteger(paragraphIndex) || paragraphIndex < 0 || paragraphIndex >= chapter.paragraphs.length || !summary) return [];
+    if (!Number.isInteger(paragraphIndex) || !includedParagraphIndices.has(paragraphIndex) || !summary) return [];
     return [{ paragraphIndex, summary, reason: asText(value.reason, 240), sceneKey: asText(value.sceneKey, 120) }];
   }).slice(0, 20);
   const keyEvents = list(row.keyEvents).filter((v): v is string => typeof v === 'string').map((v) => v.trim().slice(0, 400)).filter(Boolean).slice(0, 12);
