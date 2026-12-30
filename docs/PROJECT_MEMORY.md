@@ -196,3 +196,5 @@
 - 明确禁止只含 girl/1girl、boy/1boy、woman、male/female、beautiful 等泛化类别词的外貌结果；解析器 parseCharacterUpdatesFromRaw() 另行执行 hasSpecificAppearance() 校验，低信息结果不会新增或覆盖角色卡。
 - 已有角色没有新视觉信息时不应重复输出，更不能用短标签覆盖详细档案。纹身、固定文字、符文等继续走 visualTextChanges 待审核流程，不自动写入普通外貌字段。
 - 当前角色卡同步仍以正文文本提取为主；已生成图片保存在 Illustration.imageDataUrl，但还没有接入自动视觉分析并回写角色卡。后续图片视觉分析应使用支持图片输入的 AI 模型，先做身份匹配和特征草稿，再经审核更新；不能确定身份时不猜。视觉分析应避免每张图片无提示地额外消耗 AI 额度，并在 429/不支持视觉输入时保留原角色卡。
+
+- 2026-12-31 补充核对：此前 `hasSpecificAppearance()` 只被旧的 `parseExtractedCharacters()` 使用，而真正的正文同步入口 `parseCharacterUpdatesFromRaw()` 仍只检查非空字符串；已在提交 `40f598c` 将同一低信息标签拦截应用到实际同步入口。需要后续为该解析器增加单元测试，防止回归。
