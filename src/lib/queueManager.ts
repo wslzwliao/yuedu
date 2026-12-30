@@ -17,7 +17,7 @@ import {
   parseCharacterUpdatesFromRaw,
   type ExtractedCharacterDraft,
 } from './characterExtractor';
-import { saveIllustration, appendSavedIllustrationToChapterMemory, loadCharacterMemory, saveCharacterMemory } from './db';
+import { saveIllustration, appendSavedIllustrationToChapterMemory, loadCharacterMemory, saveCharacterMemory, loadShushanMemory } from './db';
 import {
   formatChapterCastHint,
   recallCharacterMemories,
@@ -25,7 +25,6 @@ import {
   upsertCharacterMemory,
 } from './characterMemory';
 import { createRunRecord, finishRunRecord, loadRunHistory, saveRunHistory } from './runHistory';
-import { loadShushanMemory } from './db';
 import { buildShushanPromptContext, recallShushanNpcMemos } from './shushanAdapter';
 import { compressImageDataUrl } from './imageCompress';
 import {
