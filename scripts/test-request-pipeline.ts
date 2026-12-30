@@ -38,8 +38,8 @@ assert.equal(geminiContents[1].parts[1].functionResponse.name, 'lookup_b');
 assert.equal(geminiContents[0].parts[0].thoughtSignature, 'sig-x', 'Gemini thoughtSignature is restored at the native Part level');
 
 const responseInput = responsesInputFromMessages(multiToolMessages);
-assert.deepEqual(responseInput.slice(1).map(item => item.call_id), ['gem-call-1', 'gem-call-2'], 'Responses function_call_output IDs match their originating calls');
-assert.deepEqual(responseInput.slice(1).map(item => item.type), ['function_call_output', 'function_call_output']);
+assert.deepEqual(responseInput.slice(2).map(item => item.call_id), ['gem-call-1', 'gem-call-2'], 'Responses function_call_output IDs match their originating calls');
+assert.deepEqual(responseInput.slice(2).map(item => item.type), ['function_call_output', 'function_call_output']);
 
 const anthropicRoundTrip = anthropicMessagesFromPipeline(multiToolMessages);
 assert.deepEqual((anthropicRoundTrip[1].content as any[]).map(item => item.tool_use_id), ['gem-call-1'], 'Anthropic tool result retains the originating call ID');
