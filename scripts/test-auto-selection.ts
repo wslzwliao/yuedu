@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import type { Book, Chapter, ChapterMemory, ImageEndpoint, ImageScheme } from '../src/types';
-import { generateAutoChapterPayloadsWithMemory } from '../src/lib/autoIllustrator';
+import { generateAutoChapterPayloadsWithMemory, generateAutoParagraphPayloadWithMemory } from '../src/lib/autoIllustrator';
 
 const book = {
   id: 'book-memory-test',
@@ -99,5 +99,39 @@ assert.deepEqual(
   noMemory.map((item) => item.paragraphIndex),
   'stale chapter memories must fall back to local visual selection'
 );
+
+const pageChapter = {
+  ...chapter,
+  paragraphs: [
+    '章节开头背景。'.repeat(100),
+    '翻页窗口内的少女站在窗边，回头看向门口。'.repeat(20),
+    '翻页窗口更后面的少女拿起信封，神情坚定。'.repeat(20),
+  ],
+} as Chapter;
+const pageMemory: ChapterMemory = {
+  ...memory,
+  chapterId: pageChapter.id,
+  chapterTitle: pageChapter.title,
+  visualMoments: [
+    { paragraphIndex: 2, summary: '更后面的画面' },
+    { paragraphIndex: 1, summary: '当前翻页窗口画面' },
+  ],
+};
+const pageSelection = generateAutoParagraphPayloadWithMemory({
+  mode: 'ai',
+  memory: pageMemory,
+  book,
+  chapter: pageChapter,
+  paragraphIndex: 1,
+  windowIndices: [1, 2],
+  scheme,
+  endpoint,
+  characters: [],
+  replaceRules: [],
+  defaultPromptMode: 'tags',
+  maxSearchChars: 1000,
+});
+assert.ok(pageSelection, 'page-turn AI selection should use the active page window, not chapter start');
+assert.equal(pageSelection?.paragraphIndex, 1, 'page-turn selection must respect its smaller local character budget and return one image');
 
 console.log('Automatic selection tests passed.');
