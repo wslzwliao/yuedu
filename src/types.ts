@@ -154,10 +154,26 @@ export interface AiProtocolProfile {
   model: string;
 }
 
+export interface AiFallbackEndpoint {
+  id: string;
+  name: string;
+  protocol: AiProtocol;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  enabled: boolean;
+  rotationEnabled?: boolean;
+  priority: number;
+}
+
 export interface OpenAiConfig {
   protocol?: AiProtocol;
   /** Last-used endpoint credentials/model, remembered independently per protocol. */
   protocolProfiles?: Partial<Record<AiProtocol, AiProtocolProfile>>;
+  /** Optional AI prompt-extraction endpoints used for rotation/failover. */
+  aiFallbackEndpoints?: AiFallbackEndpoint[];
+  aiRoutingMode?: ImageRoutingMode;
+  aiPriority?: number;
   baseUrl: string;
   apiKey: string;
   model: string;
