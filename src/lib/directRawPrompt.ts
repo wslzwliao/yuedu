@@ -596,6 +596,7 @@ export interface PickedFemaleScene {
   text: string;
   matchedChars: CharacterCard[];
   score: number;
+  requiresContextualInference?: boolean;
 }
 
 export function pickBestFemaleScene(params: {
@@ -692,9 +693,8 @@ export function pickBestFemaleScene(params: {
   }
 
   if (fallbackToLatestFemaleScene) {
-    // AI prompt mode should not silently produce zero images merely because
-    // the visual score is below threshold. Use the latest female scene in the
-    // active window, while still respecting hard blocks and non-scene text.
+    // AI prompt mode: choose the most recently mentioned female character,
+    // then let the LLM infer her plausible current action from surrounding plot.
     for (const item of [...candidates].reverse()) {
       const text = cleanExcerptForImage(item.text);
       if (text.length < 16 || NON_SCENE_META_RE.test(text)) continue;
@@ -710,18 +710,31 @@ export function pickBestFemaleScene(params: {
         : [];
       const scored = scoreFemaleSceneParagraph(text, directChars, neighborChars, activeLexicon, activeProfile);
       if (scored.groupHits.some((hit) => hit.hardBlocked)) continue;
-      if (scored.reason === '标题/系统/作者注' || scored.reason === '纯对白无画面描写' || scored.reason === '长对白无实质画面描写' || scored.reason === '偏向男性角色') continue;
-      const hasFemaleCard = directChars.some(isProbablyFemaleCharacter) || neighborChars.some(isProbablyFemaleCharacter);
+      if (
+        scored.reason === '标题/系统/作者注' ||
+        scored.reason === '纯对白无画面描写' ||
+        scored.reason === '长对白无实质画面描写' ||
+        scored.reason === '偏向男性角色'
+      ) continue;
+
+      const femaleDirect = directChars.filter(isProbablyFemaleCharacter);
+      const femaleNeighbors = neighborChars.filter(isProbablyFemaleCharacter);
       const hasFemaleCue = /她|女孩|少女|女人|女子|姑娘|女修|女弟子|女仆|妻子|母亲/.test(text);
       const hasFemaleGate = activeLexicon.groups.some((group) => {
         const rule = getGroupRule(group, activeProfile);
         return group.isFemaleGate && rule.enabled && matchLexiconTerms(text, group.terms).length > 0;
       });
-      if (!hasFemaleCard && !hasFemaleCue && !hasFemaleGate) continue;
-      if (scored.reason === '未检测到女性角色主体词') continue;
-      const attached = [...directChars, ...neighborChars.filter((c) => isProbablyFemaleCharacter(c) && /她/.test(text))];
+      if (femaleDirect.length === 0 && femaleNeighbors.length === 0 && !hasFemaleCue && !hasFemaleGate) continue;
+
+      const attached = [...femaleDirect, ...femaleNeighbors];
       const deduped = Array.from(new Map(attached.map((c) => [c.id, c])).values());
-      return { index: item.index, text, matchedChars: deduped, score: scored.score };
+      return {
+        index: item.index,
+        text,
+        matchedChars: deduped,
+        score: scored.score,
+        requiresContextualInference: true,
+      };
     }
   }
 
