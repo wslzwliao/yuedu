@@ -31,7 +31,8 @@ import {
   type AutoEnqueuePayload,
 } from '../lib/autoIllustrator';
 import { compressBackgroundImageFile } from '../lib/imageCompress';
-import { hasChapterGeneratedImage } from '../lib/db';
+import { deleteChapterMemory, getChapterMemoriesByBook, hasChapterGeneratedImage, saveChapterMemory } from '../lib/db';
+import { generateChapterMemory } from '../lib/chapterMemoryAI';
 import { CONVERSION_LABELS, transformNovelText } from '../lib/textEngine';
 import type {
   Book,
@@ -49,6 +50,7 @@ import type {
   ReaderFontFamily,
   ReaderSettings,
   ReaderTheme,
+  ChapterMemory,
   ReplaceRule,
 } from '../types';
 
@@ -362,6 +364,10 @@ export function ReaderView({
   const [paraImageIndexMap, setParaImageIndexMap] = useState<Record<string, number>>({});
   const [confirmDeleteIllId, setConfirmDeleteIllId] = useState<string | null>(null);
   const [previewAsset, setPreviewAsset] = useState<{ src: string; alt: string } | null>(null);
+  const [chapterMemories, setChapterMemories] = useState<ChapterMemory[]>([]);
+  const [editingMemoryId, setEditingMemoryId] = useState<string | null>(null);
+  const [editingMemorySummary, setEditingMemorySummary] = useState('');
+  const [memoryBusyId, setMemoryBusyId] = useState<string | null>(null);
   const [highlightedParagraph, setHighlightedParagraph] = useState<number | null>(null);
   const [returnBookmark, setReturnBookmark] = useState<{
     chapterIndex: number;
@@ -524,6 +530,47 @@ export function ReaderView({
       cancelled = true;
     };
   }, [book?.id, chapter?.id]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!book) {
+      setChapterMemories([]);
+      return;
+    }
+    void getChapterMemoriesByBook(book.id)
+      .then((items) => { if (!cancelled) setChapterMemories(items.sort((a, b) => a.chapterIndex - b.chapterIndex)); })
+      .catch(() => { if (!cancelled) setChapterMemories([]); });
+    return () => { cancelled = true; };
+  }, [book?.id, chapter?.id, readerSettings.chapterMemoryEnabled]);
+
+  const handleRebuildChapterMemory = useCallback(async (target: Chapter) => {
+    const previous = chapters.find((item) => item.index === target.index - 1);
+    setMemoryBusyId(target.id);
+    try {
+      const previousMemory = previous ? chapterMemories.find((item) => item.chapterId === previous.id) : undefined;
+      const result = await generateChapterMemory(openaiConfig, target, previousMemory);
+      await saveChapterMemory(result.memory);
+      setChapterMemories((items) => [...items.filter((item) => item.chapterId !== target.id), result.memory].sort((a, b) => a.chapterIndex - b.chapterIndex));
+      showAutoToast(`《${target.title}》章节记忆已重新分析`);
+    } catch (error) {
+      showAutoToast(error instanceof Error ? error.message : '章节记忆重新分析失败', true);
+    } finally {
+      setMemoryBusyId(null);
+    }
+  }, [chapters, chapterMemories, openaiConfig, showAutoToast]);
+
+  const handleSaveMemorySummary = useCallback(async (memory: ChapterMemory) => {
+    const updated = { ...memory, summary: editingMemorySummary.trim(), updatedAt: Date.now() };
+    await saveChapterMemory(updated);
+    setChapterMemories((items) => items.map((item) => item.chapterId === memory.chapterId ? updated : item));
+    setEditingMemoryId(null);
+    setEditingMemorySummary('');
+  }, [editingMemorySummary]);
+
+  const handleDeleteChapterMemory = useCallback(async (chapterId: string) => {
+    await deleteChapterMemory(chapterId);
+    setChapterMemories((items) => items.filter((item) => item.chapterId !== chapterId));
+  }, []);
 
   const charMap = useMemo(() => new Map(characters.map((c) => [c.id, c])), [characters]);
 
@@ -3483,6 +3530,48 @@ export function ReaderView({
                     className="w-5 h-5 shrink-0 accent-[var(--accent)]"
                   />
                 </label>
+
+                {chapterMemories.length > 0 && (
+                  <div className="space-y-2 rounded-xl border border-[var(--border-hairline)] p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold">本书章节记忆（{chapterMemories.length}）</span>
+                      <span className="text-[10px] text-[var(--text-muted)]">仅保存摘要与结构化信息</span>
+                    </div>
+                    {chapterMemories.map((memory) => {
+                      const target = chapters.find((item) => item.id === memory.chapterId);
+                      return (
+                        <div key={memory.chapterId} className="rounded-lg bg-[var(--bg-canvas)]/70 p-2.5 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-medium truncate">{memory.chapterIndex + 1}. {memory.chapterTitle}</span>
+                            <span className="text-[10px] text-[var(--text-muted)]">{memory.characters.length} 人物 · {memory.visualMoments.length} 片段</span>
+                          </div>
+                          {editingMemoryId === memory.chapterId ? (
+                            <textarea
+                              value={editingMemorySummary}
+                              onChange={(event) => setEditingMemorySummary(event.target.value)}
+                              rows={4}
+                              className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-panel)] p-2 text-xs"
+                            />
+                          ) : (
+                            <p className="text-xs text-[var(--text-secondary)] whitespace-pre-wrap">{memory.summary || '暂无摘要'}</p>
+                          )}
+                          <div className="flex flex-wrap gap-2">
+                            {editingMemoryId === memory.chapterId ? (
+                              <>
+                                <button type="button" onClick={() => void handleSaveMemorySummary(memory)} className="text-xs px-2.5 py-1.5 rounded-lg bg-[var(--accent-soft)] text-[var(--accent)]">保存摘要</button>
+                                <button type="button" onClick={() => { setEditingMemoryId(null); setEditingMemorySummary(''); }} className="text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border-hairline)]">取消</button>
+                              </>
+                            ) : (
+                              <button type="button" onClick={() => { setEditingMemoryId(memory.chapterId); setEditingMemorySummary(memory.summary); }} className="text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border-hairline)]">编辑摘要</button>
+                            )}
+                            <button type="button" disabled={!target || memoryBusyId === memory.chapterId} onClick={() => target && void handleRebuildChapterMemory(target)} className="text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border-hairline)] disabled:opacity-50">{memoryBusyId === memory.chapterId ? '分析中…' : '重新分析'}</button>
+                            <button type="button" onClick={() => void handleDeleteChapterMemory(memory.chapterId)} className="text-xs px-2.5 py-1.5 rounded-lg border border-red-500/30 text-red-500">删除记忆</button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
 
                 {/* Auto-illustration settings */}
                 <div className="pt-4 border-t border-[var(--border-hairline)] space-y-3.5">
