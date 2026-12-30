@@ -2728,7 +2728,7 @@ async function translateChunkViaFreeWeb(
       if (!res.ok) continue;
       const data = await res.json().catch(() => null) as { translatedText?: string } | null;
       const out = typeof data?.translatedText === 'string' ? data.translatedText.trim() : '';
-      if (out && out !== chunk && !/^[{[]/.test(out)) return out;
+      if (out && out !== chunk) return out;
     } catch {
       // Try the next public instance.
     } finally {
