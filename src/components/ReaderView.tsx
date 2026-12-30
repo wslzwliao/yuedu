@@ -1349,7 +1349,7 @@ export function ReaderView({
     const buildOpeningWindow = (targetCh: Chapter): number[] => {
       const out: number[] = [];
       let total = 0;
-      for (let i = 0; i < targetCh.paragraphs.length && out.length < 14 && total < 2200; i += 1) {
+      for (let i = 0; i < targetCh.paragraphs.length && out.length < 14 && total < (readerSettings.autoGenPageMaxSearchChars ?? 2200); i += 1) {
         out.push(i);
         total += targetCh.paragraphs[i].length;
       }
@@ -1376,7 +1376,7 @@ export function ReaderView({
         const startForward = getFirstVisibleParagraphInPage(Math.min(totalPages - 1, rawTargetPage + 1));
         const forwardIndices: number[] = [];
         let fwdLen = 0;
-        for (let i = startForward; i < chapter.paragraphs.length && forwardIndices.length < 14 && fwdLen < 2200; i += 1) {
+        for (let i = startForward; i < chapter.paragraphs.length && forwardIndices.length < 14 && fwdLen < (readerSettings.autoGenPageMaxSearchChars ?? 2200); i += 1) {
           forwardIndices.push(i);
           fwdLen += chapter.paragraphs[i].length;
         }
