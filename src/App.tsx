@@ -39,8 +39,6 @@ import {
   deleteIllustrations,
   getBookAssets,
   getChaptersByBook,
-  getChapterMemory,
-  saveChapterMemory,
   hydrateDatabase,
   saveBookWithChapters,
   saveKV,
@@ -49,7 +47,6 @@ import {
   updateBook,
 } from './lib/db';
 import { imageQueue } from './lib/queueManager';
-import { generateChapterMemory, hashChapterContent } from './lib/chapterMemoryAI';
 import { applyTwinTailCharacterChanges, buildTwinTailCharacterChangeReview, undoTwinTailCharacterChanges, type TwinTailCharacterChangeSelection, type TwinTailCharacterChangeUndoToken } from './lib/twinTailCharacterChanges';
 import { loadRunHistory, saveRunHistory } from './lib/runHistory';
 import type {
@@ -104,9 +101,6 @@ export default function App() {
   const [characterLocksReady, setCharacterLocksReady] = useState(false);
   const [characterLocksLoadFailed, setCharacterLocksLoadFailed] = useState(false);
   const [focusParagraphIndex, setFocusParagraphIndex] = useState<number | null>(null);
-  const chapterMemoryInFlightRef = useRef(new Set<string>());
-  const [chapterMemoryPendingId, setChapterMemoryPendingId] = useState<string | null>(null);
-
   const [notice, setNotice] = useState('');
   const noticeTimerRef = useRef<number | null>(null);
   useEffect(() => {
@@ -301,46 +295,6 @@ export default function App() {
   }, [handleApplyCharacterUpdates]);
 
   const activeBook = books.find((b) => b.id === activeBookId) || null;
-
-  // Build compact chapter memory in the background. Any AI failure is intentionally
-  // non-blocking: the reader and local visual selector continue unchanged.
-  useEffect(() => {
-    if (!hydrated || !readerSettings.chapterMemoryEnabled || !activeBook || !activeChapters.length) {
-      setChapterMemoryPendingId(null);
-      return;
-    }
-    const chapterIndex = Math.max(0, Math.min(activeChapters.length - 1, activeBook.progress?.chapterIndex || 0));
-    const chapter = activeChapters[chapterIndex];
-    if (!chapter || chapterMemoryInFlightRef.current.has(chapter.id)) return;
-    const fingerprint = hashChapterContent(chapter);
-    chapterMemoryInFlightRef.current.add(chapter.id);
-    setChapterMemoryPendingId(chapter.id);
-    void (async () => {
-      try {
-        const existing = await getChapterMemory(chapter.id);
-        if (existing?.status === 'ready' && existing.sourceContentHash === fingerprint) return;
-        // Never let an outdated ready memory drive AI/hybrid selection while a
-        // refresh is pending or when the AI endpoint is unavailable.
-        if (existing?.status === 'ready' && existing.sourceContentHash !== fingerprint) {
-          await saveChapterMemory({ ...existing, status: 'stale', updatedAt: Date.now() });
-        }
-        const previousChapter = chapterIndex > 0 ? activeChapters[chapterIndex - 1] : undefined;
-        const previousMemory = previousChapter ? await getChapterMemory(previousChapter.id) : undefined;
-        const result = await generateChapterMemory(openaiConfig, chapter, previousMemory);
-        // Do not write a result if the user switched books/settings while the request ran.
-        if (!readerSettingsRef.current.chapterMemoryEnabled) return;
-        if (activeBookId !== chapter.bookId) return;
-        const currentChapter = activeChapters.find((item) => item.id === chapter.id);
-        if (!currentChapter || hashChapterContent(currentChapter) !== fingerprint) return;
-        await saveChapterMemory(result.memory);
-      } catch {
-        // No quota, auth, network, or malformed-response errors should interrupt reading.
-      } finally {
-        chapterMemoryInFlightRef.current.delete(chapter.id);
-        setChapterMemoryPendingId((current) => current === chapter.id ? null : current);
-      }
-    })();
-  }, [hydrated, activeBookId, activeBook?.progress?.chapterIndex, activeChapters, openaiConfig, readerSettings.chapterMemoryEnabled]);
 
   const openBook = useCallback(async (book: Book, jumpChapterIndex?: number, jumpParagraphIndex?: number) => {
     const now = Date.now();
@@ -815,7 +769,6 @@ export default function App() {
       {inImmersiveReader ? (
         <Suspense fallback={<div className="py-24 text-center text-sm text-[var(--text-muted)]">正在打开阅读器...</div>}>
         <ReaderView
-          chapterMemoryPending={chapterMemoryPendingId === activeChapters[Math.max(0, Math.min(activeChapters.length - 1, activeBook?.progress?.chapterIndex || 0))]?.id}
           book={activeBook}
           chapters={activeChapters}
           bookAssets={activeBookAssets}
