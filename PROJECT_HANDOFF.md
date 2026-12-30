@@ -1248,8 +1248,8 @@ CI 证据：
 - 原版策略设置初始值来自 `getSettings()`；fallback 仅用于 API 不可用时显示原版 factory defaults。页面加载不调用 setter、不主动写入配置。
 - yuedu 自有 `submit_story_output` 分镜工具开关与原版 `pluginToolTransport` 分开显示，避免混淆两套传输机制。
 - 新增自动化 fixture：关闭总开关时，reader hook 不注入兼容提示、请求适配器不调用原版 `prepareRequest()`，但仍构建正常 provider body，并产生 bypass 诊断。
-- 代码提交：`6731ba9c`、`9bf6cbc2`、`223e05e7`、`bb1d24e8`、`d215c3c8`、`472df501`、`831a7fdb`、`d0ea0d3d`、`6d2e86b6`、`a106e4c6`、`09c26a0b`、`86c05bdf`（中间提交按功能分层）；文档修订提交 `f14c9dc5`、`488e818c`。
-- 验证状态：早期 run `52695942272` 因 adapter import 漏加失败，随后修复；run `52696130834` 的 TypeScript、核心/审计/安全/reader/provider/TwinTail fixtures 与 production build 均成功。增加核心总开关与外部插件开关的双重旁路 fixture 后，run `52696415042` 全部成功（含 TypeScript、TwinTail client request fixtures、production build）。尚未完成真实浏览器 UI 切换/持久化实测。
+- 代码提交：`6731ba9c`、`9bf6cbc2`、`223e05e7`、`bb1d24e8`、`d215c3c8`、`472df501`、`831a7fdb`、`d0ea0d3d`、`6d2e86b6`、`a106e4c6`、`09c26a0b`、`86c05bdf`、`c66a9133`（中间提交按功能分层）；文档修订提交 `f14c9dc5`、`488e818c`，后续验证记录更新。
+- 验证状态：早期 run `52695942272` 因 adapter import 漏加失败，随后修复；run `52696130834` 的 TypeScript、核心/审计/安全/reader/provider/TwinTail fixtures 与 production build 均成功。增加核心总开关与外部插件开关的双重旁路 fixture 后，run `52696415042` 全部成功（含 TypeScript、TwinTail client request fixtures、production build）；随后增加 assembler 对两个原版总开关 setter 的导出断言，run `52696582494` 全部成功（含 TypeScript、所有自动化测试、TwinTail 源码组装和 production build）。尚未完成真实浏览器 UI 切换/持久化实测。
 - 协议边界：此面板覆盖当前审计出的 external plugin 策略设置，不代表 TwinTail 所有 SillyTavern 专属 UI、白名单管理界面、TRANS-AM/Hulu 专项模式、fetch 拦截或所有原版宿主功能已移植。
 
 - 补充语义核对：TwinTail 原版另有 `pluginEnabled`（核心总开关），与 `externalPluginEnabled`（外部插件策略总开关）不是同一项。yuedu 现已把两者分别呈现；请求适配器要求两者均未关闭才会执行原版增强。
