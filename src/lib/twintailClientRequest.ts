@@ -94,7 +94,7 @@ export function prepareTwinTailClientBody(
   input: TwinTailClientRequestInput,
 ): { endpoint: string; body?: Record<string, unknown>; result?: Record<string, unknown>; requestId: string } {
   const storyboardToolTransport = input.twinTailToolTransport === true &&
-    isTwinTailBaiBaiImageRequest(input.messages as unknown as PipelineMessage[]);
+    isTwinTailBaiBaiImageRequest(input.messages as unknown as PipelineMessage[], input.model);
   const sourceMessages = storyboardToolTransport
     ? prepareTwinTailToolTransportMessages(input.messages as unknown as PipelineMessage[]) as unknown as Record<string, unknown>[]
     : input.messages;
