@@ -433,17 +433,19 @@ export function generateAutoParagraphPayloadWithMemory(params: {
     return generateAutoParagraphPayload(params);
   }
   const window = new Set(params.windowIndices || []);
-  const maxChars = Math.max(1000, Math.min(100000, Math.round(params.maxSearchChars || 12000)));
+  const maxChars = Math.max(1000, Math.min(100000, Math.round(params.maxSearchChars || 2200)));
+  const scanIndices = window.size > 0
+    ? Array.from(window).sort((a, b) => a - b)
+    : params.chapter.paragraphs.map((_, index) => index);
   let consumed = 0;
   const allowed = new Set<number>();
-  params.chapter.paragraphs.forEach((paragraph, index) => {
-    if (consumed >= maxChars) return;
+  for (const index of scanIndices) {
+    if (index < 0 || index >= params.chapter.paragraphs.length || consumed >= maxChars) continue;
     allowed.add(index);
-    consumed += paragraph.length;
-  });
+    consumed += (params.chapter.paragraphs[index] || '').length;
+  }
   const candidates = memory.visualMoments
     .filter((item) => allowed.has(item.paragraphIndex))
-    .filter((item) => window.size === 0 || window.has(item.paragraphIndex))
     .filter((item) => !params.excludedIndices?.has(item.paragraphIndex));
   const moment = candidates[0];
   if (!moment) return generateAutoParagraphPayload(params);
