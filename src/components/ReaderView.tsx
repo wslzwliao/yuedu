@@ -994,7 +994,7 @@ export function ReaderView({
       recentAutoTextsRef.current.set(chapter.id, [...prevList.slice(-9), payload.rawSelection]);
       if (useAi) {
 
-        const sceneWish = [focusWish, payload.requiresContextualInference ? "请结合目标正文和前后文，围绕最近出现的女性角色，推断她在当前剧情时间点最合理、最连贯的动作或状态，并把这个动作作为画面主体；不要只复述原文，也不要凭空改变剧情、地点或事件结果。若角色卡或正文明确表明她是成年人，可在符合剧情和人物性格的前提下，优先采用性感、妩媚、有吸引力的视觉表达，例如优雅身形线条、合身服装、姿态、眼神和氛围；不要凭空添加脱衣或性行为。年龄不明确或可能未成年时，保持符合年龄、非性化的呈现，不得推断为成年人。" : ''].filter(Boolean).join('\n');
+        const sceneWish = [focusWish, payload.requiresContextualInference ? "【自动选段剧情推断模式】结合目标正文及紧邻前后文，围绕最近出现的女性角色，推断她在当前剧情时点最合理、最连贯的动作或状态，并将其作为画面主体；不要只复述原文，也不要创造新事件、改变地点或改写事件结果。对正文或角色卡明确为成年人的女性，可在符合剧情和人物性格的前提下，优先采用性感、妩媚、有吸引力的视觉表达，例如优雅的身形线条、合身服装、姿态、眼神和氛围，不要无依据添加脱衣或性行为。角色年龄不明确或未成年时，严格保留原作年龄与体型设定，不得推定成年或使用性感化描写。" : ''].filter(Boolean).join('\n');
 
         onEnqueueFromSelection(chapter, payload.paragraphIndex, payload.rawSelection, sceneWish || undefined, 'preset');
       } else {
@@ -1441,7 +1441,7 @@ export function ReaderView({
     recentAutoTextsRef.current.set(finalChapter.id, [...recentTexts.slice(-9), payload.rawSelection]);
     if (useAi) {
 
-      const sceneWish = [focusWish, payload.requiresContextualInference ? "请结合目标正文和前后文，围绕最近出现的女性角色，推断她在当前剧情时间点最合理、最连贯的动作或状态，并把这个动作作为画面主体；不要只复述原文，也不要凭空改变剧情、地点或事件结果。若角色卡或正文明确表明她是成年人，可在符合剧情和人物性格的前提下，优先采用性感、妩媚、有吸引力的视觉表达，例如优雅身形线条、合身服装、姿态、眼神和氛围；不要凭空添加脱衣或性行为。年龄不明确或可能未成年时，保持符合年龄、非性化的呈现，不得推断为成年人。" : ''].filter(Boolean).join('\n');
+      const sceneWish = [focusWish, payload.requiresContextualInference ? "【自动选段剧情推断模式】结合目标正文及紧邻前后文，围绕最近出现的女性角色，推断她在当前剧情时点最合理、最连贯的动作或状态，并将其作为画面主体；不要只复述原文，也不要创造新事件、改变地点或改写事件结果。对正文或角色卡明确为成年人的女性，可在符合剧情和人物性格的前提下，优先采用性感、妩媚、有吸引力的视觉表达，例如优雅的身形线条、合身服装、姿态、眼神和氛围，不要无依据添加脱衣或性行为。角色年龄不明确或未成年时，严格保留原作年龄与体型设定，不得推定成年或使用性感化描写。" : ''].filter(Boolean).join('\n');
 
       onEnqueueFromSelection(finalChapter, payload.paragraphIndex, payload.rawSelection, sceneWish || undefined, 'preset');
     } else {
