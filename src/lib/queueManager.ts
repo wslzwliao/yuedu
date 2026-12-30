@@ -639,16 +639,54 @@ class ImageQueueManager {
 
       // TwinTail changes.characters is review-only; never route it through the generic auto-sync extractor.
       const charDrafts = input.previewOnly || twinTailStoryboardEnabled ? [] : parseCharacterUpdatesFromRaw(rawOutput, scopedCharacters);
+      const hasCharacterUpdateField = (() => {
+        try {
+          const parsed = JSON.parse(rawOutput.slice(rawOutput.indexOf('{'), rawOutput.lastIndexOf('}') + 1));
+          return Array.isArray(parsed?.characters);
+        } catch {
+          return false;
+        }
+      })();
+      console.info('[yuedu:character-sync]', {
+        stage: 'parsed',
+        requestId: task.id,
+        bookId: book.id,
+        source: input.previewOnly ? 'preview' : twinTailStoryboardEnabled ? 'twintail-storyboard' : 'ai-extraction',
+        enabled: !input.previewOnly && !twinTailStoryboardEnabled,
+        responseHasCharacters: hasCharacterUpdateField,
+        candidateCount: charDrafts.length,
+        rejectedOrAbsent: !hasCharacterUpdateField || charDrafts.length === 0,
+      });
       const nextMemoryBeforeSync = charDrafts.length > 0 ? await loadCharacterMemory() : null;
       const lockedCharacterIds = nextMemoryBeforeSync
         ? nextMemoryBeforeSync.records
             .filter((record) => record.bookId === book.id && record.locked)
             .map((record) => record.characterId)
         : [];
-      const syncedCharIds =
-        charDrafts.length > 0
-          ? this.characterUpdatesHandler(book.id, charDrafts, lockedCharacterIds)
-          : [];
+      let syncedCharIds: string[] = [];
+      if (charDrafts.length > 0) {
+        try {
+          syncedCharIds = this.characterUpdatesHandler(book.id, charDrafts, lockedCharacterIds);
+          console.info('[yuedu:character-sync]', {
+            stage: 'merge-result',
+            requestId: task.id,
+            bookId: book.id,
+            candidateCount: charDrafts.length,
+            matchedOrSavedCount: syncedCharIds.length,
+            lockedCount: lockedCharacterIds.length,
+            result: syncedCharIds.length > 0 ? 'handler-completed' : 'unchanged-or-filtered',
+          });
+        } catch (error) {
+          console.error('[yuedu:character-sync]', {
+            stage: 'merge-failed',
+            requestId: task.id,
+            bookId: book.id,
+            candidateCount: charDrafts.length,
+            error: error instanceof Error ? error.message : String(error),
+          });
+          throw error;
+        }
+      }
       if (charDrafts.length > 0 && nextMemoryBeforeSync) {
         let nextMemory = nextMemoryBeforeSync;
         const refreshedCharacters = this.charactersProvider();
