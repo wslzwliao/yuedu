@@ -1051,3 +1051,5 @@ CI 证据：
 - 原版 `vendor/twintail/source/part-03.txt` 对 Gemini family 的 OpenAI-compatible `messages` 请求，在非 `keepExisting` 思考策略下会清除 `reasoning_effort`；对 Gemini 4 modern 还会移除 `temperature` / `top_p`，并对 Story tier 设置较高的 `max_tokens` 下限。这些是 TwinTail 自身策略行为，不应由 yuedu 适配器擅自恢复。
 - 因此 Gemini 4 fixture 已调整为模拟 TwinTail 处理后的合法输出：确认原始 `temperature` / `reasoning_effort` 先进入 TwinTail，随后 TwinTail 可按其默认 plugin policy 清除；yuedu 后处理只恢复缺失的工具定义，不重新注入这些参数。
 - 此策略 fixture commit `02b7f3037a11f698bfa07fbf9aeadda2e66e043a` 的 CI 尚待确认。注意该 fixture 是 adapter contract test，不等同于在真实嵌入 runtime 中再次运行 TwinTail 原始 `prepareRequest()`。
+
+- Gemini 4 policy fixture 的首次提交因测试 mock 的窄类型推断失败（`preparedBody` 被推断为仅含 `twinTailFixture`），已在 `29b33a064a304d0e890912ac46081ed7fabda593` 显式标注 `Record<string, unknown>` 修复。Actions run `52684854452` 最终 success，TypeScript、全部测试与 production build 通过。
