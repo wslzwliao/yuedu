@@ -1320,3 +1320,14 @@ CI 证据：
 - 「应用并生成预览图」使用当前有效预设（书级 defaultPresetId 优先，否则全局 activePresetId）、选中画风方案和其接入点，走现有提示词提炼及生图队列，限制为一张图。
 - 预览任务不写入 IndexedDB 正式图库，也不执行角色卡自动更新；结果在画风方案编辑器内显示。
 - Preview 真实服务商请求与浏览器操作仍需用户本地验证；GitHub Actions run `52708337563` 的 TypeScript、核心测试、审计集成测试、TwinTail fixtures 和生产构建均成功。
+
+## 2026-12-30 AI 接口协议切换记忆
+- Commit: `44b7f9ab017015ebce29227c99c25a4392774b14`（main）
+- AI 接口协议切换时分别保存当前协议的 Base URL、API Key、模型名称，写入已有 `openaiConfig` 持久化配置的 `protocolProfiles`。
+- 首次切换到 Responses / Gemini / Anthropic 时自动填官方 Base URL：
+  - OpenAI Responses: `https://api.openai.com/v1`
+  - Gemini: `https://generativelanguage.googleapis.com/v1beta`
+  - Anthropic: `https://api.anthropic.com/v1`
+- OpenAI Chat Completions（兼容/自定义）切回时恢复上次使用的自定义 URL、Key、模型；各协议再次切换也恢复各自上次配置。
+- 首次切到某协议时 API Key 和模型留空，避免误把另一家服务商凭据/模型带过去；官方 Base URL 自动填入后由用户填写该服务商 Key 与模型。
+- CI run `52708732017` 已触发，提交时处于 queued；需确认最终结果。协议切换 UI 的真实浏览器持久化行为仍待本地验证。
