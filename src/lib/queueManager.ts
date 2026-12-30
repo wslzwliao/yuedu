@@ -446,7 +446,7 @@ class ImageQueueManager {
               },
             ]
           : undefined;
-        twinTailStoryboardEnabled = Boolean(localPresetMessages && isTwinTailBaiBaiImageRequest(localPresetMessages));
+        twinTailStoryboardEnabled = Boolean(localPresetMessages && isTwinTailBaiBaiImageRequest(localPresetMessages, localAiSettings.model));
         const preparedLocalMessages = localPresetMessages && twinTailStoryboardEnabled
           ? prepareTwinTailIllustrationMessages(localPresetMessages, localAiSettings.model)
           : localPresetMessages;
@@ -502,7 +502,7 @@ class ImageQueueManager {
           chapterCastHint,
         });
 
-        twinTailStoryboardEnabled = isTwinTailBaiBaiImageRequest(compiledMessages);
+        twinTailStoryboardEnabled = isTwinTailBaiBaiImageRequest(compiledMessages, cloudConfig.model);
 
         if (memoryContext.trim()) {
           compiledMessages.push({
