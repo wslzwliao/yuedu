@@ -531,47 +531,6 @@ export function ReaderView({
     };
   }, [book?.id, chapter?.id]);
 
-  useEffect(() => {
-    let cancelled = false;
-    if (!book) {
-      setChapterMemories([]);
-      return;
-    }
-    void getChapterMemoriesByBook(book.id)
-      .then((items) => { if (!cancelled) setChapterMemories(items.sort((a, b) => a.chapterIndex - b.chapterIndex)); })
-      .catch(() => { if (!cancelled) setChapterMemories([]); });
-    return () => { cancelled = true; };
-  }, [book?.id, chapter?.id, readerSettings.chapterMemoryEnabled]);
-
-  const handleRebuildChapterMemory = useCallback(async (target: Chapter) => {
-    const previous = chapters.find((item) => item.index === target.index - 1);
-    setMemoryBusyId(target.id);
-    try {
-      const previousMemory = previous ? chapterMemories.find((item) => item.chapterId === previous.id) : undefined;
-      const result = await generateChapterMemory(openaiConfig, target, previousMemory);
-      await saveChapterMemory(result.memory);
-      setChapterMemories((items) => [...items.filter((item) => item.chapterId !== target.id), result.memory].sort((a, b) => a.chapterIndex - b.chapterIndex));
-      showAutoToast(`《${target.title}》章节记忆已重新分析`);
-    } catch (error) {
-      showAutoToast(error instanceof Error ? error.message : '章节记忆重新分析失败', true);
-    } finally {
-      setMemoryBusyId(null);
-    }
-  }, [chapters, chapterMemories, openaiConfig, showAutoToast]);
-
-  const handleSaveMemorySummary = useCallback(async (memory: ChapterMemory) => {
-    const updated = { ...memory, summary: editingMemorySummary.trim(), updatedAt: Date.now() };
-    await saveChapterMemory(updated);
-    setChapterMemories((items) => items.map((item) => item.chapterId === memory.chapterId ? updated : item));
-    setEditingMemoryId(null);
-    setEditingMemorySummary('');
-  }, [editingMemorySummary]);
-
-  const handleDeleteChapterMemory = useCallback(async (chapterId: string) => {
-    await deleteChapterMemory(chapterId);
-    setChapterMemories((items) => items.filter((item) => item.chapterId !== chapterId));
-  }, []);
-
   const charMap = useMemo(() => new Map(characters.map((c) => [c.id, c])), [characters]);
 
   const bookScopedCharacters = useMemo(
@@ -759,6 +718,47 @@ export function ReaderView({
       setAutoToast(null);
       autoToastTimerRef.current = null;
     }, isError ? 4200 : 2800);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!book) {
+      setChapterMemories([]);
+      return;
+    }
+    void getChapterMemoriesByBook(book.id)
+      .then((items) => { if (!cancelled) setChapterMemories(items.sort((a, b) => a.chapterIndex - b.chapterIndex)); })
+      .catch(() => { if (!cancelled) setChapterMemories([]); });
+    return () => { cancelled = true; };
+  }, [book?.id, chapter?.id, readerSettings.chapterMemoryEnabled]);
+
+  const handleRebuildChapterMemory = useCallback(async (target: Chapter) => {
+    const previous = chapters.find((item) => item.index === target.index - 1);
+    setMemoryBusyId(target.id);
+    try {
+      const previousMemory = previous ? chapterMemories.find((item) => item.chapterId === previous.id) : undefined;
+      const result = await generateChapterMemory(openaiConfig, target, previousMemory);
+      await saveChapterMemory(result.memory);
+      setChapterMemories((items) => [...items.filter((item) => item.chapterId !== target.id), result.memory].sort((a, b) => a.chapterIndex - b.chapterIndex));
+      showAutoToast(`《${target.title}》章节记忆已重新分析`);
+    } catch (error) {
+      showAutoToast(error instanceof Error ? error.message : '章节记忆重新分析失败', true);
+    } finally {
+      setMemoryBusyId(null);
+    }
+  }, [chapters, chapterMemories, openaiConfig, showAutoToast]);
+
+  const handleSaveMemorySummary = useCallback(async (memory: ChapterMemory) => {
+    const updated = { ...memory, summary: editingMemorySummary.trim(), updatedAt: Date.now() };
+    await saveChapterMemory(updated);
+    setChapterMemories((items) => items.map((item) => item.chapterId === memory.chapterId ? updated : item));
+    setEditingMemoryId(null);
+    setEditingMemorySummary('');
+  }, [editingMemorySummary]);
+
+  const handleDeleteChapterMemory = useCallback(async (chapterId: string) => {
+    await deleteChapterMemory(chapterId);
+    setChapterMemories((items) => items.filter((item) => item.chapterId !== chapterId));
   }, []);
 
   const resolveAutoConfig = useCallback(() => {
