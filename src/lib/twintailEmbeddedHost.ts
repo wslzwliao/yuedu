@@ -35,6 +35,9 @@ declare global {
       ) => Record<string, unknown>;
       dispose?: (reason?: string) => void;
       getSettings?: () => unknown;
+      setJailbreakEnabled?: (value: boolean) => unknown;
+      setExtraInjectionEnabled?: (value: boolean) => unknown;
+      setEncourageGuideEnabled?: (value: boolean) => unknown;
       getShushanNpcMemosForSession?: (sessionKey?: string) => unknown[];
       upsertShushanNpcMemoManual?: (record: Record<string, unknown>, sessionKey?: string) => { ok: boolean; reason?: string; record?: unknown; updated?: boolean };
       setShushanNpcMemoLocked?: (name: string, locked: boolean, sessionKey?: string) => boolean;
