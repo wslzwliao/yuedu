@@ -39,6 +39,7 @@ declare global {
       upsertShushanNpcMemoManual?: (record: Record<string, unknown>, sessionKey?: string) => { ok: boolean; reason?: string; record?: unknown; updated?: boolean };
       setShushanNpcMemoLocked?: (name: string, locked: boolean, sessionKey?: string) => boolean;
       deleteShushanNpcMemo?: (name: string, sessionKey?: string) => boolean;
+      clearShushanNpcMemos?: (sessionKey?: string) => void;
       _internals?: {
         StreamingUnmasker?: new (enabled?: boolean, opts?: Record<string, unknown>) => {
           feed: (chunkText: string) => string;
