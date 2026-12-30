@@ -56,6 +56,7 @@ import { TextCleaningPanel } from './TextCleaningPanel';
 import { SystemUpdatePanel } from './SystemUpdatePanel';
 import { LocalAiPluginPanel } from './LocalAiPluginPanel';
 import { prepareReaderPromptMessages } from '../lib/auditFilterReaderAdapter';
+import { translatePromptText } from '../lib/translator';
 import type {
   AspectPreset,
   AuthHeaderMode,
@@ -211,6 +212,7 @@ export function ConfigView(props: ConfigViewProps) {
   const [modelsLoading, setModelsLoading] = useState(false);
   const [fetchedModels, setFetchedModels] = useState<string[]>([]);
   const [statusMessage, setStatusMessage] = useState('');
+  const [translatingCharacterId, setTranslatingCharacterId] = useState<string | null>(null);
   const [editingPresetId, setEditingPresetId] = useState(activePresetId || presets[0]?.id || '');
   const [ruleTestInput, setRuleTestInput] = useState(
     '这是一个<ta_plan>计划块</ta_plan>【广告示例】静静地站著的测试句子。'
@@ -250,6 +252,26 @@ export function ConfigView(props: ConfigViewProps) {
   const notify = (msg: string) => {
     setStatusMessage(msg);
     setTimeout(() => setStatusMessage(''), 3500);
+  };
+
+  const translateCharacterAppearance = async (char: CharacterCard) => {
+    const source = char.appearanceDescriptionZh?.trim() || '';
+    if (!source) {
+      notify('请先填写中文外貌描述');
+      return;
+    }
+    setTranslatingCharacterId(char.id);
+    try {
+      const translated = await translatePromptText(source, 'en', openaiConfig);
+      onSetCharacters(characters.map((item) => item.id === char.id
+        ? { ...item, appearanceTags: translated.text.trim() }
+        : item));
+      notify(`英文提示词已更新（${translated.backend}）`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : '角色外貌翻译失败');
+    } finally {
+      setTranslatingCharacterId((current) => current === char.id ? null : current);
+    }
   };
 
   const applyTwinTailSetting = (
@@ -2063,14 +2085,35 @@ export function ConfigView(props: ConfigViewProps) {
                 </div>
               </div>
               <label className="block">
-                <span className="text-xs text-[var(--text-muted)] block mb-1">固定外貌与服饰标签</span>
+                <span className="text-xs text-[var(--text-muted)] block mb-1">中文外貌描述（可编辑）</span>
                 <textarea
                   rows={2}
+                  value={char.appearanceDescriptionZh || ''}
+                  onChange={(e) => updateChar({ appearanceDescriptionZh: e.target.value })}
+                  placeholder="例如：银白色长发，蓝色眼睛，常穿深蓝色披风和白色衬衫"
+                  className="w-full p-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
+                />
+              </label>
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs text-[var(--text-muted)]">英文生图提示词（Danbooru 标签）</span>
+                  <button
+                    type="button"
+                    onClick={() => void translateCharacterAppearance(char)}
+                    disabled={translatingCharacterId === char.id || !char.appearanceDescriptionZh?.trim()}
+                    className="h-8 px-3 rounded-lg border border-[var(--border-hairline)] text-xs font-medium text-[var(--accent)] disabled:opacity-40"
+                  >
+                    {translatingCharacterId === char.id ? '翻译中…' : '翻译中文为英文'}
+                  </button>
+                </div>
+                <textarea
+                  rows={3}
                   value={char.appearanceTags}
                   onChange={(e) => updateChar({ appearanceTags: e.target.value })}
                   className="w-full p-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular"
                 />
-              </label>
+                <p className="text-[10px] text-[var(--text-muted)]">翻译只更新英文栏，不会覆盖中文原文；生图仍使用英文栏内容。</p>
+              </div>
             </div>
           );
         };
