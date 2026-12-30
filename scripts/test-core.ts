@@ -36,6 +36,40 @@ assert.match(AGE_CONSISTENCY_INSTRUCTION, /Never age up a child/);
 assert.match(AGE_CONSISTENCY_INSTRUCTION, /Preserve each character's canonical age/);
 assert.doesNotMatch(AGE_CONSISTENCY_INSTRUCTION, /non-sexualized/);
 assert.match(STRICT_SCENE_BOUNDARY_INSTRUCTION, /自动选段剧情推断模式/);
+
+// --- style scheme endpoint routing tests ---
+const previewEndpoints: ImageEndpoint[] = [
+  {
+    id: 'ep-style-a', name: 'Style A API', url: 'https://a.example/generate',
+    apiKey: '', authHeaderMode: 'bearer', payloadFormat: 'novelai',
+    concurrency: 1, enabled: true,
+  },
+  {
+    id: 'ep-style-b', name: 'Style B API', url: 'https://b.example/generate',
+    apiKey: '', authHeaderMode: 'bearer', payloadFormat: 'novelai',
+    concurrency: 1, enabled: true,
+  },
+  {
+    id: 'ep-disabled', name: 'Disabled API', url: 'https://disabled.example/generate',
+    apiKey: '', authHeaderMode: 'bearer', payloadFormat: 'novelai',
+    concurrency: 1, enabled: false,
+  },
+];
+assert.equal(
+  resolveSchemeEndpoint({ endpointId: 'ep-style-b' }, previewEndpoints, 'ep-style-a')?.id,
+  'ep-style-b',
+  'a scheme must use its own bound endpoint instead of the global active endpoint'
+);
+assert.equal(
+  resolveSchemeEndpoint({ endpointId: 'ep-disabled' }, previewEndpoints, 'ep-style-a'),
+  undefined,
+  'a disabled bound endpoint must not silently fall back to another API'
+);
+assert.equal(
+  resolveSchemeEndpoint({}, previewEndpoints, 'ep-style-b')?.id,
+  'ep-style-b',
+  'schemes without an explicit binding should follow the selected default endpoint'
+);
 const inferredMessages = ensureSelectionInMessages(
   [{ role: 'system', content: 'test' }],
   '她走进房间，停在窗边。',
