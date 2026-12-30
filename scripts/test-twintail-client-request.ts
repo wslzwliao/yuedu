@@ -41,7 +41,7 @@ Object.defineProperty(globalThis, 'window', {
           const last = bridgeMessages.at(-1);
           if (last && typeof last.content === 'string') last.content += ' [TwinTail transformed]';
         }
-        if (['responses-mixed-tools-fixture', 'gemini-mixed-tools-fixture'].includes(String(preparedBody.model))) {
+        if (preparedBody.model === 'responses-mixed-tools-fixture' || capturedUrl.includes('gemini-mixed-tools-fixture')) {
           preparedBody.tools = [{
             type: 'function',
             function: {
