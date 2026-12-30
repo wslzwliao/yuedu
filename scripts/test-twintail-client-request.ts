@@ -8,6 +8,7 @@ import { parseLlmPromptOutput } from '../src/lib/promptBuilder';
 const previousWindow = (globalThis as { window?: unknown }).window;
 const runtimeSettings: Record<string, unknown> = { externalPluginEnabled: true };
 let prepareRequestCalls = 0;
+let modelProfileOverride = 'auto';
 const host = {
   mode: 'embedded' as const,
   storage: { getItem: () => null, setItem: () => undefined },
@@ -22,6 +23,10 @@ Object.defineProperty(globalThis, 'window', {
   configurable: true,
   value: {
     __TWINTAIL_EMBEDDED_HOST__: host,
+    localStorage: {
+      getItem(key: string) { return key === 'yuedu:twintail:modelProfileOverride' ? modelProfileOverride : null; },
+      setItem(key: string, value: string) { if (key === 'yuedu:twintail:modelProfileOverride') modelProfileOverride = value; },
+    },
     __twintailPlugin__: {
       getSettings() { return { ...runtimeSettings }; },
       setExternalPluginEnabled(enabled: boolean) { runtimeSettings.externalPluginEnabled = enabled; },
@@ -304,6 +309,24 @@ try {
     assert.equal(diagnostics.at(-1)?.outcome, 'prepared');
     if (item.protocol !== 'gemini') assert.equal(capturedBody.model, 'test-model');
   }
+
+  // Manual profile selection changes only TwinTail's classifier view; the
+  // real provider model ID is restored in the outbound request body.
+  modelProfileOverride = '4h';
+  const manuallyProfiled = prepareTwinTailClientBody({
+    protocol: 'openai',
+    baseUrl: 'https://openai-compatible.example/v1',
+    apiKey: 'test-key',
+    model: 'provider-alias-2026',
+    messages,
+    temperature: 0.25,
+    maxTokens: 4096,
+  }).body;
+  assert.equal(capturedBody.model, 'gemini-4-hydrogen', 'manual profile alias is visible only to TwinTail classification');
+  assert.equal(manuallyProfiled?.model, 'provider-alias-2026', 'actual provider model ID is restored after TwinTail processing');
+  assert.equal(manuallyProfiled?.temperature, undefined, 'original Hydrogen policy still transforms request parameters');
+  assert.equal(manuallyProfiled?.max_tokens, 65536, 'original Hydrogen policy remains active under manual selection');
+  modelProfileOverride = 'auto';
 
   const openAiGeminiTagMessages = [
     { role: 'system', content: '[COMPANION ILLUSTRATION METADATA MODE v1]' },
