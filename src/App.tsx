@@ -860,6 +860,7 @@ export default function App() {
               scheme,
               endpoint,
               characters,
+              readerSettings,
 
             });
           }}
