@@ -17,6 +17,7 @@ const source = chunks.join('').replace(/\r\n/g, '\n');
 if (!source.startsWith('/* TwinTail v5.6.31 yuedu embedded build')
   || !source.includes('function initEmbedded()')
   || !source.includes('function prepareRequest(')
+  || !source.includes('body.__yueduGoogleNativeBridge === true')
   || !source.includes('function syncFetchInstallation() {\n        // Embedded yuedu mode owns provider transport; never install the userscript fetch interceptor.')
   || !source.includes('function syncStPostProcessingForToolTransport() {\n        // SillyTavern settings and DOM controls do not exist in the embedded yuedu host.')
   || !source.includes('function autoEnsureCompanionTavernRegex() {\n        if (embeddedHost()) return false;')
