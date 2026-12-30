@@ -1149,3 +1149,15 @@ CI 证据：
 - 相关提交：c6a050156ebe548bae0aff11f25bc93b96fddee7、77247b0c697cd6b7b987fd8d6061a626f7d473bc、a386e00821255ee9d2aba3f54b64d0d4d1503436。
 - Actions run 52689269078 success（TypeScript、测试、TwinTail 源码组装及 production build）。
 - 原生思维链仍不属于目标；本次修复只保证 Gemini 原生请求不会被误送进 OpenAI-compatible 改写分支。
+
+
+## 30. Provider 多轮工具调用往返补充（2026-12-30）
+
+- 审计上一轮发现 Gemini 原生响应的 `thoughtSignature` 位于 `candidate.content.parts[]` 的 Part 层，而非 `functionCall` 内部；旧提取逻辑只复制 functionCall，导致签名丢失。
+- `requestPipeline.ts` 现在从 Gemini Part 层提取并保留 `thoughtSignature`；`providerProtocols.ts` 在下一轮请求中将其放回 Gemini 原生 Part 层，避免把它错误放进 functionCall 对象。
+- Gemini 连续多个 tool/function 结果现在合并为同一个 user turn，并按各自工具名生成多个 `functionResponse` part；Gemini 原生协议按函数名关联响应，不依赖 OpenAI 风格 call ID。
+- Gemini assistant 只有工具调用、没有文本时，不再发送空 text part。
+- 新增 `test:request-pipeline` fixture：覆盖 Gemini 多工具 functionResponse 分组、thoughtSignature 往返，Responses function_call_output 的 call_id 对应，以及 Anthropic tool_result 的 tool_use_id 对应。
+- 已把该测试加入 `.github/workflows/prompt-security-validation.yml`，确保后续 CI 会实际执行；此前的 CI run 52690863384 在该 workflow 步骤加入前已完成，因此不能算作这组新 fixture 的通过结果。
+- 当前实现提交：`72516d045e147316119c2ba01d926522834ffd9f`、`1e88235d71cc3d7136eaac5a661ad4c9fabf423e`、`3c8746c1dad328a3ad99d502b563ff7db7762167`、`31f57bc612332a21244e7f8843cb088151a1e90b`、`6ac3bc51335a3eed6b4ea766b68ec919f500a5c5`、`209c871ac5756fb375647e401629e005f5583358`；CI fixture 步骤加入提交 `9cf798743eb36f1aedc6ff589a69a20f3a37ee25`。
+- 真实 Gemini / Responses / Anthropic 服务商端点联调仍未完成；这些是协议适配与回归 fixture，不等同于真实服务端验证。
