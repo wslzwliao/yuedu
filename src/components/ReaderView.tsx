@@ -27,7 +27,9 @@ import {
 import { ApiLogsPanel } from './ApiLogsPanel';
 import {
   generateAutoChapterPayloads,
+  generateAutoChapterPayloadsWithMemory,
   generateAutoParagraphPayload,
+  generateAutoParagraphPayloadWithMemory,
   type AutoEnqueuePayload,
 } from '../lib/autoIllustrator';
 import { compressBackgroundImageFile } from '../lib/imageCompress';
@@ -802,7 +804,9 @@ export function ReaderView({
 
     manualChapterGenLockRef.current.add(targetChapter.id);
     window.setTimeout(() => manualChapterGenLockRef.current.delete(targetChapter.id), 700);
-    const payloads = generateAutoChapterPayloads({
+    const payloads = generateAutoChapterPayloadsWithMemory({
+      mode: readerSettings.autoGenSelectionMode || 'visual',
+      memory: chapterMemories.find((item) => item.chapterId === targetChapter.id),
       book,
       chapter: targetChapter,
       count: clampNumber(Math.round(readerSettings.autoGenChapterCount || 1), 1, 6),
@@ -848,6 +852,8 @@ export function ReaderView({
     queueTasks,
     readerSettings.autoGenChapterCount,
     readerSettings.autoGenMaxSearchChars,
+    readerSettings.autoGenSelectionMode,
+    chapterMemories,
     readerSettings.autoGenCustomFocus,
     readerSettings.autoGenUseAiPrompt,
     characters,
@@ -897,7 +903,9 @@ export function ReaderView({
     }
 
     autoTriggeredKeysRef.current.add(chKey);
-    const payloads = generateAutoChapterPayloads({
+    const payloads = generateAutoChapterPayloadsWithMemory({
+      mode: readerSettings.autoGenSelectionMode || 'visual',
+      memory: chapterMemories.find((item) => item.chapterId === chapter.id),
       book,
       chapter,
       count: targetCount,
@@ -1341,7 +1349,9 @@ export function ReaderView({
     const finalChapter = targetChapter;
     const finalAnchor = targetAnchor;
     const recentTexts = recentAutoTextsRef.current.get(finalChapter.id) || [];
-    const payload = generateAutoParagraphPayload({
+    const payload = generateAutoParagraphPayloadWithMemory({
+      mode: readerSettings.autoGenSelectionMode || 'visual',
+      memory: chapterMemories.find((item) => item.chapterId === finalChapter.id),
       book,
       chapter: finalChapter,
       paragraphIndex: finalAnchor,
@@ -3572,6 +3582,22 @@ export function ReaderView({
                     })}
                   </div>
                 )}
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium block">自动选段策略</label>
+                  <select
+                    value={readerSettings.autoGenSelectionMode || 'visual'}
+                    onChange={(event) => onUpdateReaderSettings({ autoGenSelectionMode: event.target.value as 'visual' | 'ai' | 'hybrid' })}
+                    className="w-full h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-sm"
+                  >
+                    <option value="visual">视觉词库评分（原有模式）</option>
+                    <option value="ai">AI 章节记忆选段</option>
+                    <option value="hybrid">混合模式（词库预筛 + AI 排序）</option>
+                  </select>
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    AI 与混合模式使用已生成的章节视觉记忆；记忆缺失或不可用时自动回退视觉词库，不额外中断生图。
+                  </p>
+                </div>
 
                 {/* Auto-illustration settings */}
                 <div className="pt-4 border-t border-[var(--border-hairline)] space-y-3.5">
