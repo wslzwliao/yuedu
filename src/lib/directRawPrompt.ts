@@ -1,6 +1,6 @@
 import { combineFullPrompt, matchCharactersInText } from './promptBuilder';
 import { DEFAULT_STRIP_TAGS } from '../defaults';
-import { stripCustomXmlTags, transformNovelText } from './textEngine';
+import { applyConversion, stripCustomXmlTags } from './textEngine';
 import {
   extractTagHintsFromText,
   getGroupRule,
@@ -11,7 +11,7 @@ import {
   type ScoringProfileId,
   type VisualSceneLexicon,
 } from './visualSceneLexicon';
-import type { CharacterCard, ImageScheme, PromptMode, ReplaceRule } from '../types';
+import type { CharacterCard, ConversionMode, ImageScheme, PromptMode } from '../types';
 
 export const MAX_DIRECT_PROMPT_CHARS = 1900;
 
@@ -602,8 +602,7 @@ export function pickBestFemaleScene(params: {
   allParagraphs: string[];
   characters: CharacterCard[];
   bookId: string;
-  conversionMode: Parameters<typeof transformNovelText>[2];
-  replaceRules: ReplaceRule[];
+  conversionMode: ConversionMode;
   stripTags?: string;
   lexicon?: VisualSceneLexicon;
   recentTexts?: string[];
@@ -614,7 +613,7 @@ export function pickBestFemaleScene(params: {
     characters,
     bookId,
     conversionMode,
-    replaceRules,
+
     stripTags = DEFAULT_STRIP_TAGS,
     lexicon,
     recentTexts = [],
@@ -623,7 +622,7 @@ export function pickBestFemaleScene(params: {
   const cleanAt = (idx: number): string => {
     if (idx < 0 || idx >= allParagraphs.length) return '';
     return stripCustomXmlTags(
-      transformNovelText(allParagraphs[idx] || '', replaceRules, conversionMode, bookId, true),
+      applyConversion(allParagraphs[idx] || '', conversionMode),
       stripTags
     ).trim();
   };
