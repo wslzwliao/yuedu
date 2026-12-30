@@ -1233,7 +1233,7 @@ class ImageQueueManager {
             paragraphs: [],
           };
           const summary = (task.rawSelection || task.bodyPrompt || task.positivePrompt || '')
-            .replace(/\\s+/g, ' ')
+            .replace(/\s+/g, ' ')
             .trim()
             .slice(0, 400);
           if (summary) {
