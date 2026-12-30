@@ -262,8 +262,23 @@ try {
   assert.ok(disabledRequest.body, 'provider request body remains available with TwinTail disabled');
   assert.equal(disabledRequest.body?.twinTailFixture, undefined, 'disabled master switch bypasses original prepareRequest');
   assert.equal(prepareRequestCalls, callsBeforeDisabledRequest, 'disabled master switch does not call TwinTail prepareRequest');
-  assert.equal(diagnostics.at(-1)?.reason, 'external-plugin-disabled', 'disabled master switch is diagnosed');
+  assert.equal(diagnostics.at(-1)?.reason, 'external-plugin-disabled', 'disabled external-plugin switch is diagnosed');
+
   runtimeSettings.externalPluginEnabled = true;
+  runtimeSettings.pluginEnabled = false;
+  const callsBeforeCoreMasterDisabled = prepareRequestCalls;
+  const coreMasterDisabledRequest = prepareTwinTailClientBody({
+    protocol: 'openai',
+    baseUrl: 'https://provider.example/v1',
+    apiKey: 'test-key',
+    model: 'test-model',
+    messages,
+    temperature: 0.4,
+    maxTokens: 800,
+  });
+  assert.ok(coreMasterDisabledRequest.body, 'provider body remains available when TwinTail core master is disabled');
+  assert.equal(prepareRequestCalls, callsBeforeCoreMasterDisabled, 'core master switch also bypasses original prepareRequest');
+  runtimeSettings.pluginEnabled = true;
 
   for (const item of cases) {
     const result = prepareTwinTailClientBody({
