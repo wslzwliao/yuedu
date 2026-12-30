@@ -1104,3 +1104,26 @@ CI 证据：
 - 最新相关提交：ad05946a4440b7857e92b611d6fb5013cb9aa97f、adc72861d6d7d1396e2983223f27668cf3334500、954d04b9f936d2141cc906550a674dc43568ee81、41afb56b22ec560905557e6a813353bf33414860、94cfa048b4f7c179d0fd04cf9cb3009023c073e5、dbe262eee9eef7505d158dcc3584ff949bd28d09、867aa8ced499ba4ce5dd50cb69a74bf7924ba923。
 - CI run 52687388360 success，覆盖上述工具格式、token 映射、Gemini 原生 bridge、TwinTail 嵌入源码组装与 production build。
 - 注意：测试仍是 mock/adapter contract + vendored source assembly integrity；尚未由真实 Gemini 原生或 Responses 服务商端点完成现场联调。
+
+
+## 28. 原生协议 system/input 桥接补充（2026-12-30）
+
+### Responses 输入去重
+- Responses 桥接调用 TwinTail 时只保留临时 messages 视图，删除原始 input；TwinTail 处理结束后再由 messages 重建原生 input。
+- 原因：同时保留 input 与 messages 会使 TwinTail 的 token 估算重复统计同一份上下文，也可能让后续处理看到两份请求正文。
+- fixture 已断言 TwinTail 收到的临时请求只有 messages、没有重复 input，处理后的内容仍回写 Responses input。
+- 相关提交：3bbc439ad8180be9624a94e5d028e2d90d3d66ed、3fb1c668005ad5e8799fe3a6380a1e36a19bb7c5、2ca064f585a83ca4abf8d03e8bdec86d26266b71。
+
+### Anthropic system 桥接
+- 发现 Anthropic provider builder 会将 system/developer 消息合并到顶层 system 字段，而 TwinTail 的柏宝绘 Tag classifier 主要读取 messages；仅恢复工具 schema 并不能保证原版识别 Tag tier。
+- 对本地已识别且通过模型资格 gate 的 Tag 请求，适配器临时将 Anthropic system 内容移动到一条带专用 name 标记的 system message，并在开头提供原版 companion metadata header；TwinTail 因而能识别 Tag 并对 system 内容与普通 messages 执行原版处理。
+- TwinTail 返回后，适配器按专用 name 找回该临时消息，把处理后的内容还原到 Anthropic 顶层 system，并移除临时消息；不会把非法 system role message 发给 Anthropic 服务商。
+- fixture 验证 system 字段临时移除、桥接消息被识别、reader compatibility instructions 保留、TwinTail 对 system 的改写回写、临时消息不泄漏。
+- 相关提交：20249a8b9529c9b9da87cac7b09af2dd2a5254ed、73fb809f93b5a42ad0c4404067fdabc57139c043、5b5c28186d0cb3d3a236d2f2b8f7ecd05efa7cc5、644984fa9a5377d99ace6b4f6bb03da91e1570a2、e17457057dc585dd9633d5865e09b32cc190f7e4。
+- Actions run 52688456106 success（lint、测试、嵌入源码组装与 production build 通过）。
+
+### 当前原生协议边界
+- Responses、Anthropic 已有 messages 桥接；Gemini 原生保留 contents/generationConfig 并使用分类 marker。
+- Gemini 原生路径沿用 TwinTail 原版 Google-native 分支；该原版分支不会执行其 OpenAI messages 路径的插件 helper-tool transport 决策。yuedu 自己的 submit_story_output 分镜 carrier 仍按 Gemini functionDeclarations 提供，但不能把这视为 TwinTail 原生 helper-tool transport 已支持。
+- 原生思维链不是目标；继续保留 TwinTail 默认 pluginNativeThinkingMode=forbid。
+- 上述新桥接仍是 adapter/mock contract 与源码组装/CI 验证，尚未替代用户实际 provider endpoint 联调。
