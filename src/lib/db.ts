@@ -623,11 +623,11 @@ export async function hydrateDatabase(): Promise<HydratedState> {
     'scheme-nai5-natural',
     'scheme-cinema-wide',
     'scheme-nai5-fast',
+    ...DEFAULT_SCHEMES.map((scheme) => scheme.id),
   ]);
   let mergedSchemes = (schemes as ImageScheme[])?.length ? [...(schemes as ImageScheme[])] : [...DEFAULT_SCHEMES];
   let resolvedActiveSchemeId = typeof activeSchemeId === 'string' ? activeSchemeId : DEFAULT_SCHEMES[0].id;
   if (!builtInSchemesV2Seeded) {
-    const hadPreviousBuiltIns = mergedSchemes.some((scheme) => previousBuiltInSchemeIds.has(scheme.id));
     const customSchemes = mergedSchemes.filter((scheme) => !previousBuiltInSchemeIds.has(scheme.id));
     mergedSchemes = [...customSchemes, ...DEFAULT_SCHEMES];
     if (previousBuiltInSchemeIds.has(resolvedActiveSchemeId) || !resolvedActiveSchemeId) {
@@ -636,7 +636,6 @@ export async function hydrateDatabase(): Promise<HydratedState> {
     await db.put('kv', mergedSchemes, 'schemes');
     await db.put('kv', resolvedActiveSchemeId, 'activeSchemeId');
     await db.put('kv', true, 'builtInSchemesV2Seeded');
-    void hadPreviousBuiltIns;
   }
 
   reportHydrationStage('书库数据读取完成，正在显示书架…');
