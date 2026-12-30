@@ -148,8 +148,16 @@ export type ReasoningEffort = '' | 'minimal' | 'low' | 'medium' | 'high';
 
 export type AiProtocol = 'openai' | 'responses' | 'gemini' | 'anthropic';
 
+export interface AiProtocolProfile {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+}
+
 export interface OpenAiConfig {
   protocol?: AiProtocol;
+  /** Last-used endpoint credentials/model, remembered independently per protocol. */
+  protocolProfiles?: Partial<Record<AiProtocol, AiProtocolProfile>>;
   baseUrl: string;
   apiKey: string;
   model: string;

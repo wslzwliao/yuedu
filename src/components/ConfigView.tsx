@@ -58,6 +58,7 @@ import { LocalAiPluginPanel } from './LocalAiPluginPanel';
 import { prepareReaderPromptMessages } from '../lib/auditFilterReaderAdapter';
 import { translatePromptText } from '../lib/translator';
 import type {
+  AiProtocol,
   AspectPreset,
   AuthHeaderMode,
   Book,
@@ -113,6 +114,50 @@ interface ConfigViewProps {
 
 const DEFAULT_SCHEME_PREVIEW_TEXT =
   '午后的阳光透过窗户洒进教室，少女坐在靠窗的位置，轻轻翻开手中的小说，微风吹动她的发梢。';
+
+const OFFICIAL_AI_BASE_URLS: Record<Exclude<AiProtocol, 'openai'>, string> = {
+  responses: 'https://api.openai.com/v1',
+  gemini: 'https://generativelanguage.googleapis.com/v1beta',
+  anthropic: 'https://api.anthropic.com/v1',
+};
+
+const switchAiProtocol = (
+  config: OpenAiConfig,
+  nextProtocol: AiProtocol,
+): OpenAiConfig => {
+  const currentProtocol = config.protocol || 'openai';
+  if (currentProtocol === nextProtocol) return config;
+  const protocolProfiles = {
+    ...config.protocolProfiles,
+    [currentProtocol]: {
+      baseUrl: config.baseUrl,
+      apiKey: config.apiKey,
+      model: config.model,
+    },
+  };
+  const savedProfile = protocolProfiles[nextProtocol];
+  if (savedProfile) {
+    return { ...config, ...savedProfile, protocol: nextProtocol, protocolProfiles };
+  }
+  if (nextProtocol === 'openai') {
+    return {
+      ...config,
+      baseUrl: 'https://api.openai.com/v1',
+      apiKey: '',
+      model: '',
+      protocol: nextProtocol,
+      protocolProfiles,
+    };
+  }
+  return {
+    ...config,
+    baseUrl: OFFICIAL_AI_BASE_URLS[nextProtocol],
+    apiKey: '',
+    model: '',
+    protocol: nextProtocol,
+    protocolProfiles,
+  };
+};
 
 type TwinTailSettingOption = { value: string; label: string };
 
@@ -769,7 +814,7 @@ export function ConfigView(props: ConfigViewProps) {
                 <span className="text-xs text-[var(--text-muted)] block mb-1">接口协议</span>
                 <select
                   value={openaiConfig.protocol || 'openai'}
-                  onChange={(e) => onSetOpenaiConfig({ ...openaiConfig, protocol: e.target.value as OpenAiConfig['protocol'] })}
+                  onChange={(e) => onSetOpenaiConfig(switchAiProtocol(openaiConfig, e.target.value as AiProtocol))}
                   className="w-full h-11 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
                 >
                   <option value="openai">OpenAI Chat Completions（兼容接口）</option>
