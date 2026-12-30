@@ -2994,7 +2994,7 @@ export function ConfigView(props: ConfigViewProps) {
             <ShushanMemoryPanel books={books} activeBookId={activeBookId} />
           </section>
           <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
-            <p className="text-xs text-[var(--text-secondary)] leading-6">当前已接通：独立人物档案存储、按当前选区中出现的人名/别名回注体态与阅历等记忆、手动建档、导入原版 <xxs_npc_memo> 便笺、锁定、删除、版本回滚，以及手动生成 DND 阵营 / ACG 性格。自动建档开关目前只会在选区包含原版便笺标签时触发。待继续移植：从模型回复自动捕获便笺、原版完整 67 项性格池与防重复抽取、按年龄/体态触发的完整体型修正、强制修正与心智锚点编码。yuedu 不是酒馆聊天宿主，因此原版按真实聊天楼层、重摇和删楼清理的机制需要改为书籍/章节版本管理。</p>
+            <p className="text-xs text-[var(--text-secondary)] leading-6">当前已接通：独立人物档案存储、按当前选区中出现的人名/别名回注体态与阅历等记忆、手动建档、导入原版 &lt;xxs_npc_memo&gt; 便笺、锁定、删除、版本回滚，以及手动生成 DND 阵营 / ACG 性格。自动建档开关目前只会在选区包含原版便笺标签时触发。待继续移植：从模型回复自动捕获便笺、原版完整 67 项性格池与防重复抽取、按年龄/体态触发的完整体型修正、强制修正与心智锚点编码。yuedu 不是酒馆聊天宿主，因此原版按真实聊天楼层、重摇和删楼清理的机制需要改为书籍/章节版本管理。</p>
           </section>
         </div>
       )}
