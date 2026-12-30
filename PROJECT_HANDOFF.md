@@ -1027,3 +1027,10 @@ CI 证据：
 ### 当前判断与下一步
 - 已静态确认独立模式上下文组装和命名预设上下文交接路径；尚未对所有预设、不同 provider 协议逐一做真实模型联调。
 - 下一步优先补齐 OpenAI-compatible Gemini 工具调用 envelope 与 `images/pages + changes` 的端到端 fixture，重点检查 Responses / Gemini 原生协议和工具调用混合返回，不扩大到 Char / Workflow UI。
+
+### 23.1 分镜回包回归 fixture
+- `scripts/test-twintail-client-request.ts` 新增完整 NAI 4.5 风格 `images[]` fixture：验证 Base tag、角色 `characters[]` 独立 tag、negative、size、扩展字段和 `changes` 在分镜 parser 中的保留。
+- 同一测试覆盖 OpenAI `tool_calls`、Gemini `functionCall`、Responses `function_call`、Anthropic `tool_use` 四种工具回包 envelope，确认均能解包为原始柏宝绘 JSON。
+- 测试还将角色 `characters[]` 交给 yuedu 通用 prompt parser，确认能映射为生图队列的 `charCaptions` 槽位；这对 NAI 4.5 原生多角色提示词尤其重要。
+- commit `9cbf32395ad7db4487e89a56a0c7aa51572d3eca` 的 Actions run `52684129350` 已 success：TypeScript、核心测试、集成测试、prompt security、audit filter、reader adapter、TwinTail/BaiBai fixtures、production build 全部通过。
+
