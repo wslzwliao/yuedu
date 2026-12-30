@@ -370,6 +370,9 @@ export function ReaderView({
   const [chapterMemoryLoadedKey, setChapterMemoryLoadedKey] = useState<string | null>(null);
   const [editingMemoryId, setEditingMemoryId] = useState<string | null>(null);
   const [editingMemorySummary, setEditingMemorySummary] = useState('');
+  const [editingMemoryCharacters, setEditingMemoryCharacters] = useState('');
+  const [editingMemoryScenes, setEditingMemoryScenes] = useState('');
+  const [editingMemoryVisualMoments, setEditingMemoryVisualMoments] = useState('');
   const [memoryBusyId, setMemoryBusyId] = useState<string | null>(null);
   const [highlightedParagraph, setHighlightedParagraph] = useState<number | null>(null);
   const [returnBookmark, setReturnBookmark] = useState<{
@@ -765,12 +768,46 @@ export function ReaderView({
   }, [chapters, chapterMemories, openaiConfig, showAutoToast]);
 
   const handleSaveMemorySummary = useCallback(async (memory: ChapterMemory) => {
-    const updated = { ...memory, summary: editingMemorySummary.trim(), updatedAt: Date.now() };
-    await saveChapterMemory(updated);
-    setChapterMemories((items) => items.map((item) => item.chapterId === memory.chapterId ? updated : item));
-    setEditingMemoryId(null);
-    setEditingMemorySummary('');
-  }, [editingMemorySummary]);
+    const target = chapters.find((item) => item.id === memory.chapterId);
+    const parseLines = (value: string) => value.split(/\\r?\\n/).map((line) => line.trim()).filter(Boolean);
+    const existingCharacters = new Map(memory.characters.map((item) => [item.name, item]));
+    const characters = parseLines(editingMemoryCharacters).flatMap((line) => {
+      const [name = '', state = '', relationship = ''] = line.split('｜').map((part) => part.trim());
+      if (!name) return [];
+      return [{ name, aliases: existingCharacters.get(name)?.aliases || [], state, relationship }];
+    }).slice(0, 40);
+    const scenes = parseLines(editingMemoryScenes).flatMap((line) => {
+      const [location = '', description = '', mood = ''] = line.split('｜').map((part) => part.trim());
+      return location ? [{ location, description, mood }] : [];
+    }).slice(0, 40);
+    const visualMoments = parseLines(editingMemoryVisualMoments).flatMap((line) => {
+      const [rawIndex = '', summary = '', reason = '', sceneKey = ''] = line.split('｜').map((part) => part.trim());
+      const paragraphIndex = Number(rawIndex);
+      if (!Number.isInteger(paragraphIndex) || paragraphIndex < 0 ||
+          (target && paragraphIndex >= target.paragraphs.length) || !summary) return [];
+      return [{ paragraphIndex, summary, reason, sceneKey }];
+    }).slice(0, 40);
+    const updated: ChapterMemory = {
+      ...memory,
+      summary: editingMemorySummary.trim(),
+      characters,
+      scenes,
+      visualMoments,
+      updatedAt: Date.now(),
+    };
+    try {
+      await saveChapterMemory(updated);
+      setChapterMemories((items) => items.map((item) => item.chapterId === memory.chapterId ? updated : item));
+      setEditingMemoryId(null);
+      setEditingMemorySummary('');
+      setEditingMemoryCharacters('');
+      setEditingMemoryScenes('');
+      setEditingMemoryVisualMoments('');
+      showAutoToast('章节记忆已保存');
+    } catch {
+      showAutoToast('章节记忆保存失败，请重试', true);
+    }
+  }, [chapters, editingMemorySummary, editingMemoryCharacters, editingMemoryScenes, editingMemoryVisualMoments, showAutoToast]);
 
   const handleDeleteChapterMemory = useCallback(async (chapterId: string) => {
     await deleteChapterMemory(chapterId);
@@ -3583,23 +3620,34 @@ export function ReaderView({
                             <span className="text-[10px] text-[var(--text-muted)]">{memory.characters.length} 人物 · {memory.visualMoments.length} 片段</span>
                           </div>
                           {editingMemoryId === memory.chapterId ? (
-                            <textarea
-                              value={editingMemorySummary}
-                              onChange={(event) => setEditingMemorySummary(event.target.value)}
-                              rows={4}
-                              className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-panel)] p-2 text-xs"
-                            />
+                            <div className="space-y-2">
+                              <label className="block text-[11px] text-[var(--text-muted)]">章节摘要</label>
+                              <textarea value={editingMemorySummary} onChange={(event) => setEditingMemorySummary(event.target.value)} rows={3} className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-panel)] p-2 text-xs" />
+                              <label className="block text-[11px] text-[var(--text-muted)]">人物（每行：姓名｜状态｜关系）</label>
+                              <textarea value={editingMemoryCharacters} onChange={(event) => setEditingMemoryCharacters(event.target.value)} rows={3} placeholder="小夏｜坐在窗边｜与主角初次相识" className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-panel)] p-2 text-xs" />
+                              <label className="block text-[11px] text-[var(--text-muted)]">场景（每行：地点｜描述｜氛围）</label>
+                              <textarea value={editingMemoryScenes} onChange={(event) => setEditingMemoryScenes(event.target.value)} rows={3} placeholder="教室｜靠窗座位与课桌｜安静" className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-panel)] p-2 text-xs" />
+                              <label className="block text-[11px] text-[var(--text-muted)]">视觉片段（每行：段落序号｜画面摘要｜理由｜场景标识）</label>
+                              <textarea value={editingMemoryVisualMoments} onChange={(event) => setEditingMemoryVisualMoments(event.target.value)} rows={4} placeholder="12｜少女回头露出惊讶神情｜表情清晰｜classroom-window" className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-panel)] p-2 text-xs" />
+                              <p className="text-[10px] text-[var(--text-muted)]">段落序号从 0 开始；无效序号或空摘要会自动跳过。每类最多保存 40 条。</p>
+                            </div>
                           ) : (
                             <p className="text-xs text-[var(--text-secondary)] whitespace-pre-wrap">{memory.summary || '暂无摘要'}</p>
                           )}
                           <div className="flex flex-wrap gap-2">
                             {editingMemoryId === memory.chapterId ? (
                               <>
-                                <button type="button" onClick={() => void handleSaveMemorySummary(memory)} className="text-xs px-2.5 py-1.5 rounded-lg bg-[var(--accent-soft)] text-[var(--accent)]">保存摘要</button>
-                                <button type="button" onClick={() => { setEditingMemoryId(null); setEditingMemorySummary(''); }} className="text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border-hairline)]">取消</button>
+                                <button type="button" onClick={() => void handleSaveMemorySummary(memory)} className="text-xs px-2.5 py-1.5 rounded-lg bg-[var(--accent-soft)] text-[var(--accent)]">保存记忆</button>
+                                <button type="button" onClick={() => { setEditingMemoryId(null); setEditingMemorySummary(''); setEditingMemoryCharacters(''); setEditingMemoryScenes(''); setEditingMemoryVisualMoments(''); }} className="text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border-hairline)]">取消</button>
                               </>
                             ) : (
-                              <button type="button" onClick={() => { setEditingMemoryId(memory.chapterId); setEditingMemorySummary(memory.summary); }} className="text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border-hairline)]">编辑摘要</button>
+                              <button type="button" onClick={() => {
+                                setEditingMemoryId(memory.chapterId);
+                                setEditingMemorySummary(memory.summary);
+                                setEditingMemoryCharacters(memory.characters.map((item) => [item.name, item.state || '', item.relationship || ''].join('｜')).join('\\n'));
+                                setEditingMemoryScenes(memory.scenes.map((item) => [item.location, item.description || '', item.mood || ''].join('｜')).join('\\n'));
+                                setEditingMemoryVisualMoments(memory.visualMoments.map((item) => [item.paragraphIndex, item.summary, item.reason || '', item.sceneKey || ''].join('｜')).join('\\n'));
+                              }} className="text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border-hairline)]">编辑记忆</button>
                             )}
                             <button type="button" disabled={!target || memoryBusyId === memory.chapterId} onClick={() => target && void handleRebuildChapterMemory(target)} className="text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border-hairline)] disabled:opacity-50">{memoryBusyId === memory.chapterId ? '分析中…' : '重新分析'}</button>
                             <button type="button" onClick={() => void handleDeleteChapterMemory(memory.chapterId)} className="text-xs px-2.5 py-1.5 rounded-lg border border-red-500/30 text-red-500">删除记忆</button>
