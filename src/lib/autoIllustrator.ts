@@ -218,6 +218,7 @@ export function generateAutoParagraphPayload(params: {
     endpoint,
     defaultPromptMode,
     customFocus,
+    requiresContextualInference: Boolean(picked.requiresContextualInference),
   });
 }
 
@@ -328,6 +329,7 @@ export function generateAutoChapterPayloads(params: {
         endpoint,
         defaultPromptMode,
         customFocus,
+        requiresContextualInference: Boolean(picked.requiresContextualInference),
       })
     );
   }
