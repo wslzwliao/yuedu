@@ -151,4 +151,5 @@
 - 「半写实动漫厚涂」和「日系漫画彩页」的前置质量/画师描述词已加强，包括 official art、polished illustration、intricate details、beautiful detailed eyes、professional artwork 等通用质量描述；不使用具体在世画师姓名作为风格标签。
 - `ImageScheme.adultPromptTags` 是独立的成人剧情备用标签字段，默认两套都提供 NSFW/mature/adult、sensual/erotic、服装与身体细节、姿态和氛围类标签。
 - 该字段只在画风方案设置界面展示和编辑，不参与 `joinPromptParts`、图片队列或常规提示词编译；不会使普通剧情自动变成 NSFW。用户需要时手动复制到明确成年角色的成人剧情提示词中。
+- IndexedDB 通过 `builtInSchemesV4Seeded` 一次性刷新两套内置方案，确保已完成 V3 迁移的老用户也能拿到新质量词与备用标签；保留自建方案和当前选中项。
 - 不把 child/underage 加入两套通用负面词，避免正常剧情角色被排除；成人标签的适用范围限于明确成年角色。
