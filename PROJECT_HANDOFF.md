@@ -964,3 +964,29 @@ CI 证据：
 
 ### 当前阶段结论
 本轮只建立了明确的任务分类和回归保护，没有改变已验证的 Tag 请求处理/工具传输行为；Char / Workflow 目前只是分类能力，尚未新增独立产品调用入口或真实联调。下一步先等待 CI 结果，再根据失败修正；CI 通过后继续核对 Tag 的策略参数和请求上下文映射。
+
+
+## 21. Tag tier 策略核对与适配加固（2026-12-30）
+
+### 已核对的原版策略事实
+- `prepareRequest()` 会直接对最终 provider request body 调用 `classifyBaiBaiBookRequest(body, targetUrl)`；yuedu 的 `requestMeta.taskKind='illustration-prompt'` 只是宿主元数据，不替代原版 tier 分类。实际 tier 来自最终 messages/body 的原版特征检测。
+- yuedu 不传 SillyTavern 的 `body.type='normal'`，所以原版分类会按无 type 的插件请求分支识别柏宝绘；不得伪造 normal，否则可能触发原版“正文”早退分支。
+- 原版 Tag 识别有两个阶段：预设模式（system/developer companion header、strict header、readonly story bundle）先识别；非正文请求 fallback 再按角色提示词或“角色固定外貌库 + 目标正文”识别。Tag 优先于 Char / Workflow。
+- 原版模型分类会在 Tag tier 识别前识别 vector/rerank 和非 Max Qwen；非 Max Qwen / vector 类模型会按原版逻辑旁路。yuedu 在调用原版前构造的 `submit_story_output` 工具也必须遵循该资格限制，不能在这些模型上提前注入工具。
+- 原版 Tag tier guard 为 `blockImg: true`：会阻止 hybrid-image 复杂图像输入模式；但与 Char 不同，Tag 不会被该 guard 强制关闭 B64/compact/额外注入等其它选项。Char tier 有更严格的独立 guard。
+- 原版普通插件工具传输资格包含 `baibai_image_tag` 和 `baibai_image_char`，不包含 `baibai_image_workflow`；Workflow 保持纯技术任务原样放行。
+
+### 本轮 yuedu 代码改动
+- `classifyTwinTailBaiBaiTask()` 已按原版 Tag 优先级和主要签名修正：
+  - system/developer 中 companion header 单独即可识别 Tag；
+  - readonly story bundle 的三个特征必须在同一条消息内；
+  - strict companion header 和 preset image execution bundle 使用原版组合条件；
+  - 非正文 fallback 依次识别 Tag、Char、Workflow；
+  - 移除宽泛的 `positive_prompt/char_captions` 作为 Tag 单独命中条件，避免普通讨论这些字段时误分类。
+- `isTwinTailBaiBaiImageRequest(messages, model)` 增加原版 vector/rerank 与非 Max Qwen 资格过滤，且 `prepareTwinTailClientBody()` 和 reader hook 均传入真实模型名。
+- 原有 Tag 工具传输开关仍只对 Tag 生效；不把 Char / Workflow 自动接入当前分镜工具协议。
+- `twintailClientRequest.ts` 扩充安全的操作诊断字段：原版 tier、输入模式、工具输入搬运、工具载体注入、思考模式、模型档案、降级原因等，方便确认策略是否真实生效；不以 yuedu 侧代码新增服务商安全绕过行为。
+
+### CI 状态
+- classifier exact-signature fixtures 修复后，run `52680735266`（commit `975194d37ca0f6ec319c2d64b3096bd82074fed2`）通过。
+- model-family gate 与诊断字段的后续提交已推送；最新 run `52680930828`（commit `6e1333487dec97e94d80f50d5efc47488625365e`）当时仍在执行，待最终结果更新。
