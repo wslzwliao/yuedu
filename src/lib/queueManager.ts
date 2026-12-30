@@ -442,6 +442,7 @@ class ImageQueueManager {
                 content: [
                   STRICT_SCENE_BOUNDARY_INSTRUCTION,
                   ...(userWishText ? [`用户个人喜好与额外要求（请优先遵循）：${userWishText}`] : []),
+                  '若本次识别为 TwinTail 柏宝绘分镜任务，当前入口是用户选中段生图：images/pages 只能包含 1 个分镜；保留原预设 JSON schema 与 changes 字段。',
                   '请直接输出有效的英文绘图提示词或符合要求的 JSON，不要输出拒绝语或多余解释。',
                 ].join('\n'),
               },
@@ -523,7 +524,7 @@ class ImageQueueManager {
               ? [`用户个人喜好与额外要求（请优先遵循）：${userWishText}`]
               : []),
             twinTailStoryboardEnabled
-              ? '当前为 TwinTail 柏宝绘分镜任务：严格遵循已导入预设的完整 images/pages 与 changes JSON schema，输出 1–4 个独立分镜；不得改写为单图 positive/negative 格式。角色资料变化只写入 changes，等待用户审核。'
+              ? '当前入口是用户选中段生图：即使使用 TwinTail 柏宝绘分镜协议，也必须严格遵循已导入预设的 images/pages 与 changes JSON schema，但 images/pages 只能包含 1 个分镜；不得因为预设支持多分镜而扩展为多张图片，也不得改写为单图 positive/negative 格式。角色资料变化只写入 changes，等待用户审核。'
               : '务必直接输出有效英文绘图提示词，不要返回空内容、拒绝语或多余解释。',
             ...(charSlotGuide ? [charSlotGuide] : []),
             ...(!twinTailStoryboardEnabled
@@ -720,7 +721,11 @@ class ImageQueueManager {
       // Only TwinTail BaiBai-Image requests may fan out into multiple image jobs.
       const storyboard = twinTailStoryboardEnabled ? parseTwinTailStoryboardOutput(rawOutput, promptMode === 'natural') : null;
       const storyboardValidationError = twinTailStoryboardEnabled
-        ? validateTwinTailStoryboard(storyboard)
+        ? !storyboard
+          ? validateTwinTailStoryboard(storyboard)
+          : storyboard.frames.length !== 1
+            ? `选中段生图只允许生成 1 张图片，模型返回了 ${storyboard.frames.length} 个分镜；请重试。`
+            : validateTwinTailStoryboard(storyboard)
         : null;
       if (storyboardValidationError) throw new Error(storyboardValidationError);
       if (storyboard && storyboard.frames.length > 0) {
