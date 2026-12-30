@@ -215,8 +215,22 @@ export default function App() {
 
   // Persistent character card updater shared by background manual & auto-illustration flows
   const handleApplyCharacterUpdates = useCallback(
-    (bookId: string, drafts: ExtractedCharacterDraft[]): string[] => {
-      const merged = mergeCharacterDrafts(charactersRef.current, drafts, bookId);
+    (bookId: string, drafts: ExtractedCharacterDraft[], lockedCharacterIds: string[] = []): string[] => {
+      const current = charactersRef.current;
+      const locked = new Set(lockedCharacterIds);
+      const safeDrafts = drafts.filter((draft) => {
+        const name = draft.name.trim().toLowerCase();
+        const aliases = draft.aliases.map((alias) => alias.trim().toLowerCase());
+        const matched = current.find((character) => {
+          if (character.bookId && character.bookId !== bookId) return false;
+          const currentName = character.name.trim().toLowerCase();
+          const currentAliases = character.aliases.map((alias) => alias.trim().toLowerCase());
+          return currentName === name || currentAliases.includes(name) ||
+            aliases.some((alias) => alias === currentName || currentAliases.includes(alias));
+        });
+        return !matched || !locked.has(matched.id);
+      });
+      const merged = mergeCharacterDrafts(current, safeDrafts, bookId);
       if (merged.added > 0 || merged.updated > 0) {
         charactersRef.current = merged.next;
         setCharacters(merged.next);
