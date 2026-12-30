@@ -73,3 +73,23 @@ export function getTwinTailApi() {
   }
   return api;
 }
+
+
+/** Read the original TwinTail settings without maintaining a parallel copy. */
+export function getTwinTailSettings(): Record<string, unknown> | null {
+  if (typeof window === 'undefined') return null;
+  const api = window.__twintailPlugin__;
+  const getter = api?.getSettings;
+  if (typeof getter !== 'function') return null;
+  try {
+    const value = (getter as () => unknown).call(api);
+    return value && typeof value === 'object' ? value as Record<string, unknown> : null;
+  } catch {
+    return null;
+  }
+}
+
+/** TwinTail v5.6.31 factory default is enabled; persisted runtime settings win. */
+export function isTwinTailExternalPluginEnabled(): boolean {
+  return getTwinTailSettings()?.externalPluginEnabled !== false;
+}
