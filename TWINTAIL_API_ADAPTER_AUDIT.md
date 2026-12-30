@@ -266,3 +266,36 @@ TwinTail userscript runtime 在浏览器中运行，不能由 Node `server.ts` �
 - The cloud prompt path now invokes TwinTail in the browser before POSTing to the local proxy. The client uses the same `buildProviderRequest` protocol builder, calls original `prepareRequest`, and sends a valid prepared body to the proxy. The server continues to own endpoint validation, auth headers, network transport and response parsing.
 - Client-side request messages run through the same yuedu reader hook used by the server. Current chat-shaped records are scoped to the synchronous call and restored afterwards.
 - BaiBai tool-transport requests currently skip client prepared-body injection and retain the previous server-side tool transport flow. No CI or local test execution has yet been confirmed.
+
+
+## 8. 柏宝绘三个任务的原版分类与社区实际调用点（2026-12-30）
+
+### 原版 TwinTail v5.6.31 分类语义
+
+从原始 userscript 的请求分类代码和 `resolvePolicyForRequest()` 静态核对：
+- `baibai_image_tag`：柏宝绘自动 tag、漫画分镜、单槽重写；使用绘画提示词策略。
+- `baibai_image_char`：人物外貌中文描述转结构化 Danbooru 字段；有独立 tier guard，策略不能与 Tag 混用。
+- `baibai_image_workflow`：ComfyUI API workflow 动态参数定位；原版明确早期原样放行。
+- 原版普通插件工具传输集合包括 Tag 和 Char，不包括 Workflow。
+- 原版策略解析会按 tier 应用不同 guard；不能把“识别为柏宝绘”简化成一个布尔开关后对所有任务统一改写。
+
+### 社区柏宝绘调用链
+
+| 功能 | 源码入口 | API 调用 | 是否 Tag 主链必经 |
+|---|---|---|---|
+| 自动 tag / 分镜 / 单槽重写 | `src/autoTag/runner.ts` | `requestViaPreset` / `requestCompletion` / `requestViaMainApi` | 是 |
+| 人物外貌批量转换 | `src/autoTag/charAnchors.ts:generateCharTags` | `requestCompletion` 或 `requestViaMainApi` | 否，角色管理页手动功能 |
+| ComfyUI 工作流参数定位 | `src/backends/comfyWorkflowAssistant.ts:configureWorkflowWithAi` | `requestCompletion` 或 `requestViaMainApi` | 否，ComfyUI 专属功能 |
+
+Tag 独立模式会自行构建世界书、角色卡、人设、精选剧情、角色外貌库和目标正文；current/named preset 模式则使用 TavernHelper / SillyTavern 预设管线，避免重复注入独立模式上下文。yuedu 必须适配最终消息与 provider body，不应假设存在 TavernHelper。
+
+### 当前 yuedu 覆盖差距
+
+- Tag 主链：已真实联调，TwinTail 返回 `prepared` / tier `baibai_image_tag`，多分镜工具传输和 NAI 多图生成成功。
+- Char：原版分类存在，但 yuedu 尚无与社区角色管理页等价的独立请求入口和 tier fixture；且它不是自动 Tag 主链的前置依赖。
+- Workflow：原版分类存在但明确 passthrough；用户当前 NAI 4.5 Full 配置不需要 ComfyUI workflow 请求。没有 ComfyUI 使用场景前不应为此增加工作流 UI 或强制工具调用。
+- 当前 yuedu 的 `classifyReaderTask()` 是通用 taskKind，`isTwinTailBaiBaiImageRequest()` 是 Tag/分镜布尔识别器；尚未形成明确的 BaiBai task-tier mapping。
+
+### 实施建议
+
+先完善 Tag 的原版分类条件映射、上下文与策略回归；随后评估 yuedu 人物库功能是否需要 Char 转换入口；Workflow 保持未来 ComfyUI 适配项。任何 bypass/passthrough 都要原样保留，不要把“经过 prepareRequest”误当成“被增强改写”。
