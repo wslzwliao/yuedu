@@ -1,0 +1,103 @@
+# yuedu 项目交接记忆
+
+> 本文件是仓库内的开发交接记录，供后续维护和跨对话继续开发时查阅。只记录代码结构、接口契约、重要决策和待办，不记录 API Key、个人凭据或其他秘密。
+> 更新代码接口或公共功能时，应同步更新本文件；若信息过期，以当前源码为准，并在核实后修订本文。
+
+## 项目目标与维护原则
+
+- yuedu 是独立网页小说阅读与插图提示词生成工具。
+- 插图提示词生成以 TwinTail v5.6.31 原版运行时适配为重点；尽量由 yuedu 适配原版，不随意改动插件原有策略。
+- 不主动删除原版已有功能，不擅自改变默认值或策略逻辑。
+- 不把普通提示词请求伪装成柏宝绘任务；是否进入插件路径由原版识别和策略决定。
+- 自动翻页/每章本地直发与 AI 提炼提示词是两条不同路径，新增功能必须明确覆盖范围。
+- 用户侧说明使用中文名称；源码文件名可括号补充，不要求用户理解代码结构。
+- 真实服务商 API 联调必须明确区分代码测试、模拟测试与用户真实凭据下的端到端测试。
+
+## 核心生图链路
+
+### AI 提炼提示词
+
+1. 阅读器中的手动选区、启用 AI 提炼的自动章节/翻页任务，调用主程序传入的 `onEnqueueFromSelection`。
+2. 主程序（`src/App.tsx`）调用 `imageQueue.enqueueFromSelection(input)`。
+3. 图片队列管理器（`src/lib/queueManager.ts`）保存 `BackgroundExtractInput`，再执行 `runExtraction(task)`。
+4. `runExtraction` 整理正文、前后文、角色卡和章节人物记忆。
+5. `compilePresetMessages()`（`src/lib/promptBuilder.ts`）编译预设；`ensureSelectionInMessages()` 确保目标正文存在。
+6. 请求经 `prepareTwinTailClientBody()`、`fetchAiWithRotation()` 发出；响应经 `processTwinTailResponse()` 解码，再由 `parseLlmPromptOutput()` 解析。
+7. TwinTail 柏宝绘分镜由 `parseTwinTailStoryboardOutput()` 解析并扩展为多张队列任务；普通输出生成单张任务。
+8. 最终图片请求、轮换、重试、压缩、保存统一由 `imageQueue` 处理。
+
+### 本地直发（不调用提示词模型）
+
+- 自动选段在 `src/lib/autoIllustrator.ts` 使用 `generateAutoParagraphPayload()` 和 `buildDirectRawPrompt()` 本地生成提示词。
+- 阅读器将 payload 交给主程序的 `onEnqueueImage`，再由 `imageQueue.enqueue(payload)` 进入统一图片队列。
+- 本地直发不经过预设编译、AI 提炼、TwinTail 提示词请求增强。
+- AI 提炼失败/缺少 AI 配置时，队列内存在原文直发兜底；这是 AI 提炼失败后的 fallback，不等于主动选择的本地自动直发。
+
+### 其他入口
+
+- 画风方案预览：主程序构造临时书籍/章节，再调用 `enqueueFromSelection`，带 `previewOnly`。
+- 智能重绘：`src/App.tsx` 的 `handleRegenerateFromLightbox`；thinking 模式重新调用 `enqueueFromSelection`，直接编辑模式调用 `enqueue`。
+- 普通重绘（直接修改提示词）不重新调用 AI 提炼。
+- `src/components/PromptActionSheet.tsx` 当前没有在主程序/阅读器挂载链中找到引用；保留文件，不因未挂载而擅自删除。
+
+## 重要接口与模块
+
+| 模块 | 关键接口/职责 | 注意事项 |
+|---|---|---|
+| `src/lib/queueManager.ts` | `imageQueue.enqueue()`、`enqueueFromSelection()`、`setEndpointsProvider()`、`setOpenAiConfigProvider()`、`setCharactersProvider()`、`setCharacterUpdatesHandler()` | 所有图片任务最终汇入此处；提示词提炼只在 `enqueueFromSelection` 路径发生。 |
+| `src/lib/promptBuilder.ts` | `compilePresetMessages()`、`ensureSelectionInMessages()`、`parseLlmPromptOutput()`、`splitMatchedCharacters()` | 预设模板编译、角色注入、提示词输出解析。角色固定视觉文字已在预设编译层独立注入。 |
+| `src/lib/directRawPrompt.ts` | `buildDirectRawPrompt()` | 本地直发提示词组合；不属于 AI 提炼共用路径。 |
+| `src/lib/autoIllustrator.ts` | `generateAutoParagraphPayload()`、章节/翻页自动选段 | 仅本地选段与提示词生成，不调用 LLM。 |
+| `src/lib/characterExtractor.ts` | `buildCharacterSyncInstruction()`、`parseCharacterUpdatesFromRaw()`、`mergeCharacterDrafts()` | 普通角色资料同步；当前由 AI 提炼请求附带，主程序自动保存匹配角色资料。纹身/固定文字不应混入此自动保存链。 |
+| `src/lib/twinTailClientRequest.ts` | `prepareTwinTailClientBody()`、`processTwinTailResponse()` | TwinTail 原版请求准备与响应解码适配。 |
+| `src/lib/twinTailIllustrationAdapter.ts` | 柏宝绘任务识别、分镜输出解析与校验 | 仅对识别出的柏宝绘任务使用分镜协议。 |
+| `src/lib/twinTailCharacterChanges.ts` | TwinTail 分镜角色变化审核、应用、撤销 | 分镜 changes 需用户审核，不走普通角色自动同步。 |
+| `src/lib/db.ts` | IndexedDB 与 KV 持久化 | 角色卡通过 `saveKV('characters', ...)` 保存。 |
+| `src/App.tsx` | 页面挂载、状态、角色卡持久化、队列接线 | `handleApplyCharacterUpdates` 当前会自动合并普通角色提取结果。 |
+
+## 角色资料与记忆边界
+
+- 角色卡：稳定外貌、英文生图标签、固定视觉文字/纹身/符文/印记。
+- 固定视觉文字字段：`CharacterCard.visualTextDetails`；通过 `compilePresetMessages()` 注入 AI 提炼提示词，并由 `buildDirectRawPrompt()` 注入本地直发。
+- 章节记忆：章节级配图选段与视觉事件；每章生图时本地整理，不额外调用 AI。
+- 普通角色连续性记忆：`characterMemory`，记录人物动态状态与经历。
+- TwinTail 蜀山 NPC Memo：插件原版人物长期记忆，不是破限功能。
+- TwinTail 分镜角色变化：保留在插图 recipe 的 `storyboardChanges`，经专门审核面板处理。
+- 新增纹身/固定文字检测应走独立待确认机制：绝不由普通角色同步自动覆盖角色卡。
+
+## TwinTail 适配要点
+
+- 柏宝绘任务识别应尊重原版 `classifyBaiBaiBookRequest` / `isMainGenerationRequest` 等原版逻辑，不要把所有请求强制标记为插件任务。
+- `prepareTwinTailClientBody` 的 `prepared` 和 `passthrough-clean` 都要使用原版返回的 body；`bypass` / `lrl-skip` 保留旁路语义。
+- 响应若有 request context，使用 `processTwinTailResponse(requestId, content)`；它按原版 `summary.outputArmor` 控制 StreamingUnmasker。
+- 手动选区和队列 AI 提炼已接入 TwinTail；角色提取、翻译等辅助请求不能伪装成柏宝绘任务。
+- 正文路径的 Jailbreak、额外注入、原生思维引导开关与插件路径开关分离，默认值应遵循 TwinTail 原版。
+- TwinTail 多分镜输出必须经过原版协议识别、解析与校验，不可退化成普通单图提示词。
+
+## 近期已确认的项目决策
+
+- 预设导出只导出当前选中的单个预设。
+- 翻译支持自动切换免费在线服务、已配置的 LibreTranslate、自定义翻译 API、主 AI 配置后备；自定义翻译 API 的模型列表复用 `/api/proxy/openai-models`。
+- 章节记忆只随每章生图创建；普通翻页/手动选区不创建。
+- 固定纹身/文字：首次出现待确认后写入；未提及不变；被衣物遮挡不删除；只有正文明确说明消失才提供删除候选；变化需要确认更新。
+- 本次视觉档案检测范围限定为 AI 提炼提示词的请求；主动本地直发不接入，不额外增加 AI 请求。
+
+## 测试与验证
+
+- `npm run lint`：TypeScript 检查。
+- `npm run build`：生产构建（会先组装 TwinTail 内嵌运行时）。
+- `npm run test:core`
+- `npm run test:reader-adapter`
+- `npm run test:twintail-client-request`
+- `npm run test:request-pipeline`
+- `npm run test:chapter-memory-history`
+- `npm run test:auto-selection`
+- GitHub Actions 的通过只代表仓库自动化检查通过，不代表用户自己的模型 API 已端到端联调。
+
+## 后续维护规则
+
+1. 新增/修改公共接口、请求链、队列入口、持久化字段、插件适配时，同步更新本文件。
+2. 记录接口真实参数、返回值、调用者、覆盖范围和旁路行为；不要只记录函数名。
+3. 记录测试脚本和验证结果；区分 mock 测试与真实服务商测试。
+4. 不记录密钥、令牌、用户隐私或临时会话信息。
+5. 不确定的旧模块是否废弃时先标注“未发现当前调用”，不要擅自删除。
