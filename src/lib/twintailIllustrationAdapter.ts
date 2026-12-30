@@ -115,9 +115,9 @@ export function classifyTwinTailBaiBaiTask(
  * preserves the preset's own BaiBai-Image storyboard envelope and maps it
  * into yuedu's per-image queue tasks.
  */
-const TRUE_VECTOR_OR_RERANK_MODEL_RX = /embedding|text-?embed|embedqa|(?:^|[^a-z])(?:embed(?:ding)?s?|rerank(?:er)?|bge|m3e|bce-(?:embedding|reranker)|gte-(?:small|base|large|multilingual|qwen)|(?:thenlper|alibaba-nlp)\\/gte|multilingual-e5|(?:intfloat\\/)?e5-(?:small|base|large|mistral)|voyage-(?:[2-9]|lite|large|code|law|finance|multilingual|rerank)|nomic-embed|jina-(?:embed|rerank))(?:[^a-z]|$)/i;
+const TRUE_VECTOR_OR_RERANK_MODEL_RX = /embedding|text-?embed|embedqa|(?:^|[^a-z])(?:embed(?:ding)?s?|rerank(?:er)?|bge|m3e|bce-(?:embedding|reranker)|gte-(?:small|base|large|multilingual|qwen)|(?:thenlper|alibaba-nlp)\/gte|multilingual-e5|(?:intfloat\/)?e5-(?:small|base|large|mistral)|voyage-(?:[2-9]|lite|large|code|law|finance|multilingual|rerank)|nomic-embed|jina-(?:embed|rerank))(?:[^a-z]|$)/i;
 const QWEN_MODEL_RX = /(?:^|[^a-z])qwen|千问/i;
-const QWEN_MAX_MODEL_RX = /(?:(?:^|[^a-z])qwen|千问)(?:[-_.\\s\\d.]*|(?:[^/\\s]*?[-_.\\s/\\d]))max(?:$|[^a-z])/i;
+const QWEN_MAX_MODEL_RX = /(?:(?:^|[^a-z])qwen|千问)(?:[-_.\s\d.]*|(?:[^/\s]*?[-_.\s/\d]))max(?:$|[^a-z])/i;
 
 /** Original TwinTail classification bypasses vector/rerank and non-Max Qwen models. */
 export function isTwinTailBaiBaiImageRequest(messages: PipelineMessage[], model = ''): boolean {
