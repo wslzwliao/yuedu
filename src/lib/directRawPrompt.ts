@@ -238,17 +238,6 @@ export function scoreFemaleSceneParagraph(
 
   const directFemaleCards = directChars.filter(isProbablyFemaleCharacter);
   const contextFemaleCards = contextChars.filter(isProbablyFemaleCharacter);
-  const directMaleOnlyCards = directChars.filter(isProbablyMaleOnlyCharacter);
-  const maleMatches = scoringText.match(new RegExp(MALE_ONLY_PRONOUN_RE.source, 'g')) || [];
-
-  // 目标片段本身必须出现女性线索，不能只依赖前后文中的女性角色卡。
-  const femaleSubjectCueMatches = scoringText.match(/她|女孩|少女|女人|女子|姑娘|女修|女弟子|女仆|妻子|母亲|姐姐|妹妹|夫人|公主|仙子|学姐|学妹|师姐|师妹/g) || [];
-  const hasFemaleSignal = femaleGateHitCount > 0 || directFemaleCards.length > 0 || femaleSubjectCueMatches.length > 0;
-  if (!hasFemaleSignal) return fail('片段中没有明确女性出场线索', negativeFromGroups, 0, negativeFromGroups);
-  if (directFemaleCards.length === 0 &&
-      (directMaleOnlyCards.length > 0 || maleMatches.length > femaleSubjectCueMatches.length + femaleGateHitCount + 1)) {
-    return fail('男性角色占主体，未达到女性主体要求', negativeFromGroups, 0, negativeFromGroups);
-  }
 
   // Compute dialogue coverage accurately including unclosed/orphan/nested quotes
   const dialogueFreeCompactLen = dialogueFree.replace(/[，。！？；：、…\s]/g, '').length;
@@ -256,7 +245,7 @@ export function scoreFemaleSceneParagraph(
   const dialogueChars = Math.max(0, cleanCompactLen - dialogueFreeCompactLen);
   const dialogueRatio = cleanCompactLen > 0 ? dialogueChars / cleanCompactLen : 0;
   const isBareDialogue = dialogueFreeCompactLen < 8;
-  if (isBareDialogue && positiveNonGateTotalHits === 0 && directFemaleCards.length === 0) {
+  if (isBareDialogue && positiveNonGateTotalHits === 0) {
     return fail('纯对白无画面描写', negativeFromGroups, 0, negativeFromGroups);
   }
   // Long monologue/dialogue with minimal visual narration must be skipped even with a female card or 1 weak cue (e.g. "微笑")
@@ -275,11 +264,8 @@ export function scoreFemaleSceneParagraph(
     positiveNonGateCategoriesHit >= 3 ? 160 : positiveNonGateCategoriesHit === 2 ? 90 : 0;
   positiveRaw += comboBonus;
 
-  positiveRaw += directFemaleCards.length * 160;
-  positiveRaw += contextFemaleCards.length * 45;
-  if (maleMatches.length > femaleGateHitCount + 1 && directFemaleCards.length === 0) {
-    positiveRaw -= 90;
-  }
+  positiveRaw += directFemaleCards.length * 20;
+  positiveRaw += contextFemaleCards.length * 10;
   if (isBareDialogue) {
     positiveRaw -= 100;
   } else if (dialogueRatio > 0.85 && positiveNonGateTotalHits <= 1) {
@@ -319,7 +305,7 @@ export function scoreFemaleSceneParagraph(
         ? `命中女性画面（含扣分 ${negativeFromGroups}）`
         : profile === 'nsfw'
           ? '命中 NSFW 画面'
-          : '命中女性人物画面',
+          : '命中可用画面',
     groupHits,
   };
 }
@@ -599,6 +585,7 @@ export function pickBestFemaleScene(params: {
   lexicon?: VisualSceneLexicon;
   recentTexts?: string[];
   fallbackToLatestFemaleScene?: boolean;
+  audience?: 'male' | 'female';
 }): PickedFemaleScene | null {
   const {
     candidates,
@@ -611,6 +598,7 @@ export function pickBestFemaleScene(params: {
     lexicon,
     recentTexts = [],
     fallbackToLatestFemaleScene = false,
+    audience = 'male',
   } = params;
 
   const cleanAt = (idx: number): string => {
@@ -623,8 +611,18 @@ export function pickBestFemaleScene(params: {
 
   const activeLexicon = lexicon || loadVisualSceneLexicon();
   const activeProfile: ScoringProfileId = activeLexicon.activeProfile || 'sfw';
+  const targetFemale = audience === 'male';
+  const targetCue = targetFemale ? /她|女孩|少女|女人|女子|姑娘|女修|女弟子|女仆|妻子|母亲|姐姐|妹妹|夫人|公主|仙子|学姐|学妹|师姐|师妹/ : /他|男孩|少年|男人|男子|男修|男弟子|丈夫|父亲|哥哥|弟弟|师兄|师弟/;
+  const targetCard = (card: CharacterCard) => targetFemale ? isProbablyFemaleCharacter(card) : isProbablyMaleOnlyCharacter(card);
+  const orderedCandidates = [...candidates].sort((a, b) => {
+    const rank = (item: {index:number;text:string}) => {
+      const matched = matchCharactersInText(cleanExcerptForImage(item.text), characters, bookId);
+      return (matched.some(targetCard) ? 4 : 0) + (targetCue.test(item.text) ? 2 : 0);
+    };
+    return rank(b) - rank(a) || a.index - b.index;
+  });
 
-  for (const item of candidates) {
+  for (const item of orderedCandidates) {
     const text = cleanExcerptForImage(item.text);
     if (!text) continue;
     if (recentTexts.some((prev) => computeTextSimilarity(prev, text) >= 0.45)) continue;
@@ -683,9 +681,8 @@ export function pickBestFemaleScene(params: {
   }
 
   if (fallbackToLatestFemaleScene) {
-    // AI prompt mode: choose the most recently mentioned female character,
-    // then let the LLM infer her plausible current action from surrounding plot.
-    for (const item of [...candidates].reverse()) {
+    // AI mode may infer the target-gender character from the current or preceding context.
+    for (const item of [...candidates].sort((a,b)=>b.index-a.index)) {
       const text = cleanExcerptForImage(item.text);
       if (text.length < 16 || NON_SCENE_META_RE.test(text)) continue;
       if (recentTexts.some((prev) => computeTextSimilarity(prev, text) >= 0.45)) continue;
@@ -707,19 +704,14 @@ export function pickBestFemaleScene(params: {
         scored.reason === '偏向男性角色'
       ) continue;
 
-      const femaleDirect = directChars.filter(isProbablyFemaleCharacter);
-      const femaleNeighbors = neighborChars.filter(isProbablyFemaleCharacter);
-      const hasFemaleCue = /她|女孩|少女|女人|女子|姑娘|女修|女弟子|女仆|妻子|母亲|姐姐|妹妹|夫人|公主|仙子|学姐|学妹|师姐|师妹/.test(text);
-      const hasFemaleGate = activeLexicon.groups.some((group) => {
-        const rule = getGroupRule(group, activeProfile);
-        return group.isFemaleGate && rule.enabled && matchLexiconTerms(text, group.terms).length > 0;
-      });
-      if (femaleDirect.length === 0 && !hasFemaleCue && !hasFemaleGate) continue;
-      const maleCueCount = (text.match(new RegExp(MALE_ONLY_PRONOUN_RE.source, 'g')) || []).length;
-      const femaleCueCount = (text.match(/她|女孩|少女|女人|女子|姑娘|女修|女弟子|女仆|妻子|母亲|姐姐|妹妹|夫人|公主|仙子|学姐|学妹|师姐|师妹/g) || []).length;
-      if (femaleDirect.length === 0 && maleCueCount > 2 && maleCueCount > femaleCueCount + 1) continue;
-
-      const attached = [...femaleDirect, ...(/她/.test(text) ? femaleNeighbors : [])];
+      const directTarget = directChars.filter(targetCard);
+      const neighborTarget = neighborChars.filter(targetCard);
+      const priorTarget = characters.filter(targetCard).filter((card) =>
+        allParagraphs.slice(Math.max(0, item.index - 12), item.index).some((paragraph) =>
+          matchCharactersInText(cleanExcerptForImage(paragraph), [card], bookId).length > 0
+        )
+      );
+      const attached = [...directTarget, ...neighborTarget, ...priorTarget];
       const deduped = Array.from(new Map(attached.map((c) => [c.id, c])).values());
       return {
         index: item.index,
