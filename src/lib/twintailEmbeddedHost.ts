@@ -91,5 +91,6 @@ export function getTwinTailSettings(): Record<string, unknown> | null {
 
 /** TwinTail v5.6.31 factory default is enabled; persisted runtime settings win. */
 export function isTwinTailExternalPluginEnabled(): boolean {
-  return getTwinTailSettings()?.externalPluginEnabled !== false;
+  const settings = getTwinTailSettings();
+  return settings?.pluginEnabled !== false && settings?.externalPluginEnabled !== false;
 }
