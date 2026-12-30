@@ -198,6 +198,10 @@ export function prepareTwinTailClientBody(
     const nativeGeminiTagBridge = input.protocol === 'gemini'
       && classifyTwinTailBaiBaiTask(requestMessages) === 'baibai_image_tag'
       && isTwinTailBaiBaiImageRequest(requestMessages, input.model);
+    const nativeAnthropicTagBridge = input.protocol === 'anthropic'
+      && classifyTwinTailBaiBaiTask(requestMessages) === 'baibai_image_tag'
+      && isTwinTailBaiBaiImageRequest(requestMessages, input.model);
+    const anthropicSystemBridgeName = '__yuedu_twintail_system_bridge__';
     const twinTailRequestBody = input.protocol === 'responses'
       ? (() => {
           const body = { ...provider.body, messages: requestMessages };
@@ -213,7 +217,19 @@ export function prepareTwinTailClientBody(
             messages: [{ role: 'system', content: '[COMPANION ILLUSTRATION METADATA MODE v1]' }],
             __yueduGoogleNativeBridge: true,
           }
-        : provider.body;
+        : nativeAnthropicTagBridge
+          ? (() => {
+              const body = { ...provider.body, messages: [...requestMessages] };
+              const system = typeof body.system === 'string' ? body.system : '';
+              delete body.system;
+              body.messages.unshift({
+                role: 'system',
+                name: anthropicSystemBridgeName,
+                content: '[COMPANION ILLUSTRATION METADATA MODE v1]' + (system ? '\\n\\n' + system : ''),
+              });
+              return body;
+            })()
+          : provider.body;
     const result = api.prepareRequest?.(
       JSON.stringify(twinTailRequestBody),
       provider.endpoint,
@@ -271,6 +287,20 @@ export function prepareTwinTailClientBody(
         if (input.protocol === 'gemini' && nativeGeminiTagBridge) {
           delete body.messages;
           delete body.__yueduGoogleNativeBridge;
+        }
+        if (input.protocol === 'anthropic' && nativeAnthropicTagBridge && Array.isArray(body.messages)) {
+          const messages = body.messages as Array<Record<string, unknown>>;
+          const bridgeIndex = messages.findIndex((message) =>
+            message?.role === 'system' && message?.name === anthropicSystemBridgeName
+          );
+          if (bridgeIndex >= 0) {
+            const bridge = messages.splice(bridgeIndex, 1)[0];
+            const bridgeContent = contentText(bridge.content);
+            const marker = '[COMPANION ILLUSTRATION METADATA MODE v1]';
+            body.system = bridgeContent.startsWith(marker)
+              ? bridgeContent.slice(marker.length).replace(/^\\s*\\n\\s*\\n/, '')
+              : bridgeContent;
+          }
         }
         if (input.protocol === 'responses') {
           if (Array.isArray(body.messages)) {
