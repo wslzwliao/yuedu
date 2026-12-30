@@ -27,7 +27,6 @@ import {
   DEFAULT_OPENAI_CONFIG,
   DEFAULT_PRESETS,
   DEFAULT_READER_SETTINGS,
-  DEFAULT_RULES,
   DEFAULT_SCHEMES,
 } from './defaults';
 import {
@@ -67,7 +66,6 @@ import type {
   PromptPreset,
   QueueTask,
   ReaderSettings,
-  ReplaceRule,
 } from './types';
 
 export default function App() {
@@ -88,7 +86,6 @@ export default function App() {
   const [presets, setPresets] = useState<PromptPreset[]>(DEFAULT_PRESETS);
   const [schemes, setSchemes] = useState<ImageScheme[]>(DEFAULT_SCHEMES);
   const [characters, setCharacters] = useState<CharacterCard[]>(DEFAULT_CHARACTERS);
-  const [replaceRules, setReplaceRules] = useState<ReplaceRule[]>(DEFAULT_RULES);
   const [readerSettings, setReaderSettings] = useState<ReaderSettings>(DEFAULT_READER_SETTINGS);
 
   const [activePresetId, setActivePresetId] = useState<string>(DEFAULT_PRESETS[0].id);
@@ -107,12 +104,6 @@ export default function App() {
   const chapterMemoryInFlightRef = useRef(new Set<string>());
   const [chapterMemoryPendingId, setChapterMemoryPendingId] = useState<string | null>(null);
 
-  // Quick replace rule dialog from reading view
-  const [quickRuleModal, setQuickRuleModal] = useState<{
-    pattern: string;
-    replacement: string;
-    bookId: string;
-  } | null>(null);
   const [notice, setNotice] = useState('');
   const noticeTimerRef = useRef<number | null>(null);
   useEffect(() => {
@@ -207,7 +198,6 @@ export default function App() {
       setPresets(state.presets);
       setSchemes(state.schemes);
       setCharacters(state.characters);
-      setReplaceRules(state.replaceRules);
       setReaderSettings(state.readerSettings);
       setActivePresetId(state.activePresetId);
       setActiveSchemeId(state.activeSchemeId);
@@ -415,10 +405,6 @@ export default function App() {
     setCharacters(next);
     void saveKV('characters', next);
   };
-  const persistReplaceRules = (next: ReplaceRule[]) => {
-    setReplaceRules(next);
-    void saveKV('replaceRules', next);
-  };
   const persistReaderSettings = (patch: Partial<ReaderSettings>) => {
     setReaderSettings((prev) => {
       const next = { ...prev, ...patch };
@@ -463,7 +449,7 @@ export default function App() {
       book, chapter, paragraphIndex: 0, selectedText: previewText,
       preset: effectivePreset, scheme, endpoint,
       characters: activeBook ? characters.filter((item) => !item.bookId || item.bookId === activeBook.id) : [],
-      replaceRules, previewOnly: true,
+      previewOnly: true,
     });
     setSchemePreviewTaskId(task.id);
   };
@@ -538,7 +524,7 @@ export default function App() {
         scheme,
         endpoint: ep,
         characters,
-        replaceRules,
+
         fallbackContextSnippet: ill.recipe.contextSnippet,
       });
       showNotice('已提交智能重绘（重写提示词后自动出图）');
@@ -728,22 +714,6 @@ export default function App() {
     setIllustrations((prev) => prev.filter((i) => !idSet.has(i.id)));
   };
 
-  const handleSaveQuickRule = () => {
-    if (!quickRuleModal || !quickRuleModal.pattern.trim()) return;
-    const newRule: ReplaceRule = {
-      id: `rule-${Date.now().toString(36)}`,
-      name: `快捷替换：${quickRuleModal.pattern.slice(0, 12)}`,
-      pattern: quickRuleModal.pattern,
-      replacement: quickRuleModal.replacement,
-      isRegex: false,
-      enabled: true,
-      bookId: quickRuleModal.bookId || undefined,
-      applyToPrompt: true,
-    };
-    persistReplaceRules([newRule, ...replaceRules]);
-    setQuickRuleModal(null);
-  };
-
   const runningCount = queueTasks.filter(
     (t) => t.status === 'preparing' || t.status === 'running' || t.status === 'queued'
   ).length;
@@ -816,7 +786,7 @@ export default function App() {
           chapters={activeChapters}
           bookAssets={activeBookAssets}
           illustrations={illustrations}
-          replaceRules={replaceRules}
+
           readerSettings={readerSettings}
           endpoints={endpoints}
           openaiConfig={openaiConfig}
@@ -857,7 +827,7 @@ export default function App() {
               scheme,
               endpoint,
               characters,
-              replaceRules,
+
             });
           }}
           onEnqueueImage={(payload) => {
@@ -865,9 +835,6 @@ export default function App() {
           }}
           onOpenLightbox={(ill) => setLightboxIll(ill)}
           onDeleteIllustration={(id) => void handleDeleteIllustration(id)}
-          onQuickAddReplaceRule={(pattern, bookId) =>
-            setQuickRuleModal({ pattern: pattern.slice(0, 60), replacement: '', bookId })
-          }
           onOpenBookGallery={(bookId) => {
             setGalleryBookId(bookId);
             setReaderOpen(false);
@@ -920,7 +887,7 @@ export default function App() {
                   presets={presets}
                   schemes={schemes}
                   characters={characters}
-                  replaceRules={replaceRules}
+
                   queueTasks={queueTasks}
                   readerSettings={readerSettings}
                   activePresetId={activePresetId}
@@ -935,7 +902,7 @@ export default function App() {
                   onSetPresets={persistPresets}
                   onSetSchemes={persistSchemes}
                   onSetCharacters={persistCharacters}
-                  onSetReplaceRules={persistReplaceRules}
+
                   onSetActivePresetId={persistActivePresetId}
                   onSetActiveSchemeId={persistActiveSchemeId}
                   onSetActiveEndpointId={persistActiveEndpointId}
@@ -1008,79 +975,6 @@ export default function App() {
           />
         )}
       </Suspense>
-
-      {/* Quick Replace Rule Modal */}
-      {quickRuleModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs p-0 sm:p-4"
-          onClick={() => setQuickRuleModal(null)}
-        >
-          <div
-            className="animate-sheet-up w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-hairline)] overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between px-5 py-3.5 border-b border-[var(--border-hairline)]">
-              <h2 className="text-base font-semibold">快捷加入替换净化规则</h2>
-              <button
-                type="button"
-                onClick={() => setQuickRuleModal(null)}
-                aria-label="关闭"
-                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg hover:bg-[var(--bg-subtle)]"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="p-5 pb-safe space-y-3">
-              <label className="block">
-                <span className="text-xs text-[var(--text-muted)] block mb-1">
-                  查找内容（可精简为需要替换的错字或广告词）
-                </span>
-                <input
-                  type="text"
-                  value={quickRuleModal.pattern}
-                  onChange={(e) =>
-                    setQuickRuleModal({ ...quickRuleModal, pattern: e.target.value })
-                  }
-                  className="w-full h-11 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
-                />
-              </label>
-              <label className="block">
-                <span className="text-xs text-[var(--text-muted)] block mb-1">
-                  替换为（留空则删除该文本）
-                </span>
-                <input
-                  type="text"
-                  value={quickRuleModal.replacement}
-                  onChange={(e) =>
-                    setQuickRuleModal({ ...quickRuleModal, replacement: e.target.value })
-                  }
-                  className="w-full h-11 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
-                />
-              </label>
-              <label className="block">
-                <span className="text-xs text-[var(--text-muted)] block mb-1">生效范围</span>
-                <select
-                  value={quickRuleModal.bookId}
-                  onChange={(e) =>
-                    setQuickRuleModal({ ...quickRuleModal, bookId: e.target.value })
-                  }
-                  className="w-full h-11 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
-                >
-                  {activeBook && <option value={activeBook.id}>仅当前小说《{activeBook.title}》</option>}
-                  <option value="">全局全部小说</option>
-                </select>
-              </label>
-              <button
-                type="button"
-                onClick={handleSaveQuickRule}
-                className="w-full h-11 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-medium mt-1"
-              >
-                保存并立即生效
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {notice && (
         <div className="fixed left-1/2 -translate-x-1/2 bottom-20 lg:bottom-8 z-50 px-4 py-2 rounded-full bg-[var(--text-primary)] text-[var(--bg-canvas)] text-xs font-medium shadow-lg pointer-events-none whitespace-nowrap">
