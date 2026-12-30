@@ -32,7 +32,7 @@ import {
 } from '../lib/autoIllustrator';
 import { compressBackgroundImageFile } from '../lib/imageCompress';
 import { deleteChapterMemory, getChapterMemoriesByBook, hasChapterGeneratedImage, saveChapterMemory } from '../lib/db';
-import { generateChapterMemory } from '../lib/chapterMemoryAI';
+import { buildChapterMemoryFromIllustrationSelections } from '../lib/chapterMemory';
 import { applyConversion, CONVERSION_LABELS } from '../lib/textEngine';
 import type {
   Book,
@@ -61,7 +61,6 @@ function compareIllustrationOrder(a: Illustration, b: Illustration): number {
 }
 
 interface ReaderViewProps {
-  chapterMemoryPending?: boolean;
   book: Book | null;
   chapters: Chapter[];
   bookAssets: BookAsset[];
@@ -318,7 +317,6 @@ function NumericStepper({
 }
 
 export function ReaderView({
-  chapterMemoryPending = false,
   book,
   chapters,
   bookAssets,
@@ -368,7 +366,6 @@ export function ReaderView({
   const [editingMemoryCharacters, setEditingMemoryCharacters] = useState('');
   const [editingMemoryScenes, setEditingMemoryScenes] = useState('');
   const [editingMemoryVisualMoments, setEditingMemoryVisualMoments] = useState('');
-  const [memoryBusyId, setMemoryBusyId] = useState<string | null>(null);
   const [highlightedParagraph, setHighlightedParagraph] = useState<number | null>(null);
   const [returnBookmark, setReturnBookmark] = useState<{
     chapterIndex: number;
@@ -744,23 +741,31 @@ export function ReaderView({
         }
       });
     return () => { cancelled = true; };
-  }, [book?.id, chapter?.id, readerSettings.chapterMemoryEnabled, chapterMemoryPending]);
+  }, [book?.id, chapter?.id]);
 
-  const handleRebuildChapterMemory = useCallback(async (target: Chapter) => {
-    const previous = chapters.find((item) => item.index === target.index - 1);
-    setMemoryBusyId(target.id);
+  const persistChapterIllustrationMemory = useCallback(async (target: Chapter, payloads: AutoEnqueuePayload[]) => {
+    if (!readerSettings.chapterMemoryEnabled || !payloads.length) return;
     try {
-      const previousMemory = previous ? chapterMemories.find((item) => item.chapterId === previous.id) : undefined;
-      const result = await generateChapterMemory(openaiConfig, target, previousMemory);
-      await saveChapterMemory(result.memory);
-      setChapterMemories((items) => [...items.filter((item) => item.chapterId !== target.id), result.memory].sort((a, b) => a.chapterIndex - b.chapterIndex));
-      showAutoToast(`《${target.title}》章节记忆已重新分析`);
-    } catch (error) {
-      showAutoToast(error instanceof Error ? error.message : '章节记忆重新分析失败', true);
-    } finally {
-      setMemoryBusyId(null);
+      const previous = chapterMemories.find((item) => item.chapterId === target.id);
+      const memory = buildChapterMemoryFromIllustrationSelections(
+        target,
+        payloads.map((item) => ({
+          paragraphIndex: item.paragraphIndex,
+          rawSelection: item.rawSelection,
+          characterIds: item.characterIds,
+        })),
+        characters,
+        previous
+      );
+      await saveChapterMemory(memory);
+      setChapterMemories((items) => [
+        ...items.filter((item) => item.chapterId !== target.id),
+        memory,
+      ].sort((a, b) => a.chapterIndex - b.chapterIndex));
+    } catch {
+      showAutoToast('章节生图记忆保存失败，但不会影响图片生成', true);
     }
-  }, [chapters, chapterMemories, openaiConfig, showAutoToast]);
+  }, [readerSettings.chapterMemoryEnabled, chapterMemories, characters, showAutoToast]);
 
   const handleSaveMemorySummary = useCallback(async (memory: ChapterMemory) => {
     const target = chapters.find((item) => item.id === memory.chapterId);
@@ -832,10 +837,6 @@ export function ReaderView({
       showAutoToast('章节记忆仍在加载，请稍后再补图');
       return;
     }
-    if (usesChapterMemory && chapterMemoryPending && targetChapter.id === chapter?.id) {
-      showAutoToast('当前章节记忆仍在分析，请稍后再补图');
-      return;
-    }
     const resolved = resolveAutoConfig();
     if (!resolved) return;
     if ('error' in resolved) {
@@ -886,6 +887,8 @@ export function ReaderView({
       return;
     }
 
+    void persistChapterIllustrationMemory(targetChapter, payloads);
+    void persistChapterIllustrationMemory(chapter, payloads);
     const useAi = Boolean(readerSettings.autoGenUseAiPrompt);
     const focusWish = readerSettings.autoGenCustomFocus.trim() || undefined;
     for (const payload of payloads) {
@@ -911,7 +914,7 @@ export function ReaderView({
     readerSettings.autoGenMaxSearchChars,
     readerSettings.autoGenSelectionMode,
     readerSettings.chapterMemoryEnabled,
-    chapterMemoryPending,
+
     chapterMemoryLoadedKey,
     chapterMemories,
     readerSettings.autoGenCustomFocus,
@@ -943,7 +946,7 @@ export function ReaderView({
     const chKey = `ch:${chapter.id}`;
     if (autoTriggeredKeysRef.current.has(chKey)) return;
     const usesChapterMemory = readerSettings.chapterMemoryEnabled && (readerSettings.autoGenSelectionMode === 'ai' || readerSettings.autoGenSelectionMode === 'hybrid');
-    if (usesChapterMemory && (chapterMemoryPending || chapterMemoryLoadedKey !== book.id)) return;
+    if (usesChapterMemory && chapterMemoryLoadedKey !== book.id) return;
 
     // Wait for the persistent record lookup for this exact chapter; never use
     // the previous chapter's result during a chapter transition.
@@ -1011,7 +1014,7 @@ export function ReaderView({
     readerSettings.autoGenMaxSearchChars,
     readerSettings.autoGenSelectionMode,
     readerSettings.chapterMemoryEnabled,
-    chapterMemoryPending,
+
     chapterMemoryLoadedKey,
     chapterMemories,
     readerSettings.autoGenCustomFocus,
@@ -1411,7 +1414,6 @@ export function ReaderView({
     const finalAnchor = targetAnchor;
     const usesChapterMemory = readerSettings.chapterMemoryEnabled && (readerSettings.autoGenSelectionMode === 'ai' || readerSettings.autoGenSelectionMode === 'hybrid');
     if (usesChapterMemory && chapterMemoryLoadedKey !== book.id) return;
-    if (usesChapterMemory && chapterMemoryPending && finalChapter.id === chapter?.id) return;
     const recentTexts = recentAutoTextsRef.current.get(finalChapter.id) || [];
     const selectedPayload = generateAutoParagraphPayloadWithMemory({
       mode: readerSettings.autoGenSelectionMode || 'visual',
@@ -3568,7 +3570,7 @@ export function ReaderView({
                   <div className="min-w-0 pr-3">
                     <span className="text-sm font-medium block">章节记忆</span>
                     <span className="text-[11px] text-[var(--text-muted)]">
-                      阅读到章节时尝试用当前 AI 接口生成摘要、人物状态、场景和可视化片段；失败时静默跳过，不影响阅读和本地选段
+                      仅在执行每章生图时，从已选中的正文片段和角色卡本地整理记忆；不额外调用 AI。关闭每章生图则不会新建记忆
                     </span>
                   </div>
                   <input
@@ -3623,7 +3625,7 @@ export function ReaderView({
                                 setEditingMemoryVisualMoments(memory.visualMoments.map((item) => [item.paragraphIndex, item.summary, item.reason || '', item.sceneKey || ''].join('｜')).join('\n'));
                               }} className="text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border-hairline)]">编辑记忆</button>
                             )}
-                            <button type="button" disabled={!target || memoryBusyId === memory.chapterId} onClick={() => target && void handleRebuildChapterMemory(target)} className="text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border-hairline)] disabled:opacity-50">{memoryBusyId === memory.chapterId ? '分析中…' : '重新分析'}</button>
+
                             <button type="button" onClick={() => void handleDeleteChapterMemory(memory.chapterId)} className="text-xs px-2.5 py-1.5 rounded-lg border border-red-500/30 text-red-500">删除记忆</button>
                           </div>
                         </div>
