@@ -1043,3 +1043,5 @@ CI 证据：
 - commit `4841bb12af989540e2ceedac4a7cecbb863a06c2`：增加 Gemini 4h OpenAI-compatible body fixture，检查 `model`、`temperature`、`max_tokens`、`reasoning_effort`、`stream`、`tool_choice` 和 `submit_story_output` 工具定义；同时确认启用工具传输时不再同时发送 JSON response_format，并验证 Qwen Plus 不注入分镜工具。对应 Actions run `52684495761` 正在运行，结果待确认。
 - 当前 OpenAI-compatible Gemini 路径的静态协议检查显示：它按 OpenAI Chat Completions envelope 构造请求，模型名仍保留 `gemini-4-hydrogen`；TwinTail 处理后的 body 会保留原始 provider 参数，并在必要时恢复 carrier tool。尚未以用户实际 Gemini 服务商端点完成新一轮现场联调。
 - 下一步：等待第二组 CI 完成；随后继续检查 Responses/Gemini/Anthropic 原生协议下 TwinTail 改写后的工具配置合并和思考参数，不把 OpenAI-compatible Gemini 与 Gemini 原生协议混为一谈。
+
+- Gemini OpenAI-compatible body fixture 的 Actions run `52684495761` 已完成并 success；TypeScript、核心/集成测试、prompt security、reader adapter、TwinTail/BaiBai fixture 和 production build 全部通过。
