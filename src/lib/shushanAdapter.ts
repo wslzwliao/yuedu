@@ -149,10 +149,10 @@ export function deleteShushanNpcMemo(input:ShushanMemoryStore,bookId:string,memo
 export function setShushanMemoLocked(input:ShushanMemoryStore,bookId:string,memoId:string,locked:boolean):ShushanMemoryStore{
   const store=normalizeShushanMemory(input);return {version:1,records:store.records.map(r=>r.bookId===bookId&&r.id===memoId?{...r,locked}:r)};
 }
-export function parseShushanNpcMemoEntries(raw:string):Array<{name:string;aliases:string[];gender:string;stature:string;experience:string;persona:string;mindNote:string}>{
+export function parseShushanNpcMemoEntries(raw:string):Array<{name:string;aliases:string[];gender:ShushanGender | '';stature:string;experience:string;persona:string;mindNote:string}>{
   const text=String(raw||'').replace(/^\uFEFF/,'').trim();if(!text)return [];
   const out:Array<{name:string;aliases:string[];gender:string;stature:string;experience:string;persona:string;mindNote:string}>=[];
-  const parseObject=(v:unknown)=>{if(!v||typeof v!=='object')return;const r=v as Record<string,unknown>;const name=clean(r.name??r.姓名??r.角色名,120);if(!name)return;const rawAliases=r.aliases??r.别名;out.push({name,aliases:Array.isArray(rawAliases)?rawAliases.map(String):(typeof rawAliases==='string'?rawAliases.split(/[、,，/]/).map(x=>x.trim()).filter(Boolean):[]),gender:clean(r.gender??r.性别,12),stature:clean(r.stature??r.体态??r.体型,500),experience:clean(r.experience??r.履历??r.阅历,500),persona:clean(r.persona??r.性格??r.阵营,300),mindNote:clean(r.mindNote??r.心智??r.心智补充,500)});};
+  const parseObject=(v:unknown)=>{if(!v||typeof v!=='object')return;const r=v as Record<string,unknown>;const name=clean(r.name??r.姓名??r.角色名,120);if(!name)return;const rawAliases=r.aliases??r.别名;out.push({name,aliases:Array.isArray(rawAliases)?rawAliases.map(String):(typeof rawAliases==='string'?rawAliases.split(/[、,，/]/).map(x=>x.trim()).filter(Boolean):[]),gender:normalizeGender(r.gender??r.性别),stature:clean(r.stature??r.体态??r.体型,500),experience:clean(r.experience??r.履历??r.阅历,500),persona:clean(r.persona??r.性格??r.阵营,300),mindNote:clean(r.mindNote??r.心智??r.心智补充,500)});};
   const tagBlocks=[...text.matchAll(/<xxs_npc_memo\b[^>]*>([\s\S]*?)<\/xxs_npc_memo\s*>/gi)];
   const unwrapped=tagBlocks.length?tagBlocks.map(match=>match[1]).join('\n\n'):text;
   try{const parsed=JSON.parse(unwrapped);if(Array.isArray(parsed))parsed.forEach(parseObject);else parseObject(parsed);if(out.length)return out;}catch{}
@@ -160,7 +160,7 @@ export function parseShushanNpcMemoEntries(raw:string):Array<{name:string;aliase
   for(const chunk of unwrapped.split(/\r?\n\s*\r?\n/)){
     const item:{name:string;aliases:string[];gender:string;stature:string;experience:string;persona:string;mindNote:string}={name:'',aliases:[],gender:'',stature:'',experience:'',persona:'',mindNote:''};
     const parts=chunk.split(/[|｜;；,，\r\n]+/);
-    for(const part of parts){const m=part.match(/^\s*([^=:：]+)\s*[=:：]\s*(.*?)\s*$/);if(!m)continue;const key=keys[m[1].trim().toLowerCase()]||keys[m[1].trim()];if(!key)continue;if(key==='aliases')item.aliases=m[2].split(/[、/]/).map(x=>x.trim()).filter(Boolean);else (item as unknown as Record<string,unknown>)[key]=m[2];}
+    for(const part of parts){const m=part.match(/^\s*([^=:：]+)\s*[=:：]\s*(.*?)\s*$/);if(!m)continue;const key=keys[m[1].trim().toLowerCase()]||keys[m[1].trim()];if(!key)continue;if(key==='aliases')item.aliases=m[2].split(/[、/]/).map(x=>x.trim()).filter(Boolean);else if(key==='gender')item.gender=normalizeGender(m[2]);else (item as unknown as Record<string,unknown>)[key]=m[2];}
     if(item.name)out.push(item);
   }
   if (!out.length) {
@@ -169,7 +169,7 @@ export function parseShushanNpcMemoEntries(raw:string):Array<{name:string;aliase
       if(parts.length<3)continue;
       const name=clean(parts[0],120);if(!name)continue;
       let gender='',stature='',experience='',persona='';
-      if(parts.length>=5){gender=parts[1];stature=parts[2];experience=parts[3];persona=parts.slice(4).join(' / ');}
+      if(parts.length>=5){gender=normalizeGender(parts[1]);stature=parts[2];experience=parts[3];persona=parts.slice(4).join(' / ');}
       else if(parts.length===4){const normalized=normalizeGender(parts[1]);if(normalized){gender=normalized;stature=parts[2];persona=parts[3];}else{stature=parts[1];experience=parts[2];persona=parts[3];}}
       else {stature=parts[1];persona=parts[2];}
       out.push({name,aliases:[],gender,stature,experience,persona,mindNote:''});
