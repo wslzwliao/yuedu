@@ -11,7 +11,7 @@ import {
   SAMPLE_CHAPTERS,
 } from '../defaults';
 import { normalizeCharacterMemoryStore, type CharacterMemoryStore } from './characterMemory';
-import { appendChapterIllustrationMemory } from './chapterMemory';
+import { appendChapterIllustrationMemory, removeChapterIllustrationMemory } from './chapterMemory';
 import type {
   Book,
   BookAsset,
@@ -653,15 +653,33 @@ export async function saveIllustration(illustration: Illustration): Promise<void
 
 export async function deleteIllustration(id: string): Promise<void> {
   const db = await getDb();
-  await db.delete('illustrations', id);
+  const tx = db.transaction(['illustrations', 'chapterMemories'], 'readwrite');
+  const illustration = await tx.objectStore('illustrations').get(id);
+  await tx.objectStore('illustrations').delete(id);
+  if (illustration?.chapterId) {
+    const memory = await tx.objectStore('chapterMemories').index('by-chapter').get(illustration.chapterId);
+    if (memory) await tx.objectStore('chapterMemories').put(removeChapterIllustrationMemory(memory, [id]));
+  }
+  await tx.done;
 }
 
 export async function deleteIllustrations(ids: string[]): Promise<void> {
   if (ids.length === 0) return;
   const db = await getDb();
-  const tx = db.transaction('illustrations', 'readwrite');
+  const tx = db.transaction(['illustrations', 'chapterMemories'], 'readwrite');
+  const removedByChapter = new Map<string, string[]>();
   for (const id of ids) {
-    await tx.store.delete(id);
+    const illustration = await tx.objectStore('illustrations').get(id);
+    await tx.objectStore('illustrations').delete(id);
+    if (illustration?.chapterId) {
+      const bucket = removedByChapter.get(illustration.chapterId) || [];
+      bucket.push(id);
+      removedByChapter.set(illustration.chapterId, bucket);
+    }
+  }
+  for (const [chapterId, removedIds] of removedByChapter) {
+    const memory = await tx.objectStore('chapterMemories').index('by-chapter').get(chapterId);
+    if (memory) await tx.objectStore('chapterMemories').put(removeChapterIllustrationMemory(memory, removedIds));
   }
   await tx.done;
 }
