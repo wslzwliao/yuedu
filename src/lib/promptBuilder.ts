@@ -106,7 +106,7 @@ export function orderPresetBlocks(preset: PromptPreset): PromptBlock[] {
 
 export const AGE_CONSISTENCY_INSTRUCTION = [
   '【角色年龄与年龄阶段保持｜通用规则】',
-  'Depict every character at the age and developmental stage established by the target story and character card. Never age up a child, teenager, or otherwise underage character into an adult; never age down an adult. Preserve age-appropriate facial features, body proportions, height, and overall appearance. Do not interpret the generic tags girl/boy as permission to change the character\'s age. If the exact age is unknown, do not invent an adult age or mature appearance; follow the story\'s observable age cues without making unsupported assumptions. Preset style, beauty, or composition requirements must never override the character\'s established age. Underage characters must remain non-sexualized and age-appropriate.',
+  'Depict every character at the age and developmental stage established by the target story and character card. Never age up a child, teenager, or otherwise underage character into an adult; never age down an adult. Preserve age-appropriate facial features, body proportions, height, and overall appearance. Do not interpret the generic tags girl/boy as permission to change the character\'s age. If the exact age is unknown, do not invent an adult age or mature appearance; follow the story\'s observable age cues without making unsupported assumptions. Preset style, beauty, or composition requirements must never override the character\'s established age. Preserve each character\'s canonical age and age-appropriate appearance.',
 ].join('\\n');
 
 export interface CompiledMessage {
@@ -132,8 +132,8 @@ export function isGenericCharacterAlias(term: string): boolean {
 
 export const STRICT_SCENE_BOUNDARY_INSTRUCTION = [
   '【严格出图范围｜优先级最高】',
-  '1. 主画面唯一来源：本张图的镜头、地点、时间光线、人物站位、动作、表情、道具，只能取自【目标正文】。',
-  '2. 辅助信息唯一用途：【前后文语境】、【前后文候选角色】与【本章已出现角色（隐藏参考）】仅限两项用途——① 判断【目标正文】里的代词或称呼（如「她」「他」「公主」「那位」）具体指哪位角色并防重复建卡；② 补全【目标正文】未明说、但在物理上仍延续的基础状态（当前穿着的服饰、所在房间/屋外天色、手里正拿着的物品）。',
+  '1. 默认情况下，主画面镜头、地点、时间光线、人物站位、动作、表情和道具只取自【目标正文】。若用户要求中明确包含【自动选段剧情推断模式】，允许结合紧邻前后文推断目标女性角色在当前剧情时点最合理的连续动作或状态，但不得凭空创造新事件、改变地点/时间或改写事件结果。',
+  '2. 普通模式下，【前后文语境】、【前后文候选角色】与【本章已出现角色（隐藏参考）】仅用于判断目标正文代词/称呼指代，以及补全仍在延续的服饰、环境和手持物；剧情推断模式可额外用于判断当前动作的合理延续。',
   '3. 严禁入画的内容：',
   '   - 禁止把前后文里发生过的其他动作、其他事件、其他场景，或未在【目标正文】出场的候选角色/本章名单角色画进画面；',
   '   - 禁止把引号对白中提到的往事、回忆、第三方人物（如长辈、敌人、他人）画进画面，也不要画对话框或文字气泡；',
