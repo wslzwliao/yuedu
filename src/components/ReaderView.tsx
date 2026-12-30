@@ -3645,8 +3645,8 @@ export function ReaderView({
                                 setEditingMemoryId(memory.chapterId);
                                 setEditingMemorySummary(memory.summary);
                                 setEditingMemoryCharacters(memory.characters.map((item) => [item.name, item.state || '', item.relationship || ''].join('｜')).join('\n'));
-                                setEditingMemoryScenes(memory.scenes.map((item) => [item.location, item.description || '', item.mood || ''].join('｜')).join('\\n'));
-                                setEditingMemoryVisualMoments(memory.visualMoments.map((item) => [item.paragraphIndex, item.summary, item.reason || '', item.sceneKey || ''].join('｜')).join('\\n'));
+                                setEditingMemoryScenes(memory.scenes.map((item) => [item.location, item.description || '', item.mood || ''].join('｜')).join('\n'));
+                                setEditingMemoryVisualMoments(memory.visualMoments.map((item) => [item.paragraphIndex, item.summary, item.reason || '', item.sceneKey || ''].join('｜')).join('\n'));
                               }} className="text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border-hairline)]">编辑记忆</button>
                             )}
                             <button type="button" disabled={!target || memoryBusyId === memory.chapterId} onClick={() => target && void handleRebuildChapterMemory(target)} className="text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border-hairline)] disabled:opacity-50">{memoryBusyId === memory.chapterId ? '分析中…' : '重新分析'}</button>
