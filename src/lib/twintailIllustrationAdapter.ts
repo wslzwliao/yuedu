@@ -25,6 +25,7 @@ export function classifyTwinTailBaiBaiTask(
         if (part && typeof part === 'object') {
           const item = part as Record<string, unknown>;
           if (typeof item.text === 'string') chunks.push(item.text);
+          else if (typeof item.content === 'string') chunks.push(item.content);
         }
       }
     }
@@ -39,29 +40,53 @@ export function classifyTwinTailBaiBaiTask(
         }
       }
     }
-    return { role: message.role, text: chunks.join('\n') };
+    return { role: String(message.role || '').toLowerCase(), text: chunks.join('\n') };
   });
   const allText = entries.map((entry) => entry.text).join('\n');
   const headText = entries.slice(0, 3).map((entry) => entry.text).join('\n');
   const tailText = entries.at(-1)?.text ?? '';
 
-  const hasImageRole = allText.includes('你是严谨的剧情画面规划与生图提示词编写员') ||
+  // Match TwinTail v5.6.31's preset-mode Tag signatures and ordering:
+  // system/developer companion header alone is sufficient; otherwise require
+  // the stronger role-prompt / readonly-story bundle combinations.
+  const hasCompanionHeaderInSystem = entries.some((entry) =>
+    (entry.role === 'system' || entry.role === 'developer') &&
+    entry.text.includes('[COMPANION ILLUSTRATION METADATA MODE')
+  );
+  const hasBaiBaiImageRolePrompt =
+    allText.includes('你是严谨的剧情画面规划与生图提示词编写员') ||
     allText.includes('你是严谨的漫画分镜师与生图提示词编写员');
-  const hasReadonlyBundle = allText.includes('<readonly_story_source>') &&
-    allText.includes('【角色固定外貌库】') && allText.includes('--- 目标正文｜');
-  const hasCompanionHeader = allText.includes('[COMPANION ILLUSTRATION METADATA MODE');
-  const hasImageOutputProtocol = allText.includes('输出配套的视觉分镜与生图 JSON') ||
-    allText.includes('⟦P1⟧') || /positive_prompt|char_captions/i.test(allText);
-  const hasLibraryAndTarget = allText.includes('【角色固定外貌库】') &&
-    /--- 目标正文[｜|]/.test(allText);
+  const hasReadonlyStoryBundle = entries.some((entry) =>
+    entry.text.includes('<readonly_story_source>') &&
+    entry.text.includes('【角色固定外貌库】') &&
+    entry.text.includes('--- 目标正文｜')
+  );
+  const hasCompanionHeaderStrict =
+    allText.includes('[COMPANION ILLUSTRATION METADATA MODE') &&
+    (hasBaiBaiImageRolePrompt ||
+      (allText.includes('<readonly_story_source>') && allText.includes('--- 目标正文｜')));
+  const hasPresetImageExecutionBundle =
+    hasReadonlyStoryBundle &&
+    (hasBaiBaiImageRolePrompt ||
+      allText.includes('输出配套的视觉分镜与生图 JSON') ||
+      allText.includes('⟦P1⟧'));
 
-  // Preserve TwinTail's priority: the main Tag/storyboard request is checked
-  // before the narrower character-conversion and workflow helper requests.
   if (
-    hasImageRole ||
-    (hasCompanionHeader && (hasImageRole || (allText.includes('<readonly_story_source>') && allText.includes('--- 目标正文｜')))) ||
-    (hasReadonlyBundle && (hasImageRole || hasImageOutputProtocol)) ||
-    hasLibraryAndTarget
+    hasCompanionHeaderInSystem ||
+    hasCompanionHeaderStrict ||
+    hasPresetImageExecutionBundle
+  ) {
+    return 'baibai_image_tag';
+  }
+
+  // Original fallback Tag detection runs before Char/Workflow detection.
+  if (
+    hasBaiBaiImageRolePrompt ||
+    (tailText.includes('【角色固定外貌库】') && tailText.includes('--- 目标正文｜')) ||
+    entries.some((entry) =>
+      entry.text.includes('【角色固定外貌库】') &&
+      entry.text.includes('--- 目标正文｜')
+    )
   ) {
     return 'baibai_image_tag';
   }
