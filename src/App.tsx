@@ -72,6 +72,7 @@ export default function App() {
   const [hydrated, setHydrated] = useState(false);
   const [hydrationError, setHydrationError] = useState('');
   const [hydrationRetry, setHydrationRetry] = useState(0);
+  const [hydrationStage, setHydrationStage] = useState('正在启动本地书库…');
   const [tab, setTab] = useState<AppTab>('shelf');
   const [readerOpen, setReaderOpen] = useState(false);
   const [configSection, setConfigSection] = useState<ConfigSection>('endpoints');
@@ -186,7 +187,13 @@ export default function App() {
         setHydrationError('本地数据库升级被其他页面占用。请关闭其他打开的 yuedu 页面，再点击重试。');
       }
     };
+    const handleHydrationStage = (event: Event) => {
+      const detail = (event as CustomEvent<string>).detail;
+      if (alive && typeof detail === 'string') setHydrationStage(detail);
+    };
     window.addEventListener('yuedu:idb-blocked', handleDatabaseBlocked);
+    window.addEventListener('yuedu:hydration-stage', handleHydrationStage);
+    setHydrationStage('正在启动本地书库…');
     setHydrationError('');
     hydrateDatabase().then(async (state) => {
       if (!alive) return;
@@ -243,6 +250,7 @@ export default function App() {
     return () => {
       alive = false;
       window.removeEventListener('yuedu:idb-blocked', handleDatabaseBlocked);
+      window.removeEventListener('yuedu:hydration-stage', handleHydrationStage);
     };
   }, [hydrationRetry]);
 
@@ -890,7 +898,7 @@ export default function App() {
                   <p className="text-xs text-[var(--text-muted)]">不会清除书籍、章节、图片或配置数据。</p>
                 </div>
               ) : (
-                <div className="text-sm text-[var(--text-muted)]">正在加载本地书库...</div>
+                <div className="text-sm text-[var(--text-muted)]">{hydrationStage}</div>
               )}
             </div>
           ) : tab === 'shelf' ? (
