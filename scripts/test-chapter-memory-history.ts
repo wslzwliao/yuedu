@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import type { Chapter, ChapterMemory } from '../src/types';
 import {
   appendChapterIllustrationMemory,
+  buildChapterMemoryFromIllustrationSelections,
   createEmptyChapterMemory,
   normalizeChapterMemory,
   removeChapterIllustrationMemory,
@@ -14,6 +15,20 @@ const chapter: Chapter = {
   title: '夜晚的约定',
   paragraphs: [],
 };
+const character = {
+  id: 'char-1', name: '小夏', aliases: [], appearanceTags: '',
+};
+const derived = buildChapterMemoryFromIllustrationSelections(
+  { ...chapter, paragraphs: ['开场。', '小夏站在窗边，望向远处。'] },
+  [{ paragraphIndex: 1, rawSelection: '小夏站在窗边，望向远处。', characterIds: ['char-1'] }],
+  [character]
+);
+assert.equal(derived.status, 'ready', 'chapter illustration selection should create a ready local memory');
+assert.equal(derived.visualMoments[0].paragraphIndex, 1);
+assert.equal(derived.characters[0].name, '小夏');
+assert.match(derived.summary, /小夏站在窗边/);
+assert.ok(derived.sourceContentHash, 'derived memory should carry a source fingerprint');
+
 const empty = createEmptyChapterMemory(chapter);
 const first = appendChapterIllustrationMemory(empty, chapter, {
   id: 'ill-1', paragraphIndex: 4, summary: '  她站在窗边，望向远处。  ', createdAt: 100,
