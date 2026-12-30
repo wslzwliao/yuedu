@@ -138,7 +138,11 @@ export const STRICT_SCENE_BOUNDARY_INSTRUCTION = [
 
 function formatCharacterLine(c: CharacterCard): string {
   const note = c.note?.trim();
-  return note ? `- ${c.name}（${note}）：${c.appearanceTags}` : `- ${c.name}：${c.appearanceTags}`;
+  const visualText = c.visualTextDetails?.trim();
+  const base = note ? `- ${c.name}（${note}）：${c.appearanceTags}` : `- ${c.name}：${c.appearanceTags}`;
+  return visualText
+    ? `${base}\n  固定视觉文字/纹身/印记（保持原文与位置；仅在该部位实际可见时绘制，不得穿透衣物）：${visualText}`
+    : base;
 }
 
 export function matchCharactersInText(
