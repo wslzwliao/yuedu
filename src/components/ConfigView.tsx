@@ -418,7 +418,7 @@ export function ConfigView(props: ConfigViewProps) {
     setTranslatingCharacterId(char.id);
     try {
       const translated = await translatePromptText(source, 'en', openaiConfig);
-      if (/[\\u4e00-\\u9fff]/.test(translated.text)) {
+      if (/[\u4e00-\u9fff]/.test(translated.text)) {
         throw new Error('译文仍包含中文，请切换翻译引擎后重试');
       }
       setCharacterAppearanceDrafts((previous) => ({
