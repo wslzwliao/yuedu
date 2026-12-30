@@ -876,13 +876,14 @@ export function ReaderView({
       stripTags: openaiConfig.customStripTags,
       customFocus: readerSettings.autoGenCustomFocus,
       maxSearchChars: readerSettings.autoGenMaxSearchChars ?? 12000,
+      audience: readerSettings.autoGenAudience || 'male',
     }), excludedIndices, readerSettings.autoGenMinImageGap ?? 0);
 
     if (payloads.length === 0) {
       showAutoToast(
         excludedIndices.size > 0
           ? '本章没有新的可用段落（已有图片和进行中的任务均已跳过）'
-          : '本章未检测到符合条件的女性人物画面，已跳过'
+          : '本章未检测到符合当前偏好的可用画面，已跳过'
       );
       return;
     }
@@ -983,6 +984,7 @@ export function ReaderView({
       customFocus: readerSettings.autoGenCustomFocus,
       maxSearchChars: readerSettings.autoGenMaxSearchChars ?? 12000,
       fallbackToLatestFemaleScene: Boolean(readerSettings.autoGenUseAiPrompt),
+      audience: readerSettings.autoGenAudience || 'male',
     }), new Set<number>(), readerSettings.autoGenMinImageGap ?? 0);
     if (payloads.length === 0) return;
     void persistChapterIllustrationMemory(chapter, payloads);
@@ -994,7 +996,7 @@ export function ReaderView({
       recentAutoTextsRef.current.set(chapter.id, [...prevList.slice(-9), payload.rawSelection]);
       if (useAi) {
 
-        const sceneWish = [focusWish, payload.requiresContextualInference ? "【自动选段剧情推断模式】结合目标正文及紧邻前后文，围绕最近出现的女性角色，推断她在当前剧情时点最合理、最连贯的动作或状态，并将其作为画面主体；不要只复述原文，也不要创造新事件、改变地点或改写事件结果。对正文或角色卡明确为成年人的女性，可在符合剧情和人物性格的前提下，优先采用性感、妩媚、有吸引力的视觉表达，例如优雅的身形线条、合身服装、姿态、眼神和氛围，不要无依据添加脱衣或性行为。角色年龄不明确或未成年时，严格保留原作年龄与体型设定，不得推定成年或使用性感化描写。" : ''].filter(Boolean).join('\n');
+        const sceneWish = [focusWish, payload.requiresContextualInference ? "【自动选段剧情推断模式】结合目标正文及紧邻前后文，围绕最近出现的目标性别角色，结合角色卡和前后文推断其在当前剧情时点最合理、最连贯的动作或状态，并将其作为画面主体；不要只复述原文，也不要创造新事件、改变地点或改写事件结果。对正文或角色卡明确为成年人的女性，可在符合剧情和人物性格的前提下，优先采用性感、妩媚、有吸引力的视觉表达，例如优雅的身形线条、合身服装、姿态、眼神和氛围，不要无依据添加脱衣或性行为。角色年龄不明确或未成年时，严格保留原作年龄与体型设定，不得推定成年或使用性感化描写。" : ''].filter(Boolean).join('\n');
 
         onEnqueueFromSelection(chapter, payload.paragraphIndex, payload.rawSelection, sceneWish || undefined, 'preset');
       } else {
@@ -1430,6 +1432,7 @@ export function ReaderView({
       recentTexts,
       maxSearchChars: readerSettings.autoGenPageMaxSearchChars ?? 2200,
       fallbackToLatestFemaleScene: Boolean(readerSettings.autoGenUseAiPrompt),
+      audience: readerSettings.autoGenAudience || 'male',
     });
     const payload = selectedPayload
       ? filterAutoPayloadsByMinGap([selectedPayload], targetExcluded, readerSettings.autoGenMinImageGap ?? 0)[0] || null
@@ -1441,7 +1444,7 @@ export function ReaderView({
     recentAutoTextsRef.current.set(finalChapter.id, [...recentTexts.slice(-9), payload.rawSelection]);
     if (useAi) {
 
-      const sceneWish = [focusWish, payload.requiresContextualInference ? "【自动选段剧情推断模式】结合目标正文及紧邻前后文，围绕最近出现的女性角色，推断她在当前剧情时点最合理、最连贯的动作或状态，并将其作为画面主体；不要只复述原文，也不要创造新事件、改变地点或改写事件结果。对正文或角色卡明确为成年人的女性，可在符合剧情和人物性格的前提下，优先采用性感、妩媚、有吸引力的视觉表达，例如优雅的身形线条、合身服装、姿态、眼神和氛围，不要无依据添加脱衣或性行为。角色年龄不明确或未成年时，严格保留原作年龄与体型设定，不得推定成年或使用性感化描写。" : ''].filter(Boolean).join('\n');
+      const sceneWish = [focusWish, payload.requiresContextualInference ? "【自动选段剧情推断模式】结合目标正文及紧邻前后文，围绕最近出现的目标性别角色，结合角色卡和前后文推断其在当前剧情时点最合理、最连贯的动作或状态，并将其作为画面主体；不要只复述原文，也不要创造新事件、改变地点或改写事件结果。对正文或角色卡明确为成年人的女性，可在符合剧情和人物性格的前提下，优先采用性感、妩媚、有吸引力的视觉表达，例如优雅的身形线条、合身服装、姿态、眼神和氛围，不要无依据添加脱衣或性行为。角色年龄不明确或未成年时，严格保留原作年龄与体型设定，不得推定成年或使用性感化描写。" : ''].filter(Boolean).join('\n');
 
       onEnqueueFromSelection(finalChapter, payload.paragraphIndex, payload.rawSelection, sceneWish || undefined, 'preset');
     } else {
@@ -3676,6 +3679,14 @@ export function ReaderView({
 
                   {readerSettings.autoGenEnabled && (
                     <div className="space-y-3.5 pl-3 border-l-2 border-[var(--accent)]/35">
+                      <div className="space-y-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)]/70 p-2.5">
+                        <span className="text-xs font-medium block">自动选段偏好</span>
+                        <div className="grid grid-cols-2 gap-2">
+                          <button type="button" onClick={() => onUpdateReaderSettings({ autoGenAudience: 'male' })} className={`rounded-lg border px-2 py-2 text-xs ${(readerSettings.autoGenAudience || 'male') === 'male' ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]' : 'border-[var(--border-hairline)] text-[var(--text-secondary)]'}`}>男性向（优先女性角色）</button>
+                          <button type="button" onClick={() => onUpdateReaderSettings({ autoGenAudience: 'female' })} className={`rounded-lg border px-2 py-2 text-xs ${readerSettings.autoGenAudience === 'female' ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]' : 'border-[var(--border-hairline)] text-[var(--text-secondary)]'}`}>女性向（优先男性角色）</button>
+                        </div>
+                        <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">这是优先级而非硬性过滤。目标角色没有直接出场时，AI 提炼模式可结合最近出现的角色和剧情上下文推测其当前状态；手动选区不受影响。</p>
+                      </div>
                       <label className="flex items-start justify-between gap-3 p-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)]/70 cursor-pointer">
                         <div className="min-w-0">
                           <span className="text-xs font-medium block">使用 AI 提取提示词</span>
