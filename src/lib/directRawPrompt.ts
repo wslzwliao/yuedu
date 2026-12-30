@@ -655,12 +655,12 @@ export function pickBestFemaleScene(params: {
     );
     if (recentTexts.some((prev) => computeTextSimilarity(prev, extracted.text) >= 0.45)) continue;
 
-    // Attach direct characters plus female neighbor characters when pronoun ("她") refers back
-    const hasPronoun = /她/.test(extracted.text) || /她/.test(text);
-    const attached = [
-      ...directChars,
-      ...(hasPronoun ? neighborChars.filter((c) => !isProbablyMaleOnlyCharacter(c)) : []),
-    ];
+    // Keep the preferred-gender character cards first when a pronoun refers back.
+    const preferredPronoun = audience === 'male' ? /她/ : /他/;
+    const hasPreferredPronoun = preferredPronoun.test(extracted.text) || preferredPronoun.test(text);
+    const preferredDirect = directChars.filter(targetCard);
+    const preferredNeighbors = hasPreferredPronoun ? neighborChars.filter(targetCard) : [];
+    const attached = [...preferredDirect, ...preferredNeighbors, ...directChars.filter((c) => !targetCard(c))];
     const dedupedChars: CharacterCard[] = [];
     const seen = new Set<string>();
     for (const c of attached) {
