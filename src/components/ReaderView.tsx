@@ -437,6 +437,7 @@ export function ReaderView({
   const highlightTimerRef = useRef<number | null>(null);
   const autoToastTimerRef = useRef<number | null>(null);
   const autoTriggeredKeysRef = useRef<Set<string>>(new Set());
+  const manualChapterGenLockRef = useRef<Set<string>>(new Set());
   const recentAutoTextsRef = useRef<Map<string, string[]>>(new Map());
   const forwardPageCountRef = useRef(0);
   const furthestPageByChapterRef = useRef<Map<string, number>>(new Map());
@@ -725,6 +726,87 @@ export function ReaderView({
     }
     return { scheme, endpoint } as const;
   }, [book, chapter, schemes, endpoints, activeSchemeId, activeEndpointId]);
+
+  const enqueueManualChapterIllustrations = useCallback((targetChapter: Chapter | null) => {
+    if (!book || !targetChapter) return;
+    if (manualChapterGenLockRef.current.has(targetChapter.id)) return;
+    const resolved = resolveAutoConfig();
+    if (!resolved) return;
+    if ('error' in resolved) {
+      showAutoToast(resolved.error, true);
+      return;
+    }
+
+    const excludedIndices = new Set<number>();
+    for (const ill of bookImagesByChapter.get(targetChapter.id) || []) {
+      excludedIndices.add(ill.paragraphIndex);
+    }
+    for (const task of queueTasks) {
+      if (
+        task.bookId === book.id &&
+        task.chapterId === targetChapter.id &&
+        task.status !== 'done' &&
+        task.status !== 'error'
+      ) {
+        excludedIndices.add(task.paragraphIndex);
+      }
+    }
+
+    manualChapterGenLockRef.current.add(targetChapter.id);
+    window.setTimeout(() => manualChapterGenLockRef.current.delete(targetChapter.id), 700);
+    const payloads = generateAutoChapterPayloads({
+      book,
+      chapter: targetChapter,
+      count: clampNumber(Math.round(readerSettings.autoGenChapterCount || 1), 1, 6),
+      excludedIndices,
+      scheme: resolved.scheme,
+      endpoint: resolved.endpoint,
+      characters,
+      replaceRules,
+      defaultPromptMode: openaiConfig.promptMode,
+      stripTags: openaiConfig.customStripTags,
+      customFocus: readerSettings.autoGenCustomFocus,
+    });
+
+    if (payloads.length === 0) {
+      showAutoToast(
+        excludedIndices.size > 0
+          ? '本章没有新的可用段落（已有图片和进行中的任务均已跳过）'
+          : '本章未检测到符合条件的女性人物画面，已跳过'
+      );
+      return;
+    }
+
+    const useAi = Boolean(readerSettings.autoGenUseAiPrompt);
+    const focusWish = readerSettings.autoGenCustomFocus.trim() || undefined;
+    for (const payload of payloads) {
+      const recent = recentAutoTextsRef.current.get(targetChapter.id) || [];
+      recentAutoTextsRef.current.set(targetChapter.id, [...recent.slice(-9), payload.rawSelection]);
+      if (useAi) {
+        onEnqueueFromSelection(targetChapter, payload.paragraphIndex, payload.rawSelection, focusWish);
+      } else {
+        onEnqueueImage(payload);
+      }
+    }
+    showAutoToast(
+      `手动补充《${targetChapter.title}》：已提交 ${payloads.length} 张${useAi ? '（AI 提炼提示词）' : ''}`
+    );
+  }, [
+    book,
+    resolveAutoConfig,
+    showAutoToast,
+    bookImagesByChapter,
+    queueTasks,
+    readerSettings.autoGenChapterCount,
+    readerSettings.autoGenCustomFocus,
+    readerSettings.autoGenUseAiPrompt,
+    characters,
+    replaceRules,
+    openaiConfig.promptMode,
+    openaiConfig.customStripTags,
+    onEnqueueFromSelection,
+    onEnqueueImage,
+  ]);
 
   // Reset forward page counter & visited page watermark when switching books or changing interval settings
   useEffect(() => {
@@ -2810,6 +2892,28 @@ export function ReaderView({
         }`}
       >
         <div className="max-w-4xl mx-auto px-4 pt-3 pb-2 space-y-2.5">
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => enqueueManualChapterIllustrations(chapter)}
+              disabled={!chapter}
+              title="补充生成本章插图；已有图片和进行中的任务段落会自动跳过"
+              className="h-8 px-3 rounded-lg border border-[var(--border-hairline)] text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)] disabled:opacity-35"
+            >
+              <Sparkles className="w-3.5 h-3.5 inline mr-1" />
+              本章补充生图
+            </button>
+            <button
+              type="button"
+              onClick={() => enqueueManualChapterIllustrations(nextChapter)}
+              disabled={!nextChapter}
+              title="补充生成下一章插图；已有图片和进行中的任务段落会自动跳过"
+              className="h-8 px-3 rounded-lg border border-[var(--border-hairline)] text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)] disabled:opacity-35"
+            >
+              <Sparkles className="w-3.5 h-3.5 inline mr-1" />
+              下一章补充生图
+            </button>
+          </div>
           {/* Single-chapter progress slider row */}
           <div className="flex items-center gap-3 text-xs">
             <button
