@@ -3770,22 +3770,6 @@ export function ReaderView({
                           onChange={(next) => onUpdateReaderSettings({ autoGenMaxSearchChars: next })}
                         />
                       </div>
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="min-w-0">
-                          <span className="text-xs font-medium block">翻页单张搜索字数</span>
-                          <span className="text-[11px] text-[var(--text-muted)]">每次翻页只选一段，限制当前翻页窗口的正文范围</span>
-                        </div>
-                        <NumericStepper
-                          label="翻页搜索字数"
-                          value={readerSettings.autoGenPageMaxSearchChars ?? 2200}
-                          min={1000}
-                          max={20000}
-                          step={500}
-                          unit="字"
-                          compact
-                          onChange={(next) => onUpdateReaderSettings({ autoGenPageMaxSearchChars: next })}
-                        />
-                      </div>
                       </div>
 
                       <div className="space-y-2.5 p-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)]/70">
@@ -3849,6 +3833,22 @@ export function ReaderView({
                         <p className="text-[11px] text-[var(--text-muted)]">
                           在“左右平移”模式下，仅累计向前推进的新页（往回翻再重翻、或在最后一页继续点击都不计数），满间隔页数后从前方目标页预生成
                         </p>
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <span className="text-xs font-medium block">翻页单张搜索字数</span>
+                          <span className="text-[11px] text-[var(--text-muted)]">每次翻页只选一段，限制当前翻页窗口的正文范围</span>
+                        </div>
+                        <NumericStepper
+                          label="翻页搜索字数"
+                          value={readerSettings.autoGenPageMaxSearchChars ?? 2200}
+                          min={1000}
+                          max={20000}
+                          step={500}
+                          unit="字"
+                          compact
+                          onChange={(next) => onUpdateReaderSettings({ autoGenPageMaxSearchChars: next })}
+                        />
+                      </div>
                       </div>
 
                       <label className="block">
