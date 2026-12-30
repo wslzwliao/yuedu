@@ -24,9 +24,17 @@ Object.defineProperty(globalThis, 'window', {
         capturedUrl = url;
         capturedBody = JSON.parse(raw);
         capturedChat = host.getChatMessages();
+        const preparedBody = { ...capturedBody, twinTailFixture: true };
+        // Model the audited TwinTail Gemini 4 policy: remove conflicting native
+        // thinking/temperature fields while retaining the OpenAI-compatible envelope.
+        if (preparedBody.model === 'gemini-4-hydrogen') {
+          delete preparedBody.reasoning_effort;
+          delete preparedBody.temperature;
+          preparedBody.max_tokens = 65536;
+        }
         return {
           kind: 'prepared',
-          body: JSON.stringify({ ...capturedBody, twinTailFixture: true }),
+          body: JSON.stringify(preparedBody),
         };
       },
     },
@@ -248,9 +256,11 @@ try {
   }).body;
   assert.ok(openAiGeminiBody, 'OpenAI-compatible Gemini body is prepared');
   assert.equal(openAiGeminiBody.model, 'gemini-4-hydrogen');
-  assert.equal(openAiGeminiBody.temperature, 0.25);
-  assert.equal(openAiGeminiBody.max_tokens, 4096);
-  assert.equal(openAiGeminiBody.reasoning_effort, 'low');
+  assert.equal(capturedBody.temperature, 0.25, 'original provider temperature reaches TwinTail before transformation');
+  assert.equal(capturedBody.reasoning_effort, 'low', 'original reasoning effort reaches TwinTail before transformation');
+  assert.equal(openAiGeminiBody.temperature, undefined, 'Gemini 4 TwinTail policy removes unsupported temperature');
+  assert.equal(openAiGeminiBody.max_tokens, 65536, 'Gemini story tier receives TwinTail output-token floor');
+  assert.equal(openAiGeminiBody.reasoning_effort, undefined, 'TwinTail native-thinking policy is not undone by yuedu adapter');
   assert.equal(openAiGeminiBody.stream, false);
   assert.equal(openAiGeminiBody.response_format, undefined, 'JSON mode is disabled when function transport is active');
   assert.equal(openAiGeminiBody.tool_choice, 'auto');
