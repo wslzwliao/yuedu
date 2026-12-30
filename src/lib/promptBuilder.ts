@@ -138,11 +138,7 @@ export const STRICT_SCENE_BOUNDARY_INSTRUCTION = [
 
 function formatCharacterLine(c: CharacterCard): string {
   const note = c.note?.trim();
-  const visualText = c.visualTextDetails?.trim();
-  const base = note ? `- ${c.name}（${note}）：${c.appearanceTags}` : `- ${c.name}：${c.appearanceTags}`;
-  return visualText
-    ? `${base}\n  固定视觉文字/纹身/印记（保持原文与位置；仅在该部位实际可见时绘制，不得穿透衣物）：${visualText}`
-    : base;
+  return note ? `- ${c.name}（${note}）：${c.appearanceTags}` : `- ${c.name}：${c.appearanceTags}`;
 }
 
 export function matchCharactersInText(
@@ -245,7 +241,7 @@ export function compilePresetMessages(params: {
     mode: promptMode === 'tags' ? '仅 Tag 模式（关闭自然语言）' : 'Tag + 自然语言模式（已启用自然语言）',
   };
 
-  return orderPresetBlocks(preset)
+  const compiled = orderPresetBlocks(preset)
     .filter((block) => block.enabled)
     .filter((block) => block.modeFilter === 'all' || block.modeFilter === promptMode)
     .map((block) => ({
@@ -253,6 +249,27 @@ export function compilePresetMessages(params: {
       content: renderPresetTemplate(block.content, vars, promptMode),
     }))
     .filter((m) => m.content.length > 0);
+
+  // Keep persistent character lettering independent of preset placeholders.
+  // Only characters matched in the target selection are sent as drawable details;
+  // context-only candidates remain reference-only and must not be drawn.
+  const visualTextCharacters = matchedCharacters
+    .filter((character) => character.visualTextDetails?.trim())
+    .map((character) =>
+      `- ${character.name}: ${character.visualTextDetails!.trim()}`
+    );
+  if (visualTextCharacters.length > 0) {
+    compiled.push({
+      role: 'user',
+      content: [
+        '【角色固定视觉文字 / 纹身 / 印记｜通用角色设定】',
+        '以下内容属于对应角色的固定外观。保留原文语言、准确文字、图案、颜色、风格和身体位置；不要翻译、改写或自行增加文字。仅当该角色实际入画且对应部位可见时绘制，不得穿透衣物；若部位被遮挡则保持不可见。没有填写的角色不要自行添加纹身或印记。',
+        ...visualTextCharacters,
+      ].join('\\n'),
+    });
+  }
+
+  return compiled;
 }
 
 export interface ParsedPromptResult {
