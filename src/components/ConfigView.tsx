@@ -588,8 +588,7 @@ export function ConfigView(props: ConfigViewProps) {
       extractionRunId = runStart.record.id;
       saveRunHistory(runStart.history);
       let drafts: ExtractedCharacterDraft[] = [];
-      try {
-        const { response: res } = await fetchAiWithRotation(
+      const { response: res } = await fetchAiWithRotation(
           openaiConfig,
           (endpoint) => ({
             baseUrl: endpoint.baseUrl,
@@ -605,8 +604,7 @@ export function ConfigView(props: ConfigViewProps) {
         const data = (await res.json()) as { content?: string; error?: string };
         if (!res.ok) throw new Error(data.error || `提取失败 (${res.status})`);
         drafts = parseExtractedCharacters(data.content || '', existingForBook);
-        if (extractionRunId) saveRunHistory(finishRunRecord(loadRunHistory(), extractionRunId, { status: 'success', outputPreview: JSON.stringify(drafts).slice(0, 3000), attempts: 1 }));
-      }
+      if (extractionRunId) saveRunHistory(finishRunRecord(loadRunHistory(), extractionRunId, { status: 'success', outputPreview: JSON.stringify(drafts).slice(0, 3000), attempts: 1 }));
       if (drafts.length === 0) {
         setExtractError('未在所选章节中发现新的重要角色外观更新');
       } else {
