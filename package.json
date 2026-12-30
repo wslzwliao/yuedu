@@ -28,7 +28,8 @@
     "prestart": "npm run assemble:twintail:embedded",
     "test:twintail-client-request": "tsx scripts/test-twintail-client-request.ts",
     "test:request-pipeline": "tsx scripts/test-request-pipeline.ts",
-    "test:chapter-memory-ai": "tsx scripts/test-chapter-memory-ai.ts"
+    "test:chapter-memory-ai": "tsx scripts/test-chapter-memory-ai.ts",
+    "test:auto-selection": "tsx scripts/test-auto-selection.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
