@@ -2670,34 +2670,90 @@ app.post('/api/system/update/pull', async (req: Request, res: Response) => {
   }
 });
 
-function splitTextForTranslation(text: string, maxLength: number): string[] {
-  const limit = Math.max(1, Math.floor(maxLength));
-  const normalized = text.trim();
-  if (!normalized) return [];
-  const chunks: string[] = [];
-  let current = '';
-  const units = normalized.split(/(?<=[。！？!?；;\n])|(?<=，)|(?<=,)/u).filter(Boolean);
-  for (const unit of units) {
-    let remaining = unit;
-    while (remaining.length > limit) {
-      if (current) {
-        chunks.push(current);
-        current = '';
+async function translateChunkViaFreeWeb(
+  chunk: string,
+  source: string,
+  target: string
+): Promise<string> {
+  const sl = source === 'auto' ? 'autodetect' : source === 'zh' ? 'zh-CN' : 'en';
+  const tl = target === 'zh' ? 'zh-CN' : 'en';
+
+  // 1) Try MyMemory free REST API (no API key required)
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const mmUrl = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(chunk)}&langpair=${encodeURIComponent(`${sl}|${tl}`)}`;
+      const res = await fetch(mmUrl, { signal: controller.signal });
+      if (res.ok) {
+        const data = (await res.json().catch(() => ({}))) as {
+          responseStatus?: number;
+          responseData?: { translatedText?: string };
+        };
+        const out = typeof data.responseData?.translatedText === 'string'
+          ? data.responseData.translatedText.trim()
+          : '';
+        if (
+          out &&
+          (!data.responseStatus || data.responseStatus === 200) &&
+          !/MYMEMORY WARNING|QUERY LENGTH LIMIT/i.test(out)
+        ) {
+          return out;
+        }
       }
-      let cutAt = remaining.lastIndexOf(' ', limit);
-      if (cutAt < Math.floor(limit * 0.5)) cutAt = limit;
-      chunks.push(remaining.slice(0, cutAt).trim());
-      remaining = remaining.slice(cutAt).trim();
+    } finally {
+      clearTimeout(timer);
     }
-    if (!remaining) continue;
-    if (current.length + remaining.length > limit) {
-      if (current) chunks.push(current.trim());
-      current = remaining;
+  } catch {
+    // Fall through to Google web endpoint
+  }
+
+  // 2) Try Google Translate free web endpoint (no API key required)
+  const gSl = source === 'auto' ? 'auto' : source === 'zh' ? 'zh-CN' : 'en';
+  const gTl = target === 'zh' ? 'zh-CN' : 'en';
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const gUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(gSl)}&tl=${encodeURIComponent(gTl)}&dt=t&q=${encodeURIComponent(chunk)}`;
+    const res = await fetch(gUrl, { signal: controller.signal });
+    if (!res.ok) throw new Error(`免费翻译接口返回错误（HTTP ${res.status}）`);
+    const data = (await res.json().catch(() => null)) as unknown;
+    if (Array.isArray(data) && Array.isArray(data[0])) {
+      const joined = (data[0] as unknown[])
+        .map((part) => (Array.isArray(part) && typeof part[0] === 'string' ? part[0] : ''))
+        .join('')
+        .trim();
+      if (joined) return joined;
+    }
+    throw new Error('免费翻译接口未返回有效译文');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function splitTextForTranslation(text: string, maxLen = 420): string[] {
+  const clean = text.trim();
+  if (!clean) return [];
+  if (clean.length <= maxLen) return [clean];
+  const chunks: string[] = [];
+  let buf = '';
+  for (const part of clean.split(/([。！？!?\n；;，,]+)/)) {
+    if (!part) continue;
+    if (buf.length + part.length <= maxLen) {
+      buf += part;
+      continue;
+    }
+    if (buf.trim()) chunks.push(buf.trim());
+    if (part.length <= maxLen) {
+      buf = part;
     } else {
-      current += remaining;
+      for (let i = 0; i < part.length; i += maxLen) {
+        chunks.push(part.slice(i, i + maxLen));
+      }
+      buf = '';
     }
   }
-  if (current.trim()) chunks.push(current.trim());
+  if (buf.trim()) chunks.push(buf.trim());
   return chunks;
 }
 
