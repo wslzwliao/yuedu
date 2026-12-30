@@ -294,12 +294,23 @@ export interface ReaderSettings {
   bgImageTextTone?: 'auto' | 'dark' | 'light';
   manualGenPreference?: string;
   imageRoutingMode?: ImageRoutingMode;
-  /** Shushan NPC archive adapter; disabled by default to preserve legacy behavior. */
-  shushanEnabled?: boolean;
-  shushanCaptureEnabled?: boolean;
-  shushanRecallEnabled?: boolean;
-  shushanPersonaEnabled?: boolean;
-  shushanAutoCreateNpc?: boolean;
+  /** TwinTail v5.6.31 Shushan controls; defaults mirror the original plugin. */
+  shushanSpecEnabled?: boolean;
+  shushanSpecMode?: 'map';
+  shushanAutoStatureAnchor?: boolean;
+  shushanStatureAnchorEnabled?: boolean;
+  shushanExperienceAnchorEnabled?: boolean;
+  shushanMindAnchorEnabled?: boolean;
+  shushanAnchorForceEnabled?: boolean;
+  shushanAnchorForcePersist?: boolean;
+  shushanMindAnchorEscapeEnabled?: boolean;
+  shushanMindAnchorTemplate?: string;
+  shushanPersonaAnchorEnabled?: boolean;
+  shushanPersonaAllAgesEnabled?: boolean;
+  shushanPersonaForceEnabled?: boolean;
+  shushanPersonaForcePersist?: boolean;
+  shushanNpcMemoEnabled?: boolean;
+  shushanNpcMemoAutoCreateEnabled?: boolean;
 }
 
 export interface QueueTask {
