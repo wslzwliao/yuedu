@@ -146,6 +146,16 @@ const inferredFallback = pickBestFemaleScene({
   bookId: book.id,
   conversionMode: 'none',
   fallbackToLatestFemaleScene: true,
+  lexicon: {
+    version: 6,
+    activeProfile: 'sfw',
+    minScore: 999,
+    profileMinScores: { sfw: 999, nsfw: 999 },
+    stripDialogueInPrompt: true,
+    enableTagHints: true,
+    whitelistTerms: [],
+    groups: [],
+  },
 });
 assert.equal(inferredFallback?.index, 1, 'AI fallback should choose the most recent female character mention');
 assert.equal(inferredFallback?.requiresContextualInference, true, 'AI fallback should request plot-based action inference');
