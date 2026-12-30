@@ -20,7 +20,7 @@ assert.equal((gemini.toolCalls[0] as Record<string, unknown>).thoughtSignature, 
 
 const multiToolMessages = [
   { role: 'assistant', content: '', tool_calls: [
-    { id: 'gem-call-1', thoughtSignature: 'sig-x', function: { name: 'lookup_a', arguments: '{"q":"a"}' } },
+    { id: 'gem-call-1', thoughtSignature: 'sig-x', cache_control: { type: 'ephemeral' }, function: { name: 'lookup_a', arguments: '{"q":"a"}' } },
     { id: 'gem-call-2', function: { name: 'lookup_b', arguments: '{"q":"b"}' } },
   ] },
   { role: 'tool', name: 'lookup_a', tool_call_id: 'gem-call-1', content: '{"value":"A"}' },
@@ -43,6 +43,7 @@ assert.deepEqual(responseInput.slice(2).map(item => item.type), ['function_call_
 
 const anthropicRoundTrip = anthropicMessagesFromPipeline(multiToolMessages);
 assert.deepEqual((anthropicRoundTrip[1].content as any[]).map(item => item.tool_use_id), ['gem-call-1', 'gem-call-2'], 'Anthropic groups multiple tool results and preserves each originating call ID');
+assert.deepEqual((anthropicRoundTrip[0].content as any[])[0].cache_control, { type: 'ephemeral' }, 'Anthropic tool-use cache metadata survives the round trip');
 
 const anthropic = extractProviderResponse({
   stop_reason: 'tool_use',
