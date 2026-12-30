@@ -49,6 +49,7 @@ import {
   stripCustomXmlTags,
 } from '../lib/textEngine';
 import { VisualSceneLexiconPanel } from './VisualSceneLexiconPanel';
+import { ChapterMemoryManagerPanel } from './ChapterMemoryManagerPanel';
 import { SystemUpdatePanel } from './SystemUpdatePanel';
 import { translatePromptText } from '../lib/translator';
 import { TranslatorSettingsPanel } from './TranslatorSettingsPanel';
@@ -234,7 +235,7 @@ const SECTION_TABS: Array<{ id: ConfigSection; label: string }> = [
   { id: 'presets', label: '提示词预设' },
   { id: 'schemes', label: '画风方案' },
   { id: 'characters', label: '角色卡' },
-  { id: 'visual-lexicon', label: '视觉词库' },
+  { id: 'visual-lexicon', label: '阅读辅助' },
   { id: 'translation', label: '翻译设置' },
   { id: 'twintail', label: '双马尾接入' },
   { id: 'shushan', label: '蜀山档案' },
@@ -2824,7 +2825,10 @@ export function ConfigView(props: ConfigViewProps) {
       })()}
 
       {section === 'visual-lexicon' && (
-        <VisualSceneLexiconPanel books={books} activeBookId={activeBookId} characters={characters} schemes={schemes} activeSchemeId={activeSchemeId} defaultPromptMode={openaiConfig.promptMode} stripTags={openaiConfig.customStripTags} />
+        <div className="space-y-6 pt-6">
+          <ChapterMemoryManagerPanel books={books} activeBookId={activeBookId} />
+          <VisualSceneLexiconPanel books={books} activeBookId={activeBookId} characters={characters} schemes={schemes} activeSchemeId={activeSchemeId} defaultPromptMode={openaiConfig.promptMode} stripTags={openaiConfig.customStripTags} />
+        </div>
       )}
       {section === 'translation' && <TranslatorSettingsPanel />}
 
