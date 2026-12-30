@@ -17,6 +17,8 @@ const source = chunks.join('').replace(/\r\n/g, '\n');
 if (!source.startsWith('/* TwinTail v5.6.31 yuedu embedded build')
   || !source.includes('function initEmbedded()')
   || !source.includes('function prepareRequest(')
+  || !source.includes('setPluginEnabled,')
+  || !source.includes('setExternalPluginEnabled,')
   || !source.includes('setPluginLrlEnabled,')
   || !source.includes('setPluginLrlScope,')
   || !source.includes('setPluginEscapeSync,')
