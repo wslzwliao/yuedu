@@ -15,8 +15,8 @@ import {
 } from '../src/lib/promptBuilder.ts';
 import { parsePastedText } from '../src/lib/parsers.ts';
 import { buildCharacterSyncInstruction, parseVisualTextChangesFromRaw } from '../src/lib/characterExtractor.ts';
-import type { CharacterCard } from '../src/types.ts';
-import type { ImageScheme } from '../src/types.ts'
+import type { CharacterCard, ImageEndpoint, ImageScheme } from '../src/types.ts';
+import { resolveSchemeEndpoint } from '../src/lib/schemeEndpoint.ts';
 
 // --- textEngine tests ---
 assert.equal(applyConversion('閱讀與繪圖', 't2s'), '阅读与绘图');
