@@ -34,6 +34,7 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   chapterMemoryEnabled: false,
   autoGenMaxSearchChars: 12000,
   autoGenPageMaxSearchChars: 2200,
+  autoGenMinImageGap: 0,
   bgImageDataUrl: '',
   bgImageOpacity: 0.72,
   bgImageTextTone: 'auto',
