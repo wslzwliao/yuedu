@@ -215,14 +215,20 @@ export default function App() {
       if (state.books.length > 0) {
         const latest = state.books[0];
         setActiveBookId(latest.id);
-        const [chs, assets] = await Promise.all([
+
+        // The library shell must not wait for the selected book's potentially
+        // large chapter and asset stores. Load those independently after the
+        // main database hydration has completed.
+        void Promise.all([
           getChaptersByBook(latest.id),
           getBookAssets(latest.id),
-        ]);
-        if (alive) {
+        ]).then(([chs, assets]) => {
+          if (!alive) return;
           setActiveChapters(chs);
           setActiveBookAssets(assets);
-        }
+        }).catch((error: unknown) => {
+          console.error('[yuedu] Failed to load the initially selected book:', error);
+        });
       }
       if (alive) {
         setHydrationError('');
