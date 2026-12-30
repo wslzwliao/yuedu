@@ -298,6 +298,8 @@ export interface ReaderSettings {
   chapterMemoryEnabled?: boolean;
   /** Long chapters are only scanned up to this many source characters in automatic mode. */
   autoGenMaxSearchChars?: number;
+  /** Page-turn selection scans a much smaller local window for a single illustration. */
+  autoGenPageMaxSearchChars?: number;
   bgImageDataUrl?: string;
   bgImageOpacity?: number;
   bgImageTextTone?: 'auto' | 'dark' | 'light';
