@@ -2809,7 +2809,8 @@ app.post('/api/proxy/models', async (req: Request, res: Response) => {
       base.pathname += '/models';
       if (apiKey) base.searchParams.set('key', apiKey);
     } else if (protocol === 'anthropic') {
-      base.pathname = (base.pathname || '') + '/v1/models';
+      const path = (base.pathname || '').replace(/\/+$/, '');
+      base.pathname = /\/v1$/i.test(path) ? `${path}/models` : `${path}/v1/models`;
     } else {
       base.pathname = (base.pathname || '') + '/models';
     }
