@@ -88,5 +88,16 @@ const noMemory = generateAutoChapterPayloadsWithMemory({
   memory: undefined,
 });
 assert.ok(Array.isArray(noMemory), 'missing memory should safely fall back to local visual selection');
+const staleMemory = { ...memory, status: 'stale' as const };
+const staleFallback = generateAutoChapterPayloadsWithMemory({
+  ...base,
+  mode: 'ai',
+  memory: staleMemory,
+});
+assert.deepEqual(
+  staleFallback.map((item) => item.paragraphIndex),
+  noMemory.map((item) => item.paragraphIndex),
+  'stale chapter memories must fall back to local visual selection'
+);
 
 console.log('Automatic selection tests passed.');
