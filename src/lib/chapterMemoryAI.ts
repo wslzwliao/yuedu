@@ -6,7 +6,7 @@ const MEMORY_MAX_SOURCE_CHARS = 12000;
 
 export function hashChapterContent(chapter: Chapter): string {
   // Stable, dependency-free FNV-1a fingerprint; used only for stale detection, not security.
-  const source = chapter.title + '\\n' + chapter.paragraphs.join('\\n');
+  const source = chapter.title + '\n' + chapter.paragraphs.join('\n');
   let hash = 0x811c9dc5;
   for (let index = 0; index < source.length; index += 1) {
     hash ^= source.charCodeAt(index);
@@ -16,13 +16,13 @@ export function hashChapterContent(chapter: Chapter): string {
 }
 
 export function buildChapterMemoryMessages(chapter: Chapter, previous?: ChapterMemory) {
-  const source = chapter.paragraphs.join('\\n').slice(0, MEMORY_MAX_SOURCE_CHARS);
+  const source = chapter.paragraphs.join('\n').slice(0, MEMORY_MAX_SOURCE_CHARS);
   const prior = previous?.status === 'ready'
     ? [
         '【已有章节记忆，仅用于延续人物状态，不得覆盖本章明确的新变化】',
         previous.summary,
         '人物：' + previous.characters.map((item) => item.name + (item.state ? '：' + item.state : '')).join('；'),
-      ].join('\\n')
+      ].join('\n')
     : '（无）';
   return [
     {
@@ -33,7 +33,7 @@ export function buildChapterMemoryMessages(chapter: Chapter, previous?: ChapterM
         '{"summary":"本章摘要","keyEvents":["关键事件"],"characters":[{"name":"人物名","aliases":["别名"],"state":"本章结束时状态","relationship":"关系变化"}],"scenes":[{"location":"地点","description":"场景概述","mood":"氛围"}],"visualMoments":[{"paragraphIndex":0,"summary":"可视化瞬间","reason":"适合插图的原因","sceneKey":"稳定场景标识"}]}',
         'paragraphIndex 必须对应提供正文的段落序号，从 0 开始。只记录值得保留的视觉瞬间，不要为了凑数制造场景。',
         '摘要简洁，事件最多 12 条，人物最多 20 个，场景最多 12 个，视觉瞬间最多 20 个。',
-      ].join('\\n'),
+      ].join('\n'),
     },
     {
       role: 'user',
@@ -43,7 +43,7 @@ export function buildChapterMemoryMessages(chapter: Chapter, previous?: ChapterM
         '【本章标题】' + chapter.title,
         '【正文段落（最多前 12000 字）】',
         source,
-      ].join('\\n\\n'),
+      ].join('\n\n'),
     },
   ];
 }
