@@ -63,7 +63,7 @@
 - 普通角色连续性记忆：`characterMemory`，记录人物动态状态与经历。
 - TwinTail 蜀山 NPC Memo：插件原版人物长期记忆，不是破限功能。
 - TwinTail 分镜角色变化：保留在插图 recipe 的 `storyboardChanges`，经专门审核面板处理。
-- 新增纹身/固定文字检测应走独立待确认机制：绝不由普通角色同步自动覆盖角色卡。
+- 新增纹身/固定文字检测走独立待确认机制：绝不由普通角色同步自动覆盖角色卡。AI 提炼指令通过 `visualTextChanges` 根字段返回 `add/update/remove` 候选；队列通过 `setVisualTextChangesHandler()` 交给主程序，`VisualTextReviewPanel` 展示，用户确认后才写入 `CharacterCard.visualTextDetails`。当前只处理普通 AI 提炼响应；预览请求和 TwinTail 柏宝绘分镜响应暂不提取该字段，以免改变 TwinTail 原始 changes schema。删除候选还必须在 reason 中含明确的洗去/抹除/解除/永久消失等依据；未提及或衣物遮挡不会生成删除候选。
 
 ## TwinTail 适配要点
 
