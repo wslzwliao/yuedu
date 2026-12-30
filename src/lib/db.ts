@@ -604,6 +604,18 @@ export async function hydrateDatabase(): Promise<HydratedState> {
     await db.put('kv', true, 'builtInPresetsV5Seeded');
   }
 
+  // Add the sensual preset to existing libraries without replacing user presets or active selection.
+  const presetsV7Seeded = await db.get('kv', 'builtInPresetsV7Seeded');
+  if (!presetsV7Seeded) {
+    const existingIds = new Set(mergedPresets.map((preset) => preset.id));
+    const additions = DEFAULT_PRESETS.filter((preset) => !existingIds.has(preset.id));
+    if (additions.length > 0) {
+      mergedPresets = [...mergedPresets, ...additions];
+      await db.put('kv', mergedPresets, 'presets');
+    }
+    await db.put('kv', true, 'builtInPresetsV7Seeded');
+  }
+
   reportHydrationStage('书库数据读取完成，正在显示书架…');
   return {
     books: sortedBooks,
