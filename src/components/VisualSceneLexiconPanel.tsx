@@ -6,7 +6,6 @@ import {
   Eye,
   Minus,
   Plus,
-  RefreshCw,
   RotateCcw,
   Search,
   ShieldCheck,
@@ -21,7 +20,6 @@ import {
   MAX_GROUP_WEIGHT,
   MIN_GROUP_CAP,
   MIN_GROUP_WEIGHT,
-  PROHIBITED_TYPE_IDS,
   SCORING_PROFILE_IDS,
   applyLexiconGenrePreset,
   clampGroupCap,
@@ -35,14 +33,12 @@ import {
   saveVisualSceneLexicon,
   serializeVisualSceneLexicon,
   syncLexiconActiveMirrors,
-  buildDefaultProhibitedTypeLists,
   type GroupScoringRule,
   type LexiconGenrePresetId,
   type ScoringProfileId,
   type VisualLexiconGroup,
   type VisualSceneLexicon,
 } from '../lib/visualSceneLexicon';
-import { loadAuditFilterConfig } from '../lib/auditFilterReaderAdapter';
 import {
   buildDirectRawPrompt,
   cleanExcerptForImage,
@@ -50,7 +46,7 @@ import {
   type FemaleSceneScore,
 } from '../lib/directRawPrompt';
 import { matchCharactersInText } from '../lib/promptBuilder';
-import { stripCustomXmlTags, transformNovelText } from '../lib/textEngine';
+import { applyConversion, stripCustomXmlTags } from '../lib/textEngine';
 import { getChaptersByBook } from '../lib/db';
 import { DEFAULT_STRIP_TAGS } from '../defaults';
 import type {
@@ -59,7 +55,6 @@ import type {
   CharacterCard,
   ImageScheme,
   PromptMode,
-  ReplaceRule,
 } from '../types';
 
 const INITIAL_CHIP_LIMIT = 180;
@@ -84,7 +79,6 @@ interface VisualSceneLexiconPanelProps {
   books?: Book[];
   activeBookId?: string | null;
   characters?: CharacterCard[];
-  replaceRules?: ReplaceRule[];
   schemes?: ImageScheme[];
   activeSchemeId?: string;
   defaultPromptMode?: PromptMode;
@@ -146,7 +140,6 @@ export function VisualSceneLexiconPanel(props: VisualSceneLexiconPanelProps) {
     books = [],
     activeBookId = null,
     characters = [],
-    replaceRules = [],
     schemes = [],
     activeSchemeId = '',
     defaultPromptMode = 'natural',
@@ -542,41 +535,6 @@ export function VisualSceneLexiconPanel(props: VisualSceneLexiconPanelProps) {
     });
   };
 
-  const handleSyncAuditAndProxy = () => {
-    const auditConfig = loadAuditFilterConfig();
-    const byType = buildDefaultProhibitedTypeLists({
-      age: auditConfig.lexicon.age.terms,
-      school: auditConfig.lexicon.school.terms,
-      sensitive: auditConfig.lexicon.sensitive.terms,
-    });
-    const defaultsById = new Map(createDefaultBuiltinGroups().map((g) => [g.id, g]));
-    const existingIds = new Set(lexicon.groups.map((g) => g.id));
-    const nextGroups = lexicon.groups
-      .filter((g) => g.id !== 'banViolence' && g.id !== 'banSelfHarm')
-      .map((g) =>
-        (PROHIBITED_TYPE_IDS as readonly string[]).includes(g.id)
-          ? { ...g, terms: byType[g.id as keyof typeof byType] }
-          : g
-      );
-    for (const id of PROHIBITED_TYPE_IDS) {
-      if (!existingIds.has(id)) {
-        const def = defaultsById.get(id);
-        if (def) nextGroups.push({ ...def, terms: byType[id] });
-      }
-    }
-    commit({ ...lexicon, groups: nextGroups });
-    if (
-      bulkMode &&
-      activeGroup &&
-      (PROHIBITED_TYPE_IDS as readonly string[]).includes(activeGroup.id)
-    ) {
-      setBulkDraft(formatCommaTerms(byType[activeGroup.id as keyof typeof byType]));
-    }
-    setSelectedTerms(new Set());
-    const sum = PROHIBITED_TYPE_IDS.reduce((acc, id) => acc + byType[id].length, 0);
-    showNotice(`已同步纯简体性违禁词库（共 ${sum} 词，${PROHIBITED_TYPE_IDS.length} 类）`);
-  };
-
   const toggleBulkMode = () => {
     if (!activeGroup) return;
     if (!bulkMode) {
@@ -764,7 +722,7 @@ export function VisualSceneLexiconPanel(props: VisualSceneLexiconPanelProps) {
     const cleaned = previewChapter.paragraphs.map((p) =>
       cleanExcerptForImage(
         stripCustomXmlTags(
-          transformNovelText(p, replaceRules, previewBook.conversionMode, previewBook.id, true),
+          applyConversion(p, previewBook.conversionMode),
           stripTags
         )
       )
@@ -811,7 +769,7 @@ export function VisualSceneLexiconPanel(props: VisualSceneLexiconPanelProps) {
     previewBook,
     previewChapter,
     characters,
-    replaceRules,
+
     stripTags,
     lexicon,
     previewScheme,
@@ -1022,14 +980,6 @@ export function VisualSceneLexiconPanel(props: VisualSceneLexiconPanelProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={handleSyncAuditAndProxy}
-            className="h-9 px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium flex items-center gap-1.5 hover:border-[var(--accent)] hover:text-[var(--accent)]"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span>同步纯简体性违禁词</span>
-          </button>
           <button
             type="button"
             onClick={() => setPasteOpen((prev) => !prev)}
