@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   ArrowDown,
@@ -264,6 +264,8 @@ export function ConfigView(props: ConfigViewProps) {
   const [fetchedModels, setFetchedModels] = useState<string[]>([]);
   const [statusMessage, setStatusMessage] = useState('');
   const [translatingCharacterId, setTranslatingCharacterId] = useState<string | null>(null);
+  const [characterAppearanceDrafts, setCharacterAppearanceDrafts] = useState<Record<string, { appearanceTags: string; appearanceDescriptionZh: string }>>({});
+  const autoCharacterTranslationIdsRef = useRef<Set<string>>(new Set());
   const [editingPresetId, setEditingPresetId] = useState(activePresetId || presets[0]?.id || '');
   const [ruleTestInput, setRuleTestInput] = useState(
     '这是一个<ta_plan>计划块</ta_plan>【广告示例】静静地站著的测试句子。'
@@ -305,24 +307,80 @@ export function ConfigView(props: ConfigViewProps) {
     setTimeout(() => setStatusMessage(''), 3500);
   };
 
+  useEffect(() => {
+    const missingChinese = characters.filter((char) =>
+      char.appearanceTags.trim() &&
+      !char.appearanceDescriptionZh?.trim() &&
+      !autoCharacterTranslationIdsRef.current.has(char.id)
+    );
+    if (missingChinese.length === 0) return;
+    void (async () => {
+      for (const char of missingChinese) {
+        autoCharacterTranslationIdsRef.current.add(char.id);
+        try {
+          const translated = await translatePromptText(char.appearanceTags, 'zh', openaiConfig);
+          setCharacterAppearanceDrafts((previous) => ({
+            ...previous,
+            [char.id]: {
+              appearanceTags: previous[char.id]?.appearanceTags ?? char.appearanceTags,
+              appearanceDescriptionZh: previous[char.id]?.appearanceDescriptionZh?.trim()
+                ? previous[char.id].appearanceDescriptionZh
+                : translated.text.trim(),
+            },
+          }));
+        } catch {
+          // Keep the English source intact; the user can retry with the manual translation button.
+        }
+      }
+    })();
+  }, [characters, openaiConfig]);
+
   const translateCharacterAppearance = async (char: CharacterCard) => {
-    const source = char.appearanceDescriptionZh?.trim() || '';
+    const draft = characterAppearanceDrafts[char.id] || {
+      appearanceTags: char.appearanceTags,
+      appearanceDescriptionZh: char.appearanceDescriptionZh || '',
+    };
+    const source = draft.appearanceTags.trim();
     if (!source) {
-      notify('请先填写中文外貌描述');
+      notify('请先填写英文生图提示词');
       return;
     }
     setTranslatingCharacterId(char.id);
     try {
-      const translated = await translatePromptText(source, 'en', openaiConfig);
-      onSetCharacters(characters.map((item) => item.id === char.id
-        ? { ...item, appearanceTags: translated.text.trim() }
-        : item));
-      notify(`英文提示词已更新（${translated.backend}）`);
+      const translated = await translatePromptText(source, 'zh', openaiConfig);
+      setCharacterAppearanceDrafts((previous) => ({
+        ...previous,
+        [char.id]: {
+          appearanceTags: source,
+          appearanceDescriptionZh: translated.text.trim(),
+        },
+      }));
+      notify(`中文描述已生成（${translated.backend}），点击保存后生效`);
     } catch (error) {
       notify(error instanceof Error ? error.message : '角色外貌翻译失败');
     } finally {
       setTranslatingCharacterId((current) => current === char.id ? null : current);
     }
+  };
+
+  const saveCharacterAppearance = (char: CharacterCard) => {
+    const draft = characterAppearanceDrafts[char.id] || {
+      appearanceTags: char.appearanceTags,
+      appearanceDescriptionZh: char.appearanceDescriptionZh || '',
+    };
+    onSetCharacters(characters.map((item) => item.id === char.id
+      ? {
+          ...item,
+          appearanceTags: draft.appearanceTags,
+          appearanceDescriptionZh: draft.appearanceDescriptionZh.trim() || undefined,
+        }
+      : item));
+    setCharacterAppearanceDrafts((previous) => {
+      const next = { ...previous };
+      delete next[char.id];
+      return next;
+    });
+    notify('角色外貌提示词已保存');
   };
 
   const applyTwinTailSetting = (
@@ -2134,7 +2192,19 @@ export function ConfigView(props: ConfigViewProps) {
 
         const renderCharacterCard = (char: CharacterCard) => {
           const updateChar = (patch: Partial<CharacterCard>) => {
-            onSetCharacters(characters.map((c) => (c.id === char.id ? { ...c, ...patch } : c)));
+            const { appearanceTags, appearanceDescriptionZh, ...metadata } = patch;
+            if (appearanceTags !== undefined || appearanceDescriptionZh !== undefined) {
+              setCharacterAppearanceDrafts((previous) => ({
+                ...previous,
+                [char.id]: {
+                  appearanceTags: appearanceTags ?? previous[char.id]?.appearanceTags ?? char.appearanceTags,
+                  appearanceDescriptionZh: appearanceDescriptionZh ?? previous[char.id]?.appearanceDescriptionZh ?? char.appearanceDescriptionZh ?? '',
+                },
+              }));
+            }
+            if (Object.keys(metadata).length > 0) {
+              onSetCharacters(characters.map((c) => (c.id === char.id ? { ...c, ...metadata } : c)));
+            }
           };
           return (
             <div
@@ -2193,36 +2263,61 @@ export function ConfigView(props: ConfigViewProps) {
                   </button>
                 </div>
               </div>
-              <label className="block">
-                <span className="text-xs text-[var(--text-muted)] block mb-1">中文外貌描述（可编辑）</span>
-                <textarea
-                  rows={2}
-                  value={char.appearanceDescriptionZh || ''}
-                  onChange={(e) => updateChar({ appearanceDescriptionZh: e.target.value })}
-                  placeholder="例如：银白色长发，蓝色眼睛，常穿深蓝色披风和白色衬衫"
-                  className="w-full p-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
-                />
-              </label>
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs text-[var(--text-muted)]">英文生图提示词（Danbooru 标签）</span>
-                  <button
-                    type="button"
-                    onClick={() => void translateCharacterAppearance(char)}
-                    disabled={translatingCharacterId === char.id || !char.appearanceDescriptionZh?.trim()}
-                    className="h-8 px-3 rounded-lg border border-[var(--border-hairline)] text-xs font-medium text-[var(--accent)] disabled:opacity-40"
-                  >
-                    {translatingCharacterId === char.id ? '翻译中…' : '翻译中文为英文'}
-                  </button>
-                </div>
-                <textarea
-                  rows={3}
-                  value={char.appearanceTags}
-                  onChange={(e) => updateChar({ appearanceTags: e.target.value })}
-                  className="w-full p-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular"
-                />
-                <p className="text-[10px] text-[var(--text-muted)]">翻译只更新英文栏，不会覆盖中文原文；生图仍使用英文栏内容。</p>
-              </div>
+              {(() => {
+                const appearanceDraft = characterAppearanceDrafts[char.id] || {
+                  appearanceTags: char.appearanceTags,
+                  appearanceDescriptionZh: char.appearanceDescriptionZh || '',
+                };
+                const appearanceDirty =
+                  appearanceDraft.appearanceTags !== char.appearanceTags ||
+                  appearanceDraft.appearanceDescriptionZh !== (char.appearanceDescriptionZh || '');
+                return (
+                  <>
+                    <label className="block">
+                      <span className="text-xs text-[var(--text-muted)] block mb-1">中文外貌描述（自动翻译，可编辑）</span>
+                      <textarea
+                        rows={2}
+                        value={appearanceDraft.appearanceDescriptionZh}
+                        onChange={(e) => updateChar({ appearanceDescriptionZh: e.target.value })}
+                        placeholder="已有英文提示词时会自动翻译到这里；也可以自行修改"
+                        className="w-full p-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
+                      />
+                    </label>
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs text-[var(--text-muted)]">英文生图提示词（Danbooru 标签）</span>
+                        <button
+                          type="button"
+                          onClick={() => void translateCharacterAppearance(char)}
+                          disabled={translatingCharacterId === char.id || !appearanceDraft.appearanceTags.trim()}
+                          className="h-8 px-3 rounded-lg border border-[var(--border-hairline)] text-xs font-medium text-[var(--accent)] disabled:opacity-40"
+                        >
+                          {translatingCharacterId === char.id ? '翻译中…' : '英文翻译为中文'}
+                        </button>
+                      </div>
+                      <textarea
+                        rows={3}
+                        value={appearanceDraft.appearanceTags}
+                        onChange={(e) => updateChar({ appearanceTags: e.target.value })}
+                        className="w-full p-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular"
+                      />
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[10px] text-[var(--text-muted)]">
+                          编辑和翻译先保存在草稿中；点击保存后才更新角色卡并用于后续生图。
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => saveCharacterAppearance(char)}
+                          disabled={!appearanceDirty}
+                          className="h-8 px-3 rounded-lg bg-[var(--accent)] text-white text-xs font-medium disabled:opacity-40 shrink-0"
+                        >
+                          保存
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                );
+              })()}
             </div>
           );
         };
