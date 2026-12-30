@@ -64,6 +64,46 @@ function reportHydrationStage(stage: string): void {
   }
 }
 
+/**
+ * Test the browser's native IndexedDB implementation independently from the
+ * application's database. Uses a disposable database name and removes it
+ * after a successful open; it never touches the reader database or its data.
+ */
+function probeIndexedDbRuntime(): Promise<string> {
+  return new Promise((resolve) => {
+    const probeName = '__yuedu_idb_runtime_probe__';
+    let settled = false;
+    let timer: number | undefined;
+    let request: IDBOpenDBRequest;
+    const finish = (message: string) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+      resolve(message);
+    };
+    try {
+      request = indexedDB.open(probeName, 1);
+      request.onupgradeneeded = () => {
+        // Intentionally empty: this is a disposable capability probe.
+      };
+      request.onsuccess = () => {
+        const probeDb = request.result;
+        const version = probeDb.version;
+        probeDb.close();
+        const deletion = indexedDB.deleteDatabase(probeName);
+        deletion.onsuccess = () => finish('独立 IndexedDB 测试：成功（可打开，版本 ' + version + '，临时测试库已清理）');
+        deletion.onerror = () => finish('独立 IndexedDB 测试：打开成功（版本 ' + version + '），但临时测试库清理失败');
+        deletion.onblocked = () => finish('独立 IndexedDB 测试：打开成功（版本 ' + version + '），但临时测试库删除被阻塞');
+      };
+      request.onerror = () => finish('独立 IndexedDB 测试：失败（' + (request.error?.name || '未知错误') + ': ' + (request.error?.message || '无错误详情') + '）');
+      request.onblocked = () => finish('独立 IndexedDB 测试：被其他连接阻塞（blocked）');
+      timer = window.setTimeout(() => finish('独立 IndexedDB 测试：新建临时数据库也在 4 秒内没有响应'), 4000);
+    } catch (error) {
+      finish('独立 IndexedDB 测试：调用异常（' + (error instanceof Error ? error.message : String(error)) + '）');
+    }
+  });
+}
+
 function getDb() {
   if (!dbPromise) {
     dbPromise = openDB<InkReaderDB>('inkframe-reader-v1', 3, {
@@ -210,18 +250,21 @@ export async function hydrateDatabase(): Promise<HydratedState> {
       opening,
       new Promise<never>((_, reject) => {
         openTimeout = window.setTimeout(() => {
-          const browser = typeof navigator !== 'undefined' ? navigator.userAgent : 'unknown';
-          const origin = typeof location !== 'undefined' ? location.origin : 'unknown';
-          const secure = typeof window !== 'undefined' ? String(window.isSecureContext) : 'unknown';
-          reject(new Error(
-            [
-              '打开本地数据库超过 15 秒仍未完成（IndexedDB open pending）。',
-              '当前连接：' + origin,
-              '安全上下文：' + secure,
-              '浏览器信息：' + browser,
-              '请不要清除浏览器数据。可以先关闭其他 yuedu 页面后重试；若仍失败，请把以上诊断信息发给开发者。'
-            ].join('\n')
-          ));
+          void probeIndexedDbRuntime().then((probeResult) => {
+            const browser = typeof navigator !== 'undefined' ? navigator.userAgent : 'unknown';
+            const origin = typeof location !== 'undefined' ? location.origin : 'unknown';
+            const secure = typeof window !== 'undefined' ? String(window.isSecureContext) : 'unknown';
+            reject(new Error(
+              [
+                '打开本地数据库超过 15 秒仍未完成（IndexedDB open pending）。',
+                probeResult,
+                '当前连接：' + origin,
+                '安全上下文：' + secure,
+                '浏览器信息：' + browser,
+                '请不要清除浏览器数据。请把完整诊断信息发给开发者。'
+              ].join('\n')
+            ));
+          });
         }, 15000);
       }),
     ]);
