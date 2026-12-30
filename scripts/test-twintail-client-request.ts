@@ -41,6 +41,11 @@ Object.defineProperty(globalThis, 'window', {
           const last = bridgeMessages.at(-1);
           if (last && typeof last.content === 'string') last.content += ' [TwinTail transformed]';
         }
+        if (preparedBody.model === 'anthropic-system-bridge-fixture' && Array.isArray(preparedBody.messages)) {
+          const bridge = (preparedBody.messages as Array<Record<string, unknown>>)
+            .find((message) => message.name === '__yuedu_twintail_system_bridge__');
+          if (bridge && typeof bridge.content === 'string') bridge.content += ' [TwinTail transformed]';
+        }
         if (preparedBody.model === 'responses-mixed-tools-fixture' || capturedUrl.includes('gemini-mixed-tools-fixture')) {
           preparedBody.tools = [{
             type: 'function',
@@ -318,6 +323,21 @@ try {
   assert.equal(restoredAnthropicTool.type, undefined, 'Anthropic tool does not retain OpenAI type wrapper');
   assert.equal(restoredAnthropicTool.function, undefined, 'Anthropic tool does not retain OpenAI function wrapper');
   assert.ok(restoredAnthropicTool.input_schema && typeof restoredAnthropicTool.input_schema === 'object', 'Anthropic tool uses input_schema');
+
+  const anthropicSystemBridgeBody = prepareTwinTailClientBody({
+    protocol: 'anthropic',
+    baseUrl: 'https://api.anthropic.com',
+    apiKey: 'test-key',
+    model: 'anthropic-system-bridge-fixture',
+    messages: openAiGeminiTagMessages,
+    temperature: 0.25,
+    maxTokens: 4096,
+    twinTailToolTransport: true,
+  }).body;
+  assert.equal(capturedBody.system, undefined, 'Anthropic system prompt is moved into the temporary TwinTail message view');
+  assert.equal((capturedBody.messages as Array<Record<string, unknown>>)[0]?.name, '__yuedu_twintail_system_bridge__', 'Anthropic bridge marks the temporary system message');
+  assert.equal(anthropicSystemBridgeBody?.system, '[COMPANION ILLUSTRATION METADATA MODE v1] [TwinTail transformed]', 'TwinTail system transformations are restored to Anthropic system');
+  assert.ok(!(anthropicSystemBridgeBody?.messages as Array<Record<string, unknown>>).some((message) => message.name === '__yuedu_twintail_system_bridge__'), 'temporary Anthropic system message is removed before provider delivery');
 
   const responsesRestoredBody = prepareTwinTailClientBody({
     protocol: 'responses',
