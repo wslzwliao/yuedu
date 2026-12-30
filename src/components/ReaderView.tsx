@@ -888,7 +888,6 @@ export function ReaderView({
     }
 
     void persistChapterIllustrationMemory(targetChapter, payloads);
-    void persistChapterIllustrationMemory(chapter, payloads);
     const useAi = Boolean(readerSettings.autoGenUseAiPrompt);
     const focusWish = readerSettings.autoGenCustomFocus.trim() || undefined;
     for (const payload of payloads) {
@@ -914,8 +913,8 @@ export function ReaderView({
     readerSettings.autoGenMaxSearchChars,
     readerSettings.autoGenSelectionMode,
     readerSettings.chapterMemoryEnabled,
-
     chapterMemoryLoadedKey,
+    persistChapterIllustrationMemory,
     chapterMemories,
     readerSettings.autoGenCustomFocus,
     readerSettings.autoGenUseAiPrompt,
@@ -988,6 +987,7 @@ export function ReaderView({
       showAutoToast('本章未检测到符合条件的女性人物画面，已跳过');
       return;
     }
+    void persistChapterIllustrationMemory(chapter, payloads);
     const useAi = Boolean(readerSettings.autoGenUseAiPrompt);
     const focusWish = readerSettings.autoGenCustomFocus.trim() || undefined;
     for (const payload of payloads) {
@@ -1014,8 +1014,8 @@ export function ReaderView({
     readerSettings.autoGenMaxSearchChars,
     readerSettings.autoGenSelectionMode,
     readerSettings.chapterMemoryEnabled,
-
     chapterMemoryLoadedKey,
+    persistChapterIllustrationMemory,
     chapterMemories,
     readerSettings.autoGenCustomFocus,
     readerSettings.autoGenUseAiPrompt,
