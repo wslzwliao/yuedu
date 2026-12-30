@@ -66,6 +66,42 @@ function safeTextPart(value: unknown): string {
   if (typeof item.content === 'string') return item.content;
   return '';
 }
+/** Keep provider-native tool-call metadata that is required when a tool turn is replayed. */
+export function sanitizeProviderToolCalls(input: unknown): unknown[] {
+  if (!Array.isArray(input)) return [];
+  return input.slice(0, 32).flatMap((rawCall) => {
+    if (!rawCall || typeof rawCall !== 'object') return [];
+    const call = rawCall as Record<string, unknown>;
+    const fn = call.function as Record<string, unknown> | undefined;
+    if (typeof call.id !== 'string' || !fn || typeof fn.name !== 'string' || typeof fn.arguments !== 'string') return [];
+    const safe: Record<string, unknown> = {
+      id: call.id.slice(0, 128),
+      type: 'function',
+      function: { name: fn.name.slice(0, 128), arguments: fn.arguments.slice(0, 200000) },
+    };
+    for (const key of ['thoughtSignature', 'thought_signature', 'signature']) {
+      if (typeof call[key] === 'string') safe[key] = (call[key] as string).slice(0, 8192);
+    }
+    if (call.extra_content && typeof call.extra_content === 'object') {
+      const extra = call.extra_content as Record<string, unknown>;
+      const google = extra.google && typeof extra.google === 'object' ? extra.google as Record<string, unknown> : undefined;
+      if (google && typeof google.thought_signature === 'string') {
+        safe.extra_content = { google: { thought_signature: google.thought_signature.slice(0, 8192) } };
+      }
+    }
+    if (call.cache_control && typeof call.cache_control === 'object') {
+      const cache = call.cache_control as Record<string, unknown>;
+      if (typeof cache.type === 'string') {
+        safe.cache_control = { type: cache.type.slice(0, 32) };
+      }
+    }
+    if (call.provider === 'gemini' || call.provider === 'anthropic' || call.provider === 'responses') {
+      safe.provider = call.provider;
+    }
+    return [safe];
+  });
+}
+
 export function normalizeReaderMessages(input: unknown): PipelineMessage[] {
   if (!Array.isArray(input)) return [];
   const allowed = new Set(['system','developer','user','assistant','tool','function']);
