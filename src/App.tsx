@@ -260,7 +260,7 @@ export default function App() {
 
   // Persistent character card updater shared by background manual & auto-illustration flows
   const handleApplyCharacterUpdates = useCallback(
-    (bookId: string, drafts: ExtractedCharacterDraft[], lockedCharacterIds: string[] = []): string[] => {
+    (bookId: string, drafts: ExtractedCharacterDraft[], lockedCharacterIds: string[] = [], requestId = ''): string[] => {
       const current = charactersRef.current;
       const locked = new Set(lockedCharacterIds);
       const safeDrafts = drafts.filter((draft) => {
@@ -279,6 +279,7 @@ export default function App() {
       console.info('[yuedu:character-sync]', {
         stage: 'merge',
         bookId,
+        requestId,
         candidateCount: drafts.length,
         acceptedCount: safeDrafts.length,
         blockedByLockCount: drafts.length - safeDrafts.length,
@@ -295,6 +296,7 @@ export default function App() {
             console.info('[yuedu:character-sync]', {
               stage: 'persist',
               bookId,
+              requestId,
               added: merged.added,
               updated: merged.updated,
               result: 'saved',
@@ -304,6 +306,7 @@ export default function App() {
             console.error('[yuedu:character-sync]', {
               stage: 'persist',
               bookId,
+              requestId,
               added: merged.added,
               updated: merged.updated,
               result: 'failed',
@@ -314,6 +317,7 @@ export default function App() {
         console.info('[yuedu:character-sync]', {
           stage: 'persist',
           bookId,
+          requestId,
           result: 'not-needed',
         });
       }
