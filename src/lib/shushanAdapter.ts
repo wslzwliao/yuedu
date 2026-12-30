@@ -156,7 +156,12 @@ export function parseShushanNpcMemoEntries(raw:string):Array<{name:string;aliase
   const unwrapped=text.match(/<xxs_npc_memo\b[^>]*>([\s\S]*?)<\/xxs_npc_memo\s*>/i)?.[1]||text;
   try{const parsed=JSON.parse(unwrapped);if(Array.isArray(parsed))parsed.forEach(parseObject);else parseObject(parsed);if(out.length)return out;}catch{}
   const keys:Record<string,string>={姓名:'name',名称:'name',名字:'name',称呼:'name',角色名:'name',人物名:'name',name:'name',别名:'aliases',昵称:'aliases',简称:'aliases',外号:'aliases',又称:'aliases',aliases:'aliases',性别:'gender',gender:'gender',sex:'gender',体态要点:'stature',体型要点:'stature',体态:'stature',体型:'stature',外貌:'stature',身形:'stature',身高:'stature',stature:'stature',body:'stature',appearance:'stature',履历要点:'experience',阅历要点:'experience',履历:'experience',阅历:'experience',背景:'experience',身份:'experience',生活圈:'experience',experience:'experience',阵营与性格:'persona',性格特质:'persona',性格底色:'persona',性格:'persona',阵营:'persona',人设:'persona',persona:'persona',personality:'persona',mind:'mindNote',mindnote:'mindNote',mind_note:'mindNote',心智补充:'mindNote',心智特征:'mindNote',心智表现:'mindNote',心智要点:'mindNote',心智:'mindNote'};
-  for(const line of unwrapped.split(/\r?\n/)){const item:{name:string;aliases:string[];gender:string;stature:string;experience:string;persona:string;mindNote:string}={name:'',aliases:[],gender:'',stature:'',experience:'',persona:'',mindNote:''};for(const part of line.split(/[|｜;；,，]/)){const m=part.match(/^\s*([^=:：]+)\s*[=:：]\s*(.*?)\s*$/);if(!m)continue;const key=keys[m[1].trim().toLowerCase()]||keys[m[1].trim()];if(!key)continue;if(key==='aliases')item.aliases=m[2].split(/[、/]/).map(x=>x.trim()).filter(Boolean);else (item as unknown as Record<string,unknown>)[key]=m[2];}if(item.name)out.push(item);}
+  for(const chunk of unwrapped.split(/\r?\n\s*\r?\n/)){
+    const item:{name:string;aliases:string[];gender:string;stature:string;experience:string;persona:string;mindNote:string}={name:'',aliases:[],gender:'',stature:'',experience:'',persona:'',mindNote:''};
+    const parts=chunk.split(/[|｜;；,，\r\n]+/);
+    for(const part of parts){const m=part.match(/^\s*([^=:：]+)\s*[=:：]\s*(.*?)\s*$/);if(!m)continue;const key=keys[m[1].trim().toLowerCase()]||keys[m[1].trim()];if(!key)continue;if(key==='aliases')item.aliases=m[2].split(/[、/]/).map(x=>x.trim()).filter(Boolean);else (item as unknown as Record<string,unknown>)[key]=m[2];}
+    if(item.name)out.push(item);
+  }
   if (!out.length) {
     for (const line of unwrapped.split(/\r?\n/)) {
       const parts=line.split(/[|｜]/).map(part=>part.trim());
