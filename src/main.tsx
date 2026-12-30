@@ -3,7 +3,7 @@ import App from './App.tsx';
 import {ErrorBoundary} from './components/ErrorBoundary.tsx';
 import './index.css';
 import { installTwinTailEmbeddedHost } from './lib/twintailEmbeddedHost';
-import { getCurrentTwinTailChatMessages } from './lib/twintailClientRequest';
+import { getCurrentTwinTailChatMessages, getCurrentTwinTailContext } from './lib/twintailClientRequest';
 import { formatPluginEventPayload, recordPluginLog } from './lib/pluginLogs';
 
 const TWIN_TAIL_SCRIPT_ID = 'yuedu-twintail-v5631-runtime';
@@ -31,6 +31,7 @@ async function loadTwinTailRuntime(): Promise<void> {
         removeItem: (key) => window.localStorage.removeItem(`yuedu:twintail:${key}`),
       },
       getChatMessages: getCurrentTwinTailChatMessages,
+      getContext: getCurrentTwinTailContext,
       onDiagnostic: (event) => {
         console.info('[yuedu][TwinTail diagnostic]', event);
         const rawOutcome = typeof event.outcome === 'string' ? event.outcome : 'diagnostic';
