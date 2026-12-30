@@ -19,6 +19,11 @@ import { recordPluginLog } from './pluginLogs';
 registerReaderRequestHook(twinTailIllustrationRequestHook);
 
 let currentChatMessages: Record<string, unknown>[] = [];
+let currentBookSessionId = '';
+
+export function getCurrentTwinTailContext(): Record<string, unknown> | null {
+  return currentBookSessionId ? { chatId: currentBookSessionId } : null;
+}
 
 export function getCurrentTwinTailChatMessages(): Record<string, unknown>[] {
   return currentChatMessages;
@@ -123,6 +128,7 @@ export function prepareTwinTailClientBody(
       ? { tools: [buildTwinTailStoryboardTool()], toolChoice: 'auto' }
       : {}),
   });
+  currentBookSessionId = input.bookId ? `yuedu-book:${input.bookId}` : '';
   const host = typeof window !== 'undefined' ? window.__TWINTAIL_EMBEDDED_HOST__ : undefined;
   const requestId = input.requestId || `tt-${Date.now().toString(36)}`;
   const diagnostic = (outcome: string, reason?: string, extra?: Record<string, unknown>) => {
