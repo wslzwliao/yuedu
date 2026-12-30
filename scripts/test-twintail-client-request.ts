@@ -560,6 +560,8 @@ try {
     apiKey: 'test-key',
     model: 'passthrough-clean-fixture',
     messages: openAiGeminiTagMessages,
+    temperature: 0.4,
+    maxTokens: 800,
   });
   assert.equal(passthroughClean.body?.fixtureCleaned, true, 'passthrough-clean body is forwarded to the provider');
   assert.equal(diagnostics.at(-1)?.outcome, 'passthrough-clean', 'passthrough-clean is diagnosed distinctly');
@@ -572,6 +574,8 @@ try {
       apiKey: 'test-key',
       model: `\u0024{bypassKind}-fixture`,
       messages: openAiGeminiTagMessages,
+      temperature: 0.4,
+      maxTokens: 800,
     });
     assert.equal(bypassed.body, undefined, `\u0024{bypassKind} does not forward a TwinTail-mutated body`);
     assert.equal(diagnostics.at(-1)?.outcome, bypassKind, `\u0024{bypassKind} remains a true bypass`);
