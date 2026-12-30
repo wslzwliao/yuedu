@@ -347,6 +347,7 @@ try {
     twinTailToolTransport: true,
   }).body;
   assert.ok(Array.isArray(capturedBody.messages), 'Responses request exposes a temporary messages view to TwinTail');
+  assert.equal(capturedBody.input, undefined, 'original Responses input is not duplicated during TwinTail token estimation');
   assert.equal(responsesBridgeBody?.messages, undefined, 'temporary TwinTail messages are removed from the outgoing Responses body');
   const bridgedResponsesInput = responsesBridgeBody?.input as Array<Record<string, unknown>>;
   assert.ok(Array.isArray(bridgedResponsesInput), 'transformed messages are serialized back to Responses input');
