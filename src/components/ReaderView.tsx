@@ -804,7 +804,7 @@ export function ReaderView({
     window.setTimeout(() => manualChapterGenLockRef.current.delete(targetChapter.id), 700);
     const payloads = generateAutoChapterPayloadsWithMemory({
       mode: readerSettings.autoGenSelectionMode || 'visual',
-      memory: chapterMemories.find((item) => item.chapterId === targetChapter.id),
+      memory: readerSettings.chapterMemoryEnabled ? chapterMemories.find((item) => item.chapterId === targetChapter.id) : undefined,
       book,
       chapter: targetChapter,
       count: clampNumber(Math.round(readerSettings.autoGenChapterCount || 1), 1, 6),
@@ -851,6 +851,7 @@ export function ReaderView({
     readerSettings.autoGenChapterCount,
     readerSettings.autoGenMaxSearchChars,
     readerSettings.autoGenSelectionMode,
+    readerSettings.chapterMemoryEnabled,
     chapterMemories,
     readerSettings.autoGenCustomFocus,
     readerSettings.autoGenUseAiPrompt,
@@ -903,7 +904,7 @@ export function ReaderView({
     autoTriggeredKeysRef.current.add(chKey);
     const payloads = generateAutoChapterPayloadsWithMemory({
       mode: readerSettings.autoGenSelectionMode || 'visual',
-      memory: chapterMemories.find((item) => item.chapterId === chapter.id),
+      memory: readerSettings.chapterMemoryEnabled ? chapterMemories.find((item) => item.chapterId === chapter.id) : undefined,
       book,
       chapter,
       count: targetCount,
@@ -1349,7 +1350,7 @@ export function ReaderView({
     const recentTexts = recentAutoTextsRef.current.get(finalChapter.id) || [];
     const payload = generateAutoParagraphPayloadWithMemory({
       mode: readerSettings.autoGenSelectionMode || 'visual',
-      memory: chapterMemories.find((item) => item.chapterId === finalChapter.id),
+      memory: readerSettings.chapterMemoryEnabled ? chapterMemories.find((item) => item.chapterId === finalChapter.id) : undefined,
       book,
       chapter: finalChapter,
       paragraphIndex: finalAnchor,
