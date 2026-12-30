@@ -39,6 +39,8 @@ import {
 import { buildDirectRawPrompt } from '../lib/directRawPrompt';
 import { hasChineseChars, translatePromptText, translateRawTextForPrompt } from '../lib/translator';
 import { createRunRecord, finishRunRecord, loadRunHistory, saveRunHistory } from '../lib/runHistory';
+import { fetchAiWithRotation } from '../lib/aiEndpointRouter';
+import { prepareTwinTailClientBody, processTwinTailResponse } from '../lib/twintailClientRequest';
 
 export interface ParagraphTarget {
   book: Book;
@@ -503,28 +505,55 @@ export function PromptActionSheet({
       let lastErr = '';
       for (let attempt = 0; attempt < 2; attempt += 1) {
           attemptsUsed = attempt + 1;
-          const res = await fetch('/api/proxy/openai', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              baseUrl: openaiConfig.baseUrl,
-              protocol: openaiConfig.protocol || 'openai',
-              apiKey: openaiConfig.apiKey,
-              model: openaiConfig.model,
-              messages: compiledMessages,
-              temperature: openaiConfig.temperature,
-              maxTokens: Math.max(openaiConfig.maxTokens || 1600, 1800 + attempt * 600),
-              reasoningEffort: openaiConfig.reasoningEffort || '',
-              jsonMode: Boolean(openaiConfig.jsonMode),
-            }),
-          });
+          let twinTailRequestId = '';
+          const { response: res } = await fetchAiWithRotation(
+            openaiConfig,
+            (endpoint) => {
+              const requestTokens = Math.max(openaiConfig.maxTokens || 1600, 1800 + attempt * 600);
+              const prepared = prepareTwinTailClientBody({
+                protocol: endpoint.protocol,
+                baseUrl: endpoint.baseUrl,
+                apiKey: endpoint.apiKey,
+                model: endpoint.model,
+                messages: compiledMessages as unknown as Record<string, unknown>[],
+                temperature: openaiConfig.temperature,
+                maxTokens: requestTokens,
+                reasoningEffort: openaiConfig.reasoningEffort || '',
+                jsonMode: Boolean(openaiConfig.jsonMode),
+                bookId: target?.book.id,
+                bookTitle: target?.book.title,
+                chapterId: target?.chapter.id,
+                chapterIndex: target?.chapter.index,
+                presetId: activePreset?.id,
+                caller: '手动选区',
+              });
+              twinTailRequestId = prepared.requestId;
+              return {
+                baseUrl: endpoint.baseUrl,
+                protocol: endpoint.protocol,
+                apiKey: endpoint.apiKey,
+                model: endpoint.model,
+                messages: compiledMessages,
+                temperature: openaiConfig.temperature,
+                maxTokens: requestTokens,
+                reasoningEffort: openaiConfig.reasoningEffort || '',
+                jsonMode: Boolean(openaiConfig.jsonMode),
+                twinTailPreparedBody: prepared.body,
+                twinTailRequestId: prepared.requestId,
+              };
+            },
+            '手动选区'
+          );
           const data = (await res.json()) as { content?: string; error?: string };
           if (!res.ok) {
             lastErr = data.error || `提炼失败 (${res.status})`;
             if (attempt === 0 && (res.status >= 500 || lastErr.includes('空'))) continue;
             throw new Error(lastErr);
           }
-          rawOutput = data.content || '';
+          const providerContent = data.content || '';
+          rawOutput = twinTailRequestId
+            ? processTwinTailResponse(twinTailRequestId, providerContent)
+            : providerContent;
           parsed = parseLlmPromptOutput(rawOutput, stripTags, promptMode === 'natural');
           if (parsed.rejectedReason) {
             throw new Error(parsed.rejectedReason);
