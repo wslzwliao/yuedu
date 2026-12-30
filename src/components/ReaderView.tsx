@@ -3478,7 +3478,7 @@ export function ReaderView({
                   </div>
                   <input
                     type="checkbox"
-                    checked={readerSettings.chapterMemoryEnabled !== false}
+                    checked={readerSettings.chapterMemoryEnabled === true}
                     onChange={(e) => onUpdateReaderSettings({ chapterMemoryEnabled: e.target.checked })}
                     className="w-5 h-5 shrink-0 accent-[var(--accent)]"
                   />
