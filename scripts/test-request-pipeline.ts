@@ -42,8 +42,7 @@ assert.deepEqual(responseInput.slice(2).map(item => item.call_id), ['gem-call-1'
 assert.deepEqual(responseInput.slice(2).map(item => item.type), ['function_call_output', 'function_call_output']);
 
 const anthropicRoundTrip = anthropicMessagesFromPipeline(multiToolMessages);
-assert.deepEqual((anthropicRoundTrip[1].content as any[]).map(item => item.tool_use_id), ['gem-call-1'], 'Anthropic tool result retains the originating call ID');
-assert.deepEqual((anthropicRoundTrip[2].content as any[]).map(item => item.tool_use_id), ['gem-call-2']);
+assert.deepEqual((anthropicRoundTrip[1].content as any[]).map(item => item.tool_use_id), ['gem-call-1', 'gem-call-2'], 'Anthropic groups multiple tool results and preserves each originating call ID');
 
 const anthropic = extractProviderResponse({
   stop_reason: 'tool_use',
