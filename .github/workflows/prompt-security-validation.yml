@@ -33,6 +33,9 @@ jobs:
       - name: Chapter memory AI tests
         run: npm run test:chapter-memory-ai
 
+      - name: Automatic selection tests
+        run: npm run test:auto-selection
+
       - name: Audit core and integration tests
         run: npm run test:audit-core
 
