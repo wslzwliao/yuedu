@@ -604,10 +604,8 @@ export function ConfigView(props: ConfigViewProps) {
         );
         const data = (await res.json()) as { content?: string; error?: string };
         if (!res.ok) throw new Error(data.error || `提取失败 (${res.status})`);
-        drafts = parseExtractedCharacters(filtered.restoreText(data.content || ''), existingForBook);
+        drafts = parseExtractedCharacters(data.content || '', existingForBook);
         if (extractionRunId) saveRunHistory(finishRunRecord(loadRunHistory(), extractionRunId, { status: 'success', outputPreview: JSON.stringify(drafts).slice(0, 3000), attempts: 1 }));
-      } finally {
-        filtered.dispose();
       }
       if (drafts.length === 0) {
         setExtractError('未在所选章节中发现新的重要角色外观更新');
