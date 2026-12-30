@@ -4,6 +4,7 @@ import {
   appendChapterIllustrationMemory,
   createEmptyChapterMemory,
   normalizeChapterMemory,
+  removeChapterIllustrationMemory,
 } from '../src/lib/chapterMemory';
 
 const chapter: Chapter = {
@@ -36,6 +37,12 @@ assert.equal(second.status, 'ready');
 assert.equal(second.summary, '本章摘要');
 assert.equal(second.visualMoments.length, 1);
 assert.equal(second.illustrationHistory.length, 2);
+
+const afterDelete = removeChapterIllustrationMemory(second, ['ill-1']);
+assert.deepEqual(afterDelete.illustrationHistory.map((item) => item.illustrationId), ['ill-2']);
+assert.equal(afterDelete.summary, second.summary, 'deleting a gallery image must preserve narrative memory');
+const deleteUnknown = removeChapterIllustrationMemory(afterDelete, ['not-present']);
+assert.equal(deleteUnknown, afterDelete, 'deleting an unknown image must be a no-op');
 
 // Re-recording the same illustration is idempotent.
 const duplicate = appendChapterIllustrationMemory(second, chapter, {
