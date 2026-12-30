@@ -733,13 +733,13 @@ export function ReaderView({
     const resolved = resolveAutoConfig();
     if (!resolved) return;
     if ('error' in resolved) {
-      showAutoToast(resolved.error, true);
+      showAutoToast(resolved.error || '自动生图配置不完整', true);
       return;
     }
 
     const excludedIndices = new Set<number>();
-    for (const ill of bookImagesByChapter.get(targetChapter.id) || []) {
-      excludedIndices.add(ill.paragraphIndex);
+    for (const [paragraphIndex] of bookImagesByChapter.get(targetChapter.id) || []) {
+      excludedIndices.add(paragraphIndex);
     }
     for (const task of queueTasks) {
       if (
