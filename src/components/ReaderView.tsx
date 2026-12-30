@@ -141,7 +141,7 @@ interface SelectionUnit {
 
 function isInteractiveTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
-  return Boolean(target.closest('button, a, input, select, textarea, [data-no-reader-tap]'));
+  return Boolean(target.closest('button:not([data-reader-swipe-image]), a, input, select, textarea, [data-no-reader-tap]'));
 }
 
 function measureColumnPageCount(colEl: HTMLElement, stride: number): number {
@@ -2514,6 +2514,7 @@ export function ReaderView({
                                 onOpenLightbox(ill);
                               }}
                               className="w-full flex items-center justify-center"
+                              data-reader-swipe-image
                             >
                               <img
                                 src={ill.imageDataUrl}
