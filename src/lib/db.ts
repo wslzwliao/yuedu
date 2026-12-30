@@ -865,6 +865,18 @@ export async function deleteIllustrations(ids: string[]): Promise<void> {
   await tx.done;
 }
 
+const SHUSHAN_MEMORY_KEY = 'shushanMemory:v1';
+
+export async function loadShushanMemory() {
+  const value = await loadKV(SHUSHAN_MEMORY_KEY);
+  const { normalizeShushanMemory } = await import('./shushanAdapter');
+  return normalizeShushanMemory(value);
+}
+
+export async function saveShushanMemory(value: unknown): Promise<void> {
+  await saveKV(SHUSHAN_MEMORY_KEY, value);
+}
+
 const CHARACTER_MEMORY_KEY = 'characterMemory:v1';
 
 export async function loadCharacterMemory(): Promise<CharacterMemoryStore> {
