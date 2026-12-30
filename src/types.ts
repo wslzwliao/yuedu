@@ -1,5 +1,5 @@
 export type AppTab = 'shelf' | 'gallery' | 'logs' | 'config';
-export type ConfigSection = 'endpoints' | 'presets' | 'schemes' | 'characters' | 'rules' | 'cleaning' | 'visual-lexicon' | 'audit' | 'local-ai' | 'twintail' | 'system';
+export type ConfigSection = 'endpoints' | 'presets' | 'schemes' | 'characters' | 'visual-lexicon' | 'translation' | 'twintail' | 'system';
 export type ReaderTheme =
   | 'paper'
   | 'parchment'
@@ -258,19 +258,6 @@ export interface CharacterCard {
   appearanceDescriptionZh?: string;
   bookId?: string; // undefined = global
   note?: string;
-}
-
-export interface ReplaceRule {
-  id: string;
-  name: string;
-  pattern: string;
-  replacement: string;
-  isRegex: boolean;
-  enabled: boolean;
-  bookId?: string; // undefined = global
-  applyToPrompt: boolean; // apply to novel text sent to AI (promptInput)
-  applyToReader?: boolean; // undefined treated as true for backward compatibility
-  applyToOutput?: boolean; // apply to AI-extracted prompt output before image generation
 }
 
 export interface ReaderSettings {
