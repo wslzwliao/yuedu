@@ -58,6 +58,12 @@ interface InkReaderDB extends DBSchema {
 
 let dbPromise: Promise<IDBPDatabase<InkReaderDB>> | null = null;
 
+function reportHydrationStage(stage: string): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('yuedu:hydration-stage', { detail: stage }));
+  }
+}
+
 function getDb() {
   if (!dbPromise) {
     dbPromise = openDB<InkReaderDB>('inkframe-reader-v1', 3, {
@@ -188,9 +194,12 @@ export async function hydrateDatabase(): Promise<HydratedState> {
   const openaiBackup = readOpenAiBackup();
   const endpointsBackup = readEndpointsBackup();
 
+  reportHydrationStage('正在打开本地数据库…');
   const db = await getDb();
+  reportHydrationStage('数据库已打开，正在检查数据迁移…');
   const retiredCleanupDone = await db.get('kv', 'retiredHiddenModulesCleanupV1');
   if (!retiredCleanupDone) {
+    reportHydrationStage('正在执行兼容性数据迁移…');
     const tx = db.transaction('kv', 'readwrite');
     await Promise.all([tx.store.delete('replaceRules'), tx.store.delete('localAiSettings'), tx.store.delete('customLocalModels')]);
     const savedTranslator = await tx.store.get('translatorSettings');
@@ -201,9 +210,11 @@ export async function hydrateDatabase(): Promise<HydratedState> {
     await tx.done;
     try { window.localStorage?.removeItem('yuedu:audit-filter:v1'); window.localStorage?.removeItem('inkframe_text_cleaning_v1'); } catch { /* Ignore unavailable browser storage. */ }
   }
+  reportHydrationStage('正在检查书库初始化状态…');
   const initialized = await db.get('kv', 'initialized');
 
   if (!initialized) {
+    reportHydrationStage('首次初始化书库数据…');
     const initialEndpoints = endpointsBackup || DEFAULT_ENDPOINTS;
     const initialOpenAi: OpenAiConfig = {
       ...DEFAULT_OPENAI_CONFIG,
@@ -229,6 +240,7 @@ export async function hydrateDatabase(): Promise<HydratedState> {
     await tx.done;
   }
 
+  reportHydrationStage('正在读取书籍、图片和配置…');
   const [
     books,
     illustrations,
@@ -255,6 +267,7 @@ export async function hydrateDatabase(): Promise<HydratedState> {
     db.get('kv', 'activeEndpointId'),
   ]);
 
+  reportHydrationStage('正在整理书库数据和恢复配置…');
   const sortedBooks = [...books].sort((a, b) => b.lastReadAt - a.lastReadAt);
   const sortedIllustrations = [...illustrations].sort((a, b) => b.createdAt - a.createdAt);
   let resolvedActivePresetId = typeof activePresetId === 'string' ? activePresetId : DEFAULT_PRESETS[0].id;
@@ -404,6 +417,7 @@ export async function hydrateDatabase(): Promise<HydratedState> {
     await db.put('kv', true, 'builtInPresetsV4Seeded');
   }
 
+  reportHydrationStage('正在检查内置预设兼容性…');
   // Consolidate built-in illustration presets: retain only the independent and TwinTail presets.
   // Imported/custom presets are preserved; removed built-in IDs are migrated to the independent preset.
   const presetsV6Seeded = await db.get('kv', 'builtInPresetsV6Seeded');
@@ -457,6 +471,7 @@ export async function hydrateDatabase(): Promise<HydratedState> {
     await db.put('kv', true, 'builtInPresetsV5Seeded');
   }
 
+  reportHydrationStage('书库数据读取完成，正在显示书架…');
   return {
     books: sortedBooks,
     illustrations: sortedIllustrations,
