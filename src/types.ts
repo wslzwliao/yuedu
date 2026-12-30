@@ -295,6 +295,8 @@ export interface ReaderSettings {
   bgImageOpacity?: number;
   bgImageTextTone?: 'auto' | 'dark' | 'light';
   manualGenPreference?: string;
+  inlineIllustrationWidth?: number;
+  inlineIllustrationMaxHeight?: number;
   imageRoutingMode?: ImageRoutingMode;
   /** TwinTail v5.6.31 Shushan controls; defaults mirror the original plugin. */
   shushanSpecEnabled?: boolean;
