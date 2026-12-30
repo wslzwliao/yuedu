@@ -2330,17 +2330,6 @@ export function ConfigView(props: ConfigViewProps) {
                         className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular" />
                     </label>
                   </div>
-                  <label className="block">
-                    <span className="text-xs text-[var(--text-muted)] block mb-1">成人剧情备用标签（手动使用）</span>
-                    <textarea
-                      value={scheme.adultPromptTags || ''}
-                      onChange={(e) => updateScheme({ adultPromptTags: e.target.value })}
-                      rows={3}
-                      placeholder="仅在明确成年角色的成人剧情中手动复制使用；不会自动加入普通生图提示词"
-                      className="w-full px-3 py-2 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular"
-                    />
-                    <span className="text-[11px] text-[var(--text-muted)]">独立保存，不会自动注入图片提示词；使用时请只用于明确成年角色。</span>
-                  </label>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <label className="block">
                       <span className="text-xs text-[var(--text-muted)] block mb-1">自定义宽度（auto 画幅）</span>
