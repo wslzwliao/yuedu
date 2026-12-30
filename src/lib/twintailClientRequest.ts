@@ -204,7 +204,7 @@ export function prepareTwinTailClientBody(
     const anthropicSystemBridgeName = '__yuedu_twintail_system_bridge__';
     const twinTailRequestBody = input.protocol === 'responses'
       ? (() => {
-          const body = { ...provider.body, messages: requestMessages };
+          const body: Record<string, unknown> = { ...provider.body, messages: requestMessages };
           // The temporary messages view is authoritative during TwinTail
           // processing; keeping the original input would double-count tokens.
           delete body.input;
@@ -219,7 +219,7 @@ export function prepareTwinTailClientBody(
           }
         : nativeAnthropicTagBridge
           ? (() => {
-              const body = { ...provider.body, messages: [...requestMessages] };
+              const body: Record<string, unknown> = { ...provider.body, messages: [...requestMessages] };
               const system = typeof body.system === 'string' ? body.system : '';
               delete body.system;
               body.messages.unshift({
