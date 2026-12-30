@@ -990,3 +990,11 @@ CI 证据：
 ### CI 状态
 - classifier exact-signature fixtures 修复后，run `52680735266`（commit `975194d37ca0f6ec319c2d64b3096bd82074fed2`）通过。
 - model-family gate 与诊断字段的后续提交已推送；run `52680930828`（commit `6e1333487dec97e94d80f50d5efc47488625365e`）已 success。随后新增 Tag-only compatibility hook 隔离测试，commit `f37af3a309f7626d6129d1e2fa98e41f21d0ab09`，等待其 CI 结果。
+
+
+## 22. 嵌入运行时默认设置与 yuedu 存储（2026-12-30）
+
+- yuedu 在 `src/main.tsx` 安装 TwinTail host 时，将原版 storage key 映射到浏览器 localStorage 的 `yuedu:twintail:<key>` 命名空间；原版 `loadSettings()` 会读取该命名空间中的已有设置，若没有则按 v5.6.31 factory defaults 初始化并规范化。
+- 当前没有移植 TwinTail 设置 UI，因此新安装 yuedu 的 TwinTail 运行时使用原版默认配置；不能声称用户可在 yuedu 界面调整 TwinTail 插件页的全部选项。
+- 原版默认中与当前绘画请求链相关的非 UI 事实：`externalPluginEnabled=true`、`externalPluginPolicyMode=custom`、`pluginInputMode=b64`、`pluginToolTransport=on`、`pluginToolInputTransport=on`、`pluginToolForceCall=off`、`pluginNativeThinkingMode=forbid`。实际请求仍以 runtime summary 的 effective policy 字段为准，因为已有持久化配置可能覆盖 factory defaults。
+- yuedu 的 `twinTailToolTransportEnabled` 是额外的分镜 carrier 开关，和 TwinTail 的 `pluginToolTransport` 是两个不同层次：前者决定 yuedu 是否预先提供 `submit_story_output`，后者决定原版 TwinTail 是否执行其插件工具传输策略。两者不能混为一个开关。
