@@ -90,8 +90,8 @@ interface ConfigViewProps {
   activePresetId: string;
   activeSchemeId: string;
   activeEndpointId: string;
-  schemePreviewImage: Illustration | null;
-  schemePreviewTaskId: string | null;
+  schemePreviewImages[scheme.id]s: Record<string, Illustration>;
+  schemePreviewTaskIds[scheme.id]s: Record<string, string>;
   onPreviewScheme: (scheme: ImageScheme, previewText: string) => void;
   onSetEndpoints: (next: ImageEndpoint[]) => void;
   onSetReaderSettings: (patch: Partial<ReaderSettings>) => void;
@@ -258,8 +258,8 @@ export function ConfigView(props: ConfigViewProps) {
     activePresetId,
     activeSchemeId,
     activeEndpointId,
-    schemePreviewImage,
-    schemePreviewTaskId,
+    schemePreviewImages[scheme.id]s,
+    schemePreviewTaskIds[scheme.id]s,
     onPreviewScheme,
     onSetEndpoints,
     onSetReaderSettings,
@@ -2367,9 +2367,9 @@ export function ConfigView(props: ConfigViewProps) {
                       </div>
                       <button type="button"
                         onClick={() => onPreviewScheme(scheme, scheme.previewText?.trim() || DEFAULT_SCHEME_PREVIEW_TEXT)}
-                        disabled={queueTasks.some((task) => task.id === schemePreviewTaskId && ['preparing', 'queued', 'running'].includes(task.status))}
+                        disabled={queueTasks.some((task) => task.id === schemePreviewTaskIds[scheme.id] && ['preparing', 'queued', 'running'].includes(task.status))}
                         className="h-9 px-3 rounded-lg bg-[var(--accent)] text-white text-xs font-medium disabled:opacity-50">
-                        {queueTasks.some((task) => task.id === schemePreviewTaskId && ['preparing', 'queued', 'running'].includes(task.status)) ? '正在生成…' : '应用并生成预览图'}
+                        {queueTasks.some((task) => task.id === schemePreviewTaskIds[scheme.id] && ['preparing', 'queued', 'running'].includes(task.status)) ? '正在生成…' : '应用并生成预览图'}
                       </button>
                     </div>
                     <label className="block">
@@ -2378,14 +2378,14 @@ export function ConfigView(props: ConfigViewProps) {
                         onChange={(e) => updateScheme({ previewText: e.target.value })}
                         className="w-full p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs leading-6" />
                     </label>
-                    {schemePreviewTaskId && (() => {
-                      const task = queueTasks.find((item) => item.id === schemePreviewTaskId);
+                    {schemePreviewTaskIds[scheme.id] && (() => {
+                      const task = queueTasks.find((item) => item.id === schemePreviewTaskIds[scheme.id]);
                       return task?.error ? <p className="text-xs text-[var(--danger)]">{task.error}</p> : null;
                     })()}
-                    {schemePreviewImage && (
+                    {schemePreviewImages[scheme.id] && (
                       <div className="space-y-2">
-                        <img src={schemePreviewImage.imageDataUrl} alt="画风方案预览结果" className="w-full max-w-md rounded-lg border border-[var(--border-hairline)]" />
-                        <p className="text-[11px] text-[var(--text-muted)]">模型：{schemePreviewImage.recipe.model} · {schemePreviewImage.recipe.width}×{schemePreviewImage.recipe.height} · Seed：{schemePreviewImage.recipe.seed}</p>
+                        <img src={schemePreviewImages[scheme.id].imageDataUrl} alt="画风方案预览结果" className="w-full max-w-md rounded-lg border border-[var(--border-hairline)]" />
+                        <p className="text-[11px] text-[var(--text-muted)]">模型：{schemePreviewImages[scheme.id].recipe.model} · {schemePreviewImages[scheme.id].recipe.width}×{schemePreviewImages[scheme.id].recipe.height} · Seed：{schemePreviewImages[scheme.id].recipe.seed}</p>
                       </div>
                     )}
                   </section>
