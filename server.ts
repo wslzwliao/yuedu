@@ -2670,6 +2670,37 @@ app.post('/api/system/update/pull', async (req: Request, res: Response) => {
   }
 });
 
+function splitTextForTranslation(text: string, maxLength: number): string[] {
+  const limit = Math.max(1, Math.floor(maxLength));
+  const normalized = text.trim();
+  if (!normalized) return [];
+  const chunks: string[] = [];
+  let current = '';
+  const units = normalized.split(/(?<=[。！？!?；;\n])|(?<=，)|(?<=,)/u).filter(Boolean);
+  for (const unit of units) {
+    let remaining = unit;
+    while (remaining.length > limit) {
+      if (current) {
+        chunks.push(current);
+        current = '';
+      }
+      let cutAt = remaining.lastIndexOf(' ', limit);
+      if (cutAt < Math.floor(limit * 0.5)) cutAt = limit;
+      chunks.push(remaining.slice(0, cutAt).trim());
+      remaining = remaining.slice(cutAt).trim();
+    }
+    if (!remaining) continue;
+    if (current.length + remaining.length > limit) {
+      if (current) chunks.push(current.trim());
+      current = remaining;
+    } else {
+      current += remaining;
+    }
+  }
+  if (current.trim()) chunks.push(current.trim());
+  return chunks;
+}
+
 app.post('/api/proxy/translate', async (req: Request, res: Response) => {
   const mode = typeof req.body?.mode === 'string' ? req.body.mode.trim() : 'libretranslate';
   const endpointUrl = typeof req.body?.endpointUrl === 'string' ? req.body.endpointUrl.trim() : '';
