@@ -78,7 +78,7 @@ const cases = [
     protocol: 'responses' as const,
     baseUrl: 'https://provider.example/v1',
     endpoint: 'https://provider.example/v1/responses',
-    expectedShape: 'input',
+    expectedShape: 'messages',
   },
   {
     protocol: 'anthropic' as const,
