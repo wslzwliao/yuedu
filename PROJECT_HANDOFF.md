@@ -960,7 +960,7 @@ CI 证据：
 - `7131e9634c8a1a4a3f9e1ec948fede258e50ea4b`：原版 BaiBai tier classifier 映射。
 - `68d90f2aa41d5f916b1826a0cea75819821e8245`：增加 tier fixtures。
 - `c06f22bd02453da682432a41da7e0fb66aba0ef9`：将 fixture 纳入 main 验证 workflow。
-- 当前验证 run `52679266679` 正在执行；完成前不能宣称本轮测试通过。
+- 当前验证 run `52679266679` 已完成并 success（commit `c06f22bd02453da682432a41da7e0fb66aba0ef9`）；TypeScript、核心测试、审计集成、prompt security、audit filter、reader adapter、TwinTail client request + BaiBai tier fixtures、production build 全部通过。
 
 ### 当前阶段结论
 本轮只建立了明确的任务分类和回归保护，没有改变已验证的 Tag 请求处理/工具传输行为；Char / Workflow 目前只是分类能力，尚未新增独立产品调用入口或真实联调。下一步先等待 CI 结果，再根据失败修正；CI 通过后继续核对 Tag 的策略参数和请求上下文映射。
