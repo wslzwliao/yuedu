@@ -241,9 +241,10 @@ export function buildProviderRequest(input:ProviderRequestInput):ProviderRequest
         if (typeof fn?.name === 'string') {
           let args: unknown = {};
           try { args = typeof fn.arguments === 'string' ? JSON.parse(fn.arguments) : {}; } catch { args = {}; }
-          const functionCall: Record<string,unknown> = {name:fn.name,args};
-          if (typeof call.thoughtSignature === 'string') functionCall.thoughtSignature = call.thoughtSignature;
-          parts.push({functionCall,...(typeof call.thoughtSignature === 'string' ? {thoughtSignature:call.thoughtSignature} : {})});
+          parts.push({
+            functionCall:{name:fn.name,args},
+            ...(typeof call.thoughtSignature === 'string' ? {thoughtSignature:call.thoughtSignature} : {}),
+          });
         }
       }
     }
