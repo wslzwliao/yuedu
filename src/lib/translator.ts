@@ -3,13 +3,17 @@ import { fetchAiWithRotation } from './aiEndpointRouter';
 import { loadKV } from './db';
 import { extractTagHintsFromText } from './visualSceneLexicon';
 
-export type TranslatorBackend = 'auto' | 'free-web' | 'offline-dict' | 'libretranslate' | 'cloud';
+export type TranslatorBackend = 'auto' | 'free-web' | 'offline-dict' | 'libretranslate' | 'cloud' | 'custom';
 
 export interface TranslatorSettings {
   backend: TranslatorBackend;
   autoTranslate: boolean;
   libreTranslateUrl: string;
   libreTranslateApiKey: string;
+  customBaseUrl: string;
+  customApiKey: string;
+  customModel: string;
+  customProtocol: NonNullable<OpenAiConfig['protocol']>;
 }
 
 export const TRANSLATOR_SETTINGS_KV_KEY = 'translatorSettings';
@@ -19,6 +23,10 @@ export const DEFAULT_TRANSLATOR_SETTINGS: TranslatorSettings = {
   autoTranslate: true,
   libreTranslateUrl: 'http://127.0.0.1:5000/translate',
   libreTranslateApiKey: '',
+  customBaseUrl: '',
+  customApiKey: '',
+  customModel: '',
+  customProtocol: 'openai',
 };
 
 const OFFLINE_ZH_EN_PAIRS: Array<[string, string]> = [
@@ -335,7 +343,7 @@ async function callOpenAiCompatibleTranslate(
 
 export async function loadTranslatorSettings(): Promise<TranslatorSettings> {
   const saved = await loadKV<Partial<TranslatorSettings>>(TRANSLATOR_SETTINGS_KV_KEY);
-  const allowed = new Set<TranslatorBackend>(['auto', 'free-web', 'offline-dict', 'libretranslate', 'cloud']);
+  const allowed = new Set<TranslatorBackend>(['auto', 'free-web', 'offline-dict', 'libretranslate', 'cloud', 'custom']);
   const backend = allowed.has(saved?.backend as TranslatorBackend) ? saved!.backend as TranslatorBackend : DEFAULT_TRANSLATOR_SETTINGS.backend;
   return { ...DEFAULT_TRANSLATOR_SETTINGS, ...(saved || {}), backend, autoTranslate: saved?.autoTranslate !== false };
 }
@@ -359,7 +367,14 @@ export async function translatePromptText(
   const source = target === 'en' ? 'zh' : 'en';
   const attempts: Array<{ backend: TranslatorBackend; run: () => Promise<string> }> = [];
 
-  if (settings.backend === 'libretranslate') {
+  if (settings.backend === 'custom') {
+    if (settings.customBaseUrl.trim() && settings.customModel.trim()) {
+      attempts.push({ backend: 'custom', run: () => callOpenAiCompatibleTranslate(clean, target, {
+        baseUrl: settings.customBaseUrl, apiKey: settings.customApiKey, model: settings.customModel,
+        protocol: settings.customProtocol, maxTokens: 1200,
+      }) });
+    }
+  } else if (settings.backend === 'libretranslate') {
     attempts.push({ backend: 'libretranslate', run: () => callLibreTranslate(clean, source, target, settings) });
   } else if (settings.backend === 'cloud') {
     if (openaiConfig?.baseUrl.trim() && openaiConfig.model.trim()) {
@@ -374,6 +389,12 @@ export async function translatePromptText(
 
   if (settings.backend !== 'libretranslate' && settings.libreTranslateUrl.trim()) {
     attempts.push({ backend: 'libretranslate', run: () => callLibreTranslate(clean, source, target, settings) });
+  }
+  if (settings.backend !== 'custom' && settings.customBaseUrl.trim() && settings.customModel.trim()) {
+    attempts.push({ backend: 'custom', run: () => callOpenAiCompatibleTranslate(clean, target, {
+      baseUrl: settings.customBaseUrl, apiKey: settings.customApiKey, model: settings.customModel,
+      protocol: settings.customProtocol, maxTokens: 1200,
+    }) });
   }
   if (settings.backend !== 'cloud' && openaiConfig?.baseUrl.trim() && openaiConfig.model.trim()) {
     attempts.push({ backend: 'cloud', run: () => callOpenAiCompatibleTranslate(clean, target, {
