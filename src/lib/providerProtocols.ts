@@ -123,12 +123,21 @@ function anthropicContent(content:unknown):unknown {
 /** Convert provider-neutral messages back to Anthropic's native message/content-block schema. */
 export function anthropicMessagesFromPipeline(messages: PipelineMessage[]): Record<string,unknown>[] {
   const chat: Array<Record<string,unknown>> = [];
-  for (const message of messages) {
+  for (let index = 0; index < messages.length; index++) {
+    const message = messages[index];
     if (message.role === 'tool' || message.role === 'function') {
-      if (message.tool_call_id) chat.push({
-        role:'user',
-        content:[{type:'tool_result',tool_use_id:message.tool_call_id,content:textOf(message.content)}],
-      });
+      const results: Record<string,unknown>[] = [];
+      while (index < messages.length && (messages[index].role === 'tool' || messages[index].role === 'function')) {
+        const result = messages[index];
+        if (result.tool_call_id) results.push({
+          type:'tool_result',
+          tool_use_id:result.tool_call_id,
+          content:textOf(result.content),
+        });
+        index++;
+      }
+      index--;
+      if (results.length) chat.push({role:'user',content:results});
       continue;
     }
     if (message.role !== 'user' && message.role !== 'assistant') continue;
