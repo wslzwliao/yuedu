@@ -326,6 +326,12 @@ try {
   assert.equal(manuallyProfiled?.model, 'provider-alias-2026', 'actual provider model ID is restored after TwinTail processing');
   assert.equal(manuallyProfiled?.temperature, undefined, 'original Hydrogen policy still transforms request parameters');
   assert.equal(manuallyProfiled?.max_tokens, 65536, 'original Hydrogen policy remains active under manual selection');
+  const manualProfileDiagnostic = diagnostics.at(-1);
+  assert.equal(manualProfileDiagnostic?.providerModel, 'provider-alias-2026', 'diagnostic preserves the actual provider model ID');
+  assert.equal(manualProfileDiagnostic?.classifierModel, 'gemini-4-hydrogen', 'diagnostic exposes the classifier-only model alias');
+  assert.equal(manualProfileDiagnostic?.manualProfileOverride, '4h', 'diagnostic records the selected manual profile');
+  assert.ok(String(manualProfileDiagnostic?.detail).includes('providerModel=provider-alias-2026'));
+  assert.ok(String(manualProfileDiagnostic?.detail).includes('manualProfileOverride=4h'));
   modelProfileOverride = 'auto';
 
   const openAiGeminiTagMessages = [
