@@ -11,6 +11,8 @@ import {
   resolveDimensions,
 } from '../src/lib/promptBuilder.ts';
 import { parsePastedText } from '../src/lib/parsers.ts';
+import { buildCharacterSyncInstruction, parseVisualTextChangesFromRaw } from '../src/lib/characterExtractor.ts';
+import type { CharacterCard } from '../src/types.ts';
 import type { ImageScheme } from '../src/types.ts'
 
 // --- textEngine tests ---
@@ -78,5 +80,70 @@ assert.equal(parsedBook.chapters.length, 2);
 assert.equal(parsedBook.chapters[0].title, '第一章 初遇');
 assert.equal(parsedBook.chapters[0].paragraphs.length, 2);
 assert.equal(parsedBook.chapters[1].title, '第二章 重逢');
+
+
+// --- fixed visual text review tests ---
+const visualCharacter: CharacterCard = {
+  id: 'char-ling',
+  name: '铃',
+  aliases: ['小铃'],
+  appearanceTags: '1girl, black hair',
+  visualTextDetails: '',
+  bookId: 'book-1',
+};
+const visualAdd = parseVisualTextChangesFromRaw(JSON.stringify({
+  visualTextChanges: [{
+    name: '小铃',
+    action: 'add',
+    details: '左侧锁骨下方；黑色「勿忘」二字；细线纹身。',
+    reason: '正文明确写到她锁骨下出现「勿忘」纹身。',
+  }],
+}), [visualCharacter], 'book-1');
+assert.equal(visualAdd.length, 1);
+assert.equal(visualAdd[0].matchedExistingId, 'char-ling');
+assert.equal(visualAdd[0].action, 'add');
+assert.equal(visualAdd[0].details, '左侧锁骨下方；黑色「勿忘」二字；细线纹身。');
+
+const visualRemove = parseVisualTextChangesFromRaw(JSON.stringify({
+  visualTextChanges: [{
+    name: '铃',
+    action: 'remove',
+    reason: '正文明确说明她锁骨上的纹身已被永久抹去。',
+  }],
+}), [{ ...visualCharacter, visualTextDetails: '左锁骨：勿忘纹身' }], 'book-1');
+assert.equal(visualRemove.length, 1);
+assert.equal(visualRemove[0].action, 'remove');
+
+assert.equal(parseVisualTextChangesFromRaw(JSON.stringify({
+  visualTextChanges: [{
+    name: '铃',
+    action: 'remove',
+    reason: '这一段没有提到纹身。',
+  }],
+}), [{ ...visualCharacter, visualTextDetails: '左锁骨：勿忘纹身' }], 'book-1').length, 1);
+assert.equal(parseVisualTextChangesFromRaw(JSON.stringify({
+  visualTextChanges: [{
+    name: '铃',
+    action: 'remove',
+    reason: '她穿上衣服遮住了纹身。',
+  }],
+}), [{ ...visualCharacter, visualTextDetails: '左锁骨：勿忘纹身' }], 'book-1').length, 1);
+assert.equal(parseVisualTextChangesFromRaw(JSON.stringify({
+  visualTextChanges: [{
+    name: '铃',
+    action: 'add',
+    details: '新的纹身',
+    reason: '正文提到。',
+  }],
+}), [{ ...visualCharacter, visualTextDetails: '旧纹身' }], 'book-1').length, 0);
+assert.equal(parseVisualTextChangesFromRaw(JSON.stringify({
+  visualTextChanges: [{
+    name: '陌生人',
+    action: 'add',
+    details: '新纹身',
+    reason: '正文提到。',
+  }],
+}), [visualCharacter], 'book-1')[0].matchStatus, 'unmatched');
+assert.ok(buildCharacterSyncInstruction([visualCharacter], 'tags').includes('visualTextChanges'));
 
 console.log('核心模块测试（textEngine / promptBuilder / parsers）通过。');
