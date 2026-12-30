@@ -831,6 +831,16 @@ export function ReaderView({
   const enqueueManualChapterIllustrations = useCallback((targetChapter: Chapter | null) => {
     if (!book || !targetChapter) return;
     if (manualChapterGenLockRef.current.has(targetChapter.id)) return;
+    const usesChapterMemory = readerSettings.chapterMemoryEnabled &&
+      (readerSettings.autoGenSelectionMode === 'ai' || readerSettings.autoGenSelectionMode === 'hybrid');
+    if (usesChapterMemory && chapterMemoryLoadedKey !== book.id) {
+      showAutoToast('章节记忆仍在加载，请稍后再补图');
+      return;
+    }
+    if (usesChapterMemory && chapterMemoryPending && targetChapter.id === chapter?.id) {
+      showAutoToast('当前章节记忆仍在分析，请稍后再补图');
+      return;
+    }
     const resolved = resolveAutoConfig();
     if (!resolved) return;
     if ('error' in resolved) {
