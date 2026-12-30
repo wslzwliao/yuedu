@@ -3763,9 +3763,12 @@
         }
 
         const srcLower = String(body.chat_completion_source || '').toLowerCase();
-        const isGoogleNative = (!Array.isArray(body.messages) || !body.messages.length)
-            && Array.isArray(body.contents)
-            && body.contents.length > 0;
+        const isGoogleNative = Array.isArray(body.contents)
+            && body.contents.length > 0
+            && (
+                (!Array.isArray(body.messages) || !body.messages.length)
+                || body.__yueduGoogleNativeBridge === true
+            );
         if (!isGoogleNative && (!Array.isArray(body.messages) || !body.messages.length)) {
             return { kind: 'bypass', reason: 'messages-array-unavailable' };
         }
