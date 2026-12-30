@@ -104,6 +104,11 @@ export function orderPresetBlocks(preset: PromptPreset): PromptBlock[] {
   return [...stBlocks, ...nativeBlocks];
 }
 
+export const AGE_CONSISTENCY_INSTRUCTION = [
+  '【角色年龄与年龄阶段保持｜通用规则】',
+  'Depict every character at the age and developmental stage established by the target story and character card. Never age up a child, teenager, or otherwise underage character into an adult; never age down an adult. Preserve age-appropriate facial features, body proportions, height, and overall appearance. Do not interpret the generic tags girl/boy as permission to change the character\'s age. If the exact age is unknown, do not invent an adult age or mature appearance; follow the story\'s observable age cues without making unsupported assumptions. Preset style, beauty, or composition requirements must never override the character\'s established age. Underage characters must remain non-sexualized and age-appropriate.',
+].join('\\n');
+
 export interface CompiledMessage {
   role: 'system' | 'user' | 'assistant';
   content: string;
@@ -268,6 +273,11 @@ export function compilePresetMessages(params: {
       ].join('\\n'),
     });
   }
+
+  compiled.push({
+    role: 'user',
+    content: AGE_CONSISTENCY_INSTRUCTION,
+  });
 
   return compiled;
 }
