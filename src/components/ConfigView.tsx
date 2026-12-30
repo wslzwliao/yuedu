@@ -120,6 +120,7 @@ function readTwinTailSettings(): Record<string, unknown> {
     // Keep the original factory defaults as the display fallback.
   }
   return {
+    pluginEnabled: true,
     externalPluginEnabled: true,
     externalPluginPolicyMode: 'custom',
     externalPluginRoutingLevel: 'clean',
@@ -278,7 +279,8 @@ export function ConfigView(props: ConfigViewProps) {
     }
   };
 
-  const twinTailEnabled = twinTailSettings.externalPluginEnabled !== false;
+  const twinTailEnabled = twinTailSettings.pluginEnabled !== false;
+  const twinTailExternalEnabled = twinTailSettings.externalPluginEnabled !== false;
   const renderTwinTailSelect = (
     settingKey: string,
     setterName: string,
@@ -2742,14 +2744,14 @@ export function ConfigView(props: ConfigViewProps) {
               <div className="min-w-0">
                 <h3 className="text-sm font-semibold">TwinTail 原版插件总开关</h3>
                 <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                  直接控制原版 externalPluginEnabled。关闭后，yuedu 不再执行 TwinTail 请求增强，也不会注入柏宝绘专用兼容提示或分镜工具；原版其他策略设置会保留，不会被重置。
+                  直接控制原版 pluginEnabled 总开关。关闭后，yuedu 不再执行 TwinTail 请求增强，也不会注入柏宝绘专用兼容提示或分镜工具；其他策略设置会保留，不会被重置。
                 </p>
               </div>
               <input
                 type="checkbox"
                 aria-label="启用 TwinTail 原版插件"
                 checked={twinTailEnabled}
-                onChange={(event) => applyTwinTailSetting('externalPluginEnabled', 'setExternalPluginEnabled', event.target.checked)}
+                onChange={(event) => applyTwinTailSetting('pluginEnabled', 'setPluginEnabled', event.target.checked)}
                 className="mt-1 h-5 w-5 shrink-0 accent-[var(--accent)]"
               />
             </div>
@@ -2792,6 +2794,7 @@ export function ConfigView(props: ConfigViewProps) {
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {renderTwinTailCheckbox("pluginToolForceNonVector", "setPluginToolForceNonVector", "非向量请求强制工具传输", "按原版规则将工具传输扩展到非向量请求", false)}
+              {renderTwinTailCheckbox("externalPluginEnabled", "setExternalPluginEnabled", "对正文外插件生效", "控制原版外部插件请求策略；关闭后 yuedu 的柏宝绘适配也会旁路", true)}
               {renderTwinTailCheckbox("externalPluginOnly", "setExternalPluginOnly", "只处理插件请求", "开启后正文请求原样放行，只处理外部插件请求", false)}
               {renderTwinTailCheckbox("externalPluginWhitelistOnly", "setExternalPluginWhitelistOnly", "仅处理白名单接管项", "开启后仅对标记为接管的插件应用策略", false)}
             </div>
@@ -2808,7 +2811,7 @@ export function ConfigView(props: ConfigViewProps) {
               <input
                 type="checkbox"
                 checked={openaiConfig.twinTailToolTransportEnabled === true}
-                disabled={!twinTailEnabled}
+                disabled={!twinTailEnabled || !twinTailExternalEnabled}
                 onChange={(event) => onSetOpenaiConfig({ ...openaiConfig, twinTailToolTransportEnabled: event.target.checked })}
                 className="mt-1 accent-[var(--accent)] disabled:opacity-50"
               />
@@ -2833,7 +2836,7 @@ export function ConfigView(props: ConfigViewProps) {
             <h3 className="text-sm font-semibold">当前适配范围</h3>
             <ul className="list-disc pl-5 space-y-1.5 text-sm text-[var(--text-secondary)]">
               <li>已嵌入 TwinTail v5.6.31 原生请求增强运行时；设置页提供原版外部插件总开关及输入编码、路由、破甲、小语种转义、工具传输、额外注入、引导和思考策略等原生设置入口。</li>
-              <li>总开关直接控制原版 externalPluginEnabled；关闭后 yuedu 会跳过原版 prepareRequest 和柏宝绘专用适配。各项策略由 TwinTail 原生 setter 保存，不会在页面加载时重写原版默认值。</li>
+              <li>总开关直接控制原版 pluginEnabled；另有 externalPluginEnabled「对正文外插件生效」功能开关。任一相关总控关闭时，yuedu 都会跳过 TwinTail 原版 prepareRequest 和柏宝绘专用适配。各项策略由 TwinTail 原生 setter 保存，不会在页面加载时重写原版默认值。</li>
               <li>分镜 changes.characters[] 会保留在图片详情中，必须经过逐条审核确认后才会写入角色卡和连续性记忆。</li>
               <li>OpenAI-compatible、Responses、Anthropic 与 Gemini 请求桥接已实现不同程度的协议适配；Gemini 原生分支遵循原版不执行 OpenAI helper-tool transport 的语义。各协议真实端点验证状态以诊断记录为准。</li>
               <li>原版 SillyTavern UI、fetch 拦截及依赖酒馆宿主的专项工作流尚未作为 yuedu 功能启用；源码存在不等于这些功能已在 yuedu 中验证。</li>
