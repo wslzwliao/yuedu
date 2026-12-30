@@ -362,7 +362,7 @@ class ImageQueueManager {
       let usedAfter = 0;
       for (let i = paragraphIndex + 1; i <= Math.min(chapter.paragraphs.length - 1, paragraphIndex + afterLimit) && usedAfter < MAX_SIDE_CHARS; i += 1) {
         const t = stripCustomXmlTags(
-          transformNovelText(chapter.paragraphs[i], replaceRules, book.conversionMode, book.id, true),
+          applyConversion(chapter.paragraphs[i], book.conversionMode),
           stripTags
         ).trim();
         if (!t || rawSelection.includes(t)) continue;
@@ -798,14 +798,14 @@ class ImageQueueManager {
         return;
       }
 
-      const cleanedPositive = applyOutputReplaceRules(parsed.positive, replaceRules, book.id);
-      const cleanedNegative = applyOutputReplaceRules(parsed.negative, replaceRules, book.id);
+      const cleanedPositive = parsed.positive;
+      const cleanedNegative = parsed.negative;
       const cleanedCharCaptions = parsed.charCaptions
         ?.map((slot) => ({
           ...slot,
-          caption: applyOutputReplaceRules(slot.caption, replaceRules, book.id),
+          caption: slot.caption,
           ...(slot.negative
-            ? { negative: applyOutputReplaceRules(slot.negative, replaceRules, book.id) }
+            ? { negative: slot.negative }
             : {}),
         }))
         .filter((slot) => slot.caption.trim().length > 0);
