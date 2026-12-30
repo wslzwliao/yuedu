@@ -4,14 +4,20 @@ import type { ReaderRequestContext, ReaderRequestHook } from './readerRequestAda
 const ADAPTER_MARKER = '[Yuedu × TwinTail illustration compatibility]';
 
 /**
- * Compatibility layer for TwinTail's BaiBai-Image preset family.
- *
- * This deliberately does not execute the userscript or rewrite its source. It
- * preserves the preset's own BaiBai-Image storyboard envelope and maps it
- * into yuedu's per-image queue tasks.
+ * TwinTail's original BaiBai-Image task tiers. Keep these distinct because the
+ * original plugin applies different policies to Tag, character conversion and
+ * ComfyUI workflow analysis (workflow is an intentional passthrough).
  */
-export function isTwinTailBaiBaiImageRequest(messages: PipelineMessage[]): boolean {
-  const text = messages.map((message) => {
+export type TwinTailBaiBaiTaskTier =
+  | 'baibai_image_tag'
+  | 'baibai_image_char'
+  | 'baibai_image_workflow';
+
+/** Mirrors the stable task signatures used by TwinTail v5.6.31. */
+export function classifyTwinTailBaiBaiTask(
+  messages: PipelineMessage[],
+): TwinTailBaiBaiTaskTier | null {
+  const entries = messages.map((message) => {
     const chunks: string[] = [];
     if (typeof message.content === 'string') chunks.push(message.content);
     else if (Array.isArray(message.content)) {
@@ -33,17 +39,61 @@ export function isTwinTailBaiBaiImageRequest(messages: PipelineMessage[]): boole
         }
       }
     }
-    return chunks.join('\n');
-  }).join('\n');
+    return { role: message.role, text: chunks.join('\n') };
+  });
+  const allText = entries.map((entry) => entry.text).join('\n');
+  const headText = entries.slice(0, 3).map((entry) => entry.text).join('\n');
+  const tailText = entries.at(-1)?.text ?? '';
 
-  const hasCompanionHeader = /\[COMPANION ILLUSTRATION METADATA MODE/i.test(text);
-  const hasBaiBaiRole = /你是严谨的剧情画面规划与生图提示词编写员|你是严谨的漫画分镜师与生图提示词编写员/.test(text);
-  const hasReadonlyBundle = /<readonly_story_source>[\s\S]*?【角色固定外貌库】[\s\S]*?---\s*目标正文[｜|]/.test(text);
-  const hasBaiBaiImageTool = /输出配套的视觉分镜与生图 JSON|positive_prompt|char_captions/i.test(text);
-  // Match TwinTail's own classifier: the dedicated BaiBai-Image role prompt is sufficient.
-  return hasBaiBaiRole || (hasCompanionHeader && hasReadonlyBundle) ||
-    (hasReadonlyBundle && hasBaiBaiImageTool);
+  const hasImageRole = allText.includes('你是严谨的剧情画面规划与生图提示词编写员') ||
+    allText.includes('你是严谨的漫画分镜师与生图提示词编写员');
+  const hasReadonlyBundle = allText.includes('<readonly_story_source>') &&
+    allText.includes('【角色固定外貌库】') && allText.includes('--- 目标正文｜');
+  const hasCompanionHeader = allText.includes('[COMPANION ILLUSTRATION METADATA MODE');
+  const hasImageOutputProtocol = allText.includes('输出配套的视觉分镜与生图 JSON') ||
+    allText.includes('⟦P1⟧') || /positive_prompt|char_captions/i.test(allText);
+  const hasLibraryAndTarget = allText.includes('【角色固定外貌库】') &&
+    /--- 目标正文[｜|]/.test(allText);
+
+  // Preserve TwinTail's priority: the main Tag/storyboard request is checked
+  // before the narrower character-conversion and workflow helper requests.
+  if (
+    hasImageRole ||
+    (hasCompanionHeader && (hasImageRole || (allText.includes('<readonly_story_source>') && allText.includes('--- 目标正文｜')))) ||
+    (hasReadonlyBundle && (hasImageRole || hasImageOutputProtocol)) ||
+    hasLibraryAndTarget
+  ) {
+    return 'baibai_image_tag';
+  }
+
+  if (
+    headText.includes('你是外貌 tag 转换器') &&
+    allText.includes('把给出的角色中文外貌描述拆成固定字段的 danbooru 短 tag')
+  ) {
+    return 'baibai_image_char';
+  }
+
+  if (
+    headText.includes('你是 ComfyUI API 格式工作流的动态参数定位器') ||
+    tailText.includes('请定位以下 ComfyUI API 工作流的动态输入')
+  ) {
+    return 'baibai_image_workflow';
+  }
+
+  return null;
 }
+
+/**
+ * Compatibility layer for TwinTail's BaiBai-Image preset family.
+ *
+ * This deliberately does not execute the userscript or rewrite its source. It
+ * preserves the preset's own BaiBai-Image storyboard envelope and maps it
+ * into yuedu's per-image queue tasks.
+ */
+export function isTwinTailBaiBaiImageRequest(messages: PipelineMessage[]): boolean {
+  return classifyTwinTailBaiBaiTask(messages) === 'baibai_image_tag';
+}
+
 export function buildTwinTailIllustrationCompatibilityMessage(): string {
   return [
     ADAPTER_MARKER,
