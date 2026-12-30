@@ -28,6 +28,7 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   autoGenPageInterval: 5,
   autoGenPageLead: 2,
   autoGenCustomFocus: '',
+  autoGenAudience: 'male',
   autoGenUseAiPrompt: false,
   autoGenSelectionMode: 'visual',
   chapterMemoryEnabled: false,
