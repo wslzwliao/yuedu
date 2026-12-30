@@ -16,6 +16,8 @@ import {
   buildCharacterSyncInstruction,
   parseCharacterUpdatesFromRaw,
   type ExtractedCharacterDraft,
+  parseVisualTextChangesFromRaw,
+  type VisualTextChangeDraft,
 } from './characterExtractor';
 import { saveIllustration, appendSavedIllustrationToChapterMemory, loadCharacterMemory, saveCharacterMemory } from './db';
 import {
@@ -100,6 +102,10 @@ class ImageQueueManager {
     drafts: ExtractedCharacterDraft[],
     lockedCharacterIds?: string[]
   ) => string[] = () => [];
+  private visualTextChangesHandler: (
+    bookId: string,
+    drafts: VisualTextChangeDraft[]
+  ) => void = () => {};
   private listeners = new Set<Listener>();
 
   setEndpointsProvider(provider: () => ImageEndpoint[]) {
@@ -122,6 +128,12 @@ class ImageQueueManager {
     handler: (bookId: string, drafts: ExtractedCharacterDraft[], lockedCharacterIds?: string[]) => string[]
   ) {
     this.characterUpdatesHandler = handler;
+  }
+
+  setVisualTextChangesHandler(
+    handler: (bookId: string, drafts: VisualTextChangeDraft[]) => void
+  ) {
+    this.visualTextChangesHandler = handler;
   }
 
   subscribe(listener: Listener): () => void {
@@ -611,6 +623,15 @@ class ImageQueueManager {
         }
 
 
+      }
+
+      // Fixed lettering/tattoos/marks use a separate review-only path. They are never
+      // merged by the ordinary character-card auto-sync handler.
+      const visualTextDrafts = input.previewOnly || twinTailStoryboardEnabled
+        ? []
+        : parseVisualTextChangesFromRaw(rawOutput, scopedCharacters, book.id);
+      if (visualTextDrafts.length > 0) {
+        this.visualTextChangesHandler(book.id, visualTextDrafts);
       }
 
       // TwinTail changes.characters is review-only; never route it through the generic auto-sync extractor.
