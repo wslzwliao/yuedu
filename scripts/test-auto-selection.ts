@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import type { Book, Chapter, ChapterMemory, ImageEndpoint, ImageScheme } from '../src/types';
 import { filterAutoPayloadsByMinGap, generateAutoChapterPayloadsWithMemory, generateAutoParagraphPayloadWithMemory } from '../src/lib/autoIllustrator';
-import { pickBestFemaleScene } from '../src/lib/directRawPrompt';
+import { pickBestFemaleScene, scoreFemaleSceneParagraph } from '../src/lib/directRawPrompt';
 
 const book = {
   id: 'book-memory-test',
@@ -159,6 +159,12 @@ const inferredFallback = pickBestFemaleScene({
 });
 assert.equal(inferredFallback?.index, 1, 'AI fallback should choose the most recent female character mention');
 assert.equal(inferredFallback?.requiresContextualInference, true, 'AI fallback should request plot-based action inference');
+
+const strictLexicon = { version: 6, activeProfile: 'sfw' as const, minScore: 0, profileMinScores: { sfw: 0, nsfw: 0 }, stripDialogueInPrompt: true, enableTagHints: true, whitelistTerms: [], groups: [] };
+assert.equal(scoreFemaleSceneParagraph('他走进大厅，抬起头观察四周，随后与同伴讨论接下来的行动。', [], [], strictLexicon).eligible, false,
+  'a passage without a female must never be selected');
+assert.equal(scoreFemaleSceneParagraph('他走在队伍最前面，连续发出命令。她跟在后面，安静地看着他的背影。', [], [], strictLexicon).eligible, false,
+  'a male-led passage must not pass merely because a woman is mentioned');
 
 const spaced = filterAutoPayloadsByMinGap(
   [{ paragraphIndex: 2 }, { paragraphIndex: 8 }, { paragraphIndex: 14 }, { paragraphIndex: 20 }],
