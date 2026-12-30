@@ -730,7 +730,7 @@ export function ReaderView({
       setChapterMemoryLoadedKey(null);
       return;
     }
-    const loadKey = `${book.id}:${chapter?.id || ''}`;
+    const loadKey = book.id;
     setChapterMemoryLoadedKey(null);
     void getChapterMemoriesByBook(book.id)
       .then((items) => {
@@ -868,6 +868,8 @@ export function ReaderView({
     readerSettings.autoGenMaxSearchChars,
     readerSettings.autoGenSelectionMode,
     readerSettings.chapterMemoryEnabled,
+    chapterMemoryPending,
+    chapterMemoryLoadedKey,
     chapterMemories,
     readerSettings.autoGenCustomFocus,
     readerSettings.autoGenUseAiPrompt,
@@ -898,7 +900,7 @@ export function ReaderView({
     const chKey = `ch:${chapter.id}`;
     if (autoTriggeredKeysRef.current.has(chKey)) return;
     const usesChapterMemory = readerSettings.chapterMemoryEnabled && (readerSettings.autoGenSelectionMode === 'ai' || readerSettings.autoGenSelectionMode === 'hybrid');
-    if (usesChapterMemory && (chapterMemoryPending || chapterMemoryLoadedKey !== `${book.id}:${chapter.id}`)) return;
+    if (usesChapterMemory && (chapterMemoryPending || chapterMemoryLoadedKey !== book.id)) return;
 
     // Wait for the persistent record lookup for this exact chapter; never use
     // the previous chapter's result during a chapter transition.
@@ -966,6 +968,8 @@ export function ReaderView({
     readerSettings.autoGenMaxSearchChars,
     readerSettings.autoGenSelectionMode,
     readerSettings.chapterMemoryEnabled,
+    chapterMemoryPending,
+    chapterMemoryLoadedKey,
     chapterMemories,
     readerSettings.autoGenCustomFocus,
     readerSettings.autoGenUseAiPrompt,
@@ -1368,6 +1372,9 @@ export function ReaderView({
 
     const finalChapter = targetChapter;
     const finalAnchor = targetAnchor;
+    const usesChapterMemory = readerSettings.chapterMemoryEnabled && (readerSettings.autoGenSelectionMode === 'ai' || readerSettings.autoGenSelectionMode === 'hybrid');
+    if (usesChapterMemory && chapterMemoryLoadedKey !== book.id) return;
+    if (usesChapterMemory && chapterMemoryPending && finalChapter.id === chapter?.id) return;
     const recentTexts = recentAutoTextsRef.current.get(finalChapter.id) || [];
     const payload = generateAutoParagraphPayloadWithMemory({
       mode: readerSettings.autoGenSelectionMode || 'visual',
