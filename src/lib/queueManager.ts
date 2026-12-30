@@ -445,8 +445,8 @@ class ImageQueueManager {
             if (shushanContext.trim()) {
               compiledMessages.push({
                 role: 'system',
-                content: '【蜀山人物连续性档案｜辅助参考】\\n' + shushanContext +
-                  '\\n仅用于保持已知人物性格、经历、关系与状态连续；正文明确的新信息优先。档案中的人物未在目标正文出场时，严禁将其加入画面。',
+                content: '【蜀山人物连续性档案｜辅助参考】\n' + shushanContext +
+                  '\n仅用于保持已知人物性格、经历、关系与状态连续；正文明确的新信息优先。档案中的人物未在目标正文出场时，严禁将其加入画面。',
               });
             }
           } catch {
