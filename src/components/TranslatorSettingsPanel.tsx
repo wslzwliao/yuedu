@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Languages, Save } from 'lucide-react';
+import { CheckCircle2, Languages, RefreshCw, Save } from 'lucide-react';
 import { loadKV, saveKV } from '../lib/db';
 import { DEFAULT_TRANSLATOR_SETTINGS, TRANSLATOR_SETTINGS_KV_KEY, type TranslatorBackend, type TranslatorSettings } from '../lib/translator';
 
@@ -17,6 +17,8 @@ export function TranslatorSettingsPanel() {
   const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
+  const [customModels, setCustomModels] = useState<string[]>([]);
+  const [fetchingModels, setFetchingModels] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -34,6 +36,40 @@ export function TranslatorSettingsPanel() {
   const update = (patch: Partial<TranslatorSettings>) => {
     setSettings((current) => ({ ...current, ...patch }));
     setNotice('');
+  };
+
+  const fetchCustomModels = async () => {
+    if (!settings.customBaseUrl.trim()) {
+      setNotice('请先填写自定义翻译 API 的 Base URL');
+      return;
+    }
+    setFetchingModels(true);
+    setNotice('');
+    try {
+      const response = await fetch('/api/proxy/models', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          baseUrl: settings.customBaseUrl,
+          apiKey: settings.customApiKey,
+          protocol: settings.customProtocol,
+        }),
+      });
+      const data = await response.json().catch(() => ({})) as { models?: string[]; error?: string };
+      if (!response.ok) throw new Error(data.error || `获取模型失败（HTTP ${response.status}）`);
+      const models = Array.isArray(data.models) ? data.models.filter((item): item is string => typeof item === 'string' && !!item.trim()) : [];
+      if (!models.length) throw new Error('接口没有返回可用模型');
+      setCustomModels(models);
+      setSettings((current) => ({
+        ...current,
+        customModel: models.includes(current.customModel) ? current.customModel : models[0],
+      }));
+      setNotice(`已获取 ${models.length} 个模型`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : '获取模型列表失败');
+    } finally {
+      setFetchingModels(false);
+    }
   };
 
   const save = async () => {
@@ -118,13 +154,29 @@ export function TranslatorSettingsPanel() {
                   placeholder="可留空（若服务不需要密钥）" autoComplete="off"
                   className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular" />
               </label>
-              <label className="block space-y-1">
+              <div className="space-y-1">
                 <span className="text-xs text-[var(--text-secondary)]">模型名称</span>
-                <input value={settings.customModel}
-                  onChange={(event) => update({ customModel: event.target.value })}
-                  placeholder="例如 gpt-4o-mini"
-                  className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular" />
-              </label>
+                <div className="flex gap-2">
+                  <input value={settings.customModel}
+                    onChange={(event) => update({ customModel: event.target.value })}
+                    placeholder="点击获取模型，或手动输入模型 ID"
+                    className="min-w-0 flex-1 h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular" />
+                  <button type="button" onClick={() => void fetchCustomModels()}
+                    disabled={fetchingModels || !settings.customBaseUrl.trim()}
+                    className="shrink-0 min-h-[40px] px-3 rounded-lg border border-[var(--border-hairline)] text-xs inline-flex items-center gap-1.5 disabled:opacity-50">
+                    <RefreshCw className={`w-3.5 h-3.5 ${fetchingModels ? 'animate-spin' : ''}`} />
+                    {fetchingModels ? '获取中…' : '获取模型'}
+                  </button>
+                </div>
+                {customModels.length > 0 && (
+                  <select value={customModels.includes(settings.customModel) ? settings.customModel : ''}
+                    onChange={(event) => update({ customModel: event.target.value })}
+                    className="w-full h-9 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs">
+                    <option value="">从已获取的模型中选择</option>
+                    {customModels.map((model) => <option key={model} value={model}>{model}</option>)}
+                  </select>
+                )}
+              </div>
             </div>
             <label className="block space-y-1">
               <span className="text-xs text-[var(--text-secondary)]">接口协议</span>
