@@ -270,6 +270,24 @@ export function prepareTwinTailClientBody(
     // it is removed from the provider body after TwinTail has applied its native request logic.
     const injectedStoryType = typeof twinTailRequestBody.type !== 'string';
     if (injectedStoryType) twinTailRequestBody.type = 'normal';
+    // Manual profile selection is a classifier-only alias. The real provider model
+    // remains unchanged in the outbound request after TwinTail has classified it.
+    const manualProfile = (() => {
+      try {
+        const value = window.localStorage.getItem('yuedu:twintail:modelProfileOverride') || 'auto';
+        return ['4a', '4h', 'he', '4c', '4n', '38f'].includes(value) ? value : 'auto';
+      } catch { return 'auto'; }
+    })();
+    const originalModelValue = twinTailRequestBody.model;
+    const profileAliases: Record<string, string> = {
+      '4a': 'gemini-4-argon',
+      '4h': 'gemini-4-hydrogen',
+      he: 'gemini-4-helium',
+      '4c': 'gemini-4-carbon',
+      '4n': 'gemini-4-neon',
+      '38f': 'gemini-3.8-flash',
+    };
+    if (manualProfile !== 'auto') twinTailRequestBody.model = profileAliases[manualProfile];
     const result = api.prepareRequest?.(
       JSON.stringify(twinTailRequestBody),
       provider.endpoint,
@@ -339,6 +357,10 @@ export function prepareTwinTailClientBody(
       const parsed = JSON.parse(result.body);
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
         const body = parsed as Record<string, unknown>;
+        if (manualProfile !== 'auto') {
+          if (originalModelValue === undefined) delete body.model;
+          else body.model = originalModelValue;
+        }
         if (injectedStoryType && body.type === 'normal') delete body.type;
         if (input.protocol === 'gemini' && nativeGeminiTagBridge) {
           delete body.messages;
