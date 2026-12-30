@@ -61,6 +61,18 @@ let dbPromise: Promise<IDBPDatabase<InkReaderDB>> | null = null;
 function getDb() {
   if (!dbPromise) {
     dbPromise = openDB<InkReaderDB>('inkframe-reader-v1', 3, {
+      blocked() {
+        // Another tab may still hold an older connection and prevent an upgrade.
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new Event('yuedu:idb-blocked'));
+        }
+        console.warn('[yuedu] IndexedDB upgrade is blocked by another open page.');
+      },
+      blocking() {
+        // Close this tab's connection when another tab needs to upgrade the schema.
+        void dbPromise?.then((db) => db.close()).catch(() => undefined);
+        dbPromise = null;
+      },
       upgrade(db) {
         if (!db.objectStoreNames.contains('books')) {
           db.createObjectStore('books', { keyPath: 'id' });
@@ -87,6 +99,10 @@ function getDb() {
           db.createObjectStore('kv');
         }
       },
+    }).catch((error: unknown) => {
+      // Do not cache a rejected open request; a later retry must be able to reopen it.
+      dbPromise = null;
+      throw error;
     });
   }
   return dbPromise;
