@@ -1028,7 +1028,7 @@ export function normalizeVisualSceneLexicon(raw: unknown): VisualSceneLexicon {
           .filter(
             (t) =>
               t &&
-              !oldProxyTerms.has(t) &&
+              !oldBuiltinSafetyTerms.has(t) &&
               !NON_SEXUAL_DROP_SET.has(t) &&
               !fallback.terms.includes(t) &&
               isSimplifiedChineseTerm(t)
