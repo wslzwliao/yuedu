@@ -5,6 +5,7 @@ import { stripCustomXmlTags, transformNovelText } from './textEngine';
 import type {
   Book,
   Chapter,
+  ChapterMemory,
   CharacterCard,
   CharCaptionItem,
   ImageEndpoint,
@@ -12,6 +13,8 @@ import type {
   PromptMode,
   ReplaceRule,
 } from '../types';
+
+import { matchCharactersInText } from './promptBuilder';
 
 export interface AutoEnqueuePayload {
   bookId: string;
@@ -323,3 +326,134 @@ export function generateAutoChapterPayloads(params: {
   payloads.sort((a, b) => a.paragraphIndex - b.paragraphIndex);
   return payloads;
 }
+
+export function generateAutoChapterPayloadsWithMemory(params: {
+  mode: 'visual' | 'ai' | 'hybrid';
+  memory?: ChapterMemory;
+  book: Book;
+  chapter: Chapter;
+  count: number;
+  excludedIndices: Set<number>;
+  scheme: ImageScheme;
+  endpoint: ImageEndpoint;
+  characters: CharacterCard[];
+  replaceRules: ReplaceRule[];
+  defaultPromptMode: PromptMode;
+  stripTags?: string;
+  customFocus?: string;
+  maxSearchChars?: number;
+}): AutoEnqueuePayload[] {
+  const { mode, memory, count } = params;
+  const targetCount = Math.max(1, Math.min(6, Math.round(count)));
+  if (mode === 'visual' || !memory || memory.status !== 'ready' || memory.visualMoments.length === 0) {
+    return generateAutoChapterPayloads(params);
+  }
+  const maxChars = Math.max(1000, Math.min(100000, Math.round(params.maxSearchChars || 12000)));
+  let consumed = 0;
+  const allowed = new Set<number>();
+  params.chapter.paragraphs.forEach((paragraph, index) => {
+    if (consumed >= maxChars) return;
+    allowed.add(index);
+    consumed += paragraph.length;
+  });
+  const moments = memory.visualMoments
+    .filter((item) => item.paragraphIndex >= 0 && item.paragraphIndex < params.chapter.paragraphs.length)
+    .filter((item) => allowed.has(item.paragraphIndex) && !params.excludedIndices.has(item.paragraphIndex))
+    .filter((item) => (params.chapter.paragraphs[item.paragraphIndex] || '').trim().length >= 16)
+    .filter((item) => !params.chapter.paragraphs[item.paragraphIndex].match(/^第[一二三四五六七八九十百千万零\\d]+[章节卷回]/))
+    .sort((a, b) => a.paragraphIndex - b.paragraphIndex);
+  if (moments.length === 0) return generateAutoChapterPayloads(params);
+  const buildMemoryPayload = (moment: typeof moments[number]): AutoEnqueuePayload => {
+    const index = moment.paragraphIndex;
+    const raw = stripCustomXmlTags(
+      transformNovelText(params.chapter.paragraphs[index] || '', params.replaceRules, params.book.conversionMode, params.book.id, true),
+      params.stripTags || DEFAULT_STRIP_TAGS
+    ).trim();
+    const context = [index > 0 ? params.chapter.paragraphs[index - 1] : '', index + 1 < params.chapter.paragraphs.length ? params.chapter.paragraphs[index + 1] : '']
+      .map((value) => stripCustomXmlTags(transformNovelText(value, params.replaceRules, params.book.conversionMode, params.book.id, true), params.stripTags || DEFAULT_STRIP_TAGS).trim())
+      .filter(Boolean).join('\\n').slice(0, 1200);
+    const matched = matchCharactersInText(raw, params.characters, params.book.id);
+    return buildLocalAutoPayload({
+      book: params.book, chapter: params.chapter, paragraphIndex: index,
+      rawSelection: raw, contextSnippet: context, matchedChars: matched,
+      scheme: params.scheme, endpoint: params.endpoint,
+      defaultPromptMode: params.defaultPromptMode, customFocus: params.customFocus,
+    });
+  };
+  if (mode === 'ai') {
+    const chosen = moments.length <= targetCount ? moments : Array.from({ length: targetCount }, (_, i) => moments[Math.round(i * (moments.length - 1) / Math.max(1, targetCount - 1))]);
+    return chosen.map(buildMemoryPayload).sort((a, b) => a.paragraphIndex - b.paragraphIndex);
+  }
+  // Hybrid: the lexicon supplies eligible candidates; chapter memory ranks those candidates.
+  const visualCandidates = generateAutoChapterPayloads({ ...params, count: Math.min(6, targetCount * 2) });
+  const aiRank = new Map(moments.map((item, index) => [item.paragraphIndex, index]));
+  const ranked = visualCandidates
+    .map((payload) => ({ payload, rank: aiRank.get(payload.paragraphIndex) }))
+    .sort((a, b) => {
+      if (a.rank === undefined && b.rank === undefined) return a.payload.paragraphIndex - b.payload.paragraphIndex;
+      if (a.rank === undefined) return 1;
+      if (b.rank === undefined) return -1;
+      return a.rank - b.rank;
+    });
+  return ranked.slice(0, targetCount).map((item) => item.payload).sort((a, b) => a.paragraphIndex - b.paragraphIndex);
+}
+
+export function generateAutoParagraphPayloadWithMemory(params: {
+  mode: 'visual' | 'ai' | 'hybrid';
+  memory?: ChapterMemory;
+  book: Book;
+  chapter: Chapter;
+  paragraphIndex: number;
+  windowIndices?: number[];
+  excludedIndices?: Set<number>;
+  scheme: ImageScheme;
+  endpoint: ImageEndpoint;
+  characters: CharacterCard[];
+  replaceRules: ReplaceRule[];
+  defaultPromptMode: PromptMode;
+  stripTags?: string;
+  customFocus?: string;
+  recentTexts?: string[];
+  maxSearchChars?: number;
+}): AutoEnqueuePayload | null {
+  const { mode, memory } = params;
+  if (mode === 'visual' || !memory || memory.status !== 'ready' || memory.visualMoments.length === 0) {
+    return generateAutoParagraphPayload(params);
+  }
+  const visual = generateAutoParagraphPayload(params);
+  if (mode === 'hybrid') {
+    // The legacy visual selector is the eligibility gate; AI memory is used as the final preference signal.
+    if (!visual) return null;
+    const remembered = memory.visualMoments.some((item) => item.paragraphIndex === visual.paragraphIndex);
+    return visual || (remembered ? visual : null);
+  }
+  const window = new Set(params.windowIndices || []);
+  const maxChars = Math.max(1000, Math.min(100000, Math.round(params.maxSearchChars || 12000)));
+  let consumed = 0;
+  const allowed = new Set<number>();
+  params.chapter.paragraphs.forEach((paragraph, index) => {
+    if (consumed >= maxChars) return;
+    allowed.add(index);
+    consumed += paragraph.length;
+  });
+  const candidates = memory.visualMoments
+    .filter((item) => allowed.has(item.paragraphIndex))
+    .filter((item) => window.size === 0 || window.has(item.paragraphIndex))
+    .filter((item) => !params.excludedIndices?.has(item.paragraphIndex))
+    .sort((a, b) => Math.abs(a.paragraphIndex - params.paragraphIndex) - Math.abs(b.paragraphIndex - params.paragraphIndex));
+  const moment = candidates[0];
+  if (!moment) return generateAutoParagraphPayload(params);
+  const index = moment.paragraphIndex;
+  const raw = stripCustomXmlTags(transformNovelText(params.chapter.paragraphs[index] || '', params.replaceRules, params.book.conversionMode, params.book.id, true), params.stripTags || DEFAULT_STRIP_TAGS).trim();
+  const context = [index > 0 ? params.chapter.paragraphs[index - 1] : '', index + 1 < params.chapter.paragraphs.length ? params.chapter.paragraphs[index + 1] : '']
+    .map((value) => stripCustomXmlTags(transformNovelText(value, params.replaceRules, params.book.conversionMode, params.book.id, true), params.stripTags || DEFAULT_STRIP_TAGS).trim())
+    .filter(Boolean).join('\\n').slice(0, 1200);
+  return buildLocalAutoPayload({
+    book: params.book, chapter: params.chapter, paragraphIndex: index,
+    rawSelection: raw, contextSnippet: context,
+    matchedChars: matchCharactersInText(raw, params.characters, params.book.id),
+    scheme: params.scheme, endpoint: params.endpoint,
+    defaultPromptMode: params.defaultPromptMode, customFocus: params.customFocus,
+  });
+}
+
