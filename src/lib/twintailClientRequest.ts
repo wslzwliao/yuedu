@@ -278,7 +278,18 @@ export function prepareTwinTailClientBody(
           }
         }
         if (storyboardToolTransport && Array.isArray(provider.body.tools)) {
-          const currentTools = Array.isArray(body.tools) ? [...body.tools] : [];
+          const rawCurrentTools = Array.isArray(body.tools) ? body.tools : [];
+          // Keep the post-TwinTail tool list homogeneous: each provider has a
+          // different top-level schema and mixed OpenAI/native entries are invalid.
+          const currentTools = rawCurrentTools.filter((rawTool) => {
+            if (!rawTool || typeof rawTool !== 'object') return false;
+            const tool = rawTool as Record<string, unknown>;
+            if (input.protocol === 'gemini') return Array.isArray(tool.functionDeclarations);
+            if (input.protocol === 'responses') return tool.type === 'function' && typeof tool.name === 'string';
+            if (input.protocol === 'anthropic') return typeof tool.name === 'string' && 'input_schema' in tool;
+            if (input.protocol === 'openai') return tool.type === 'function' && Boolean(tool.function);
+            return true;
+          });
           for (const providerTool of provider.body.tools) {
             if (!providerTool || typeof providerTool !== 'object') continue;
             const candidate = providerTool as Record<string, unknown>;
@@ -289,14 +300,35 @@ export function prepareTwinTailClientBody(
             // The canonical provider body is already protocol-shaped. TwinTail may
             // return OpenAI-style function tools even for Anthropic; normalize any
             // restored OpenAI function definition before merging it into Anthropic.
-            const protocolTool = input.protocol === 'anthropic' && candidate.type === 'function' && candidateFn
-              ? {
-                  name: candidateFn.name,
-                  ...(typeof candidateFn.description === 'string' ? { description: candidateFn.description } : {}),
-                  input_schema: candidateFn.parameters && typeof candidateFn.parameters === 'object'
-                    ? candidateFn.parameters
-                    : { type: 'object', properties: {} },
-                }
+            const protocolTool = candidate.type === 'function' && candidateFn
+              ? input.protocol === 'anthropic'
+                ? {
+                    name: candidateFn.name,
+                    ...(typeof candidateFn.description === 'string' ? { description: candidateFn.description } : {}),
+                    input_schema: candidateFn.parameters && typeof candidateFn.parameters === 'object'
+                      ? candidateFn.parameters
+                      : { type: 'object', properties: {} },
+                  }
+                : input.protocol === 'responses'
+                  ? {
+                      type: 'function',
+                      name: candidateFn.name,
+                      ...(typeof candidateFn.description === 'string' ? { description: candidateFn.description } : {}),
+                      parameters: candidateFn.parameters && typeof candidateFn.parameters === 'object'
+                        ? candidateFn.parameters
+                        : { type: 'object', properties: {} },
+                    }
+                  : input.protocol === 'gemini'
+                    ? {
+                        functionDeclarations: [{
+                          name: candidateFn.name,
+                          ...(typeof candidateFn.description === 'string' ? { description: candidateFn.description } : {}),
+                          parameters: candidateFn.parameters && typeof candidateFn.parameters === 'object'
+                            ? candidateFn.parameters
+                            : { type: 'object', properties: {} },
+                        }],
+                      }
+                    : candidate
               : candidate;
             if (Array.isArray(candidate.functionDeclarations)) {
               const existing = currentTools.find((item) =>
