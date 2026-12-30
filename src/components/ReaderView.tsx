@@ -2502,7 +2502,10 @@ export function ReaderView({
                       </div>
                     ) : (
                       <div data-page-leaf className="flex justify-center">
-                        <div className="w-fit max-w-[260px] sm:max-w-[320px] rounded-xl overflow-hidden border border-[var(--border-hairline)] bg-[var(--bg-surface)] break-inside-avoid">
+                        <div
+                          className={`${readerSettings.inlineIllustrationWidth ? 'w-full max-w-full' : 'w-fit max-w-[260px] sm:max-w-[320px]'} rounded-xl overflow-hidden border border-[var(--border-hairline)] bg-[var(--bg-surface)] break-inside-avoid`}
+                          style={readerSettings.inlineIllustrationWidth ? { width: `${readerSettings.inlineIllustrationWidth}%`, maxWidth: `${readerSettings.inlineIllustrationWidth}%` } : undefined}
+                        >
                           <div className="relative flex items-center justify-center bg-[var(--bg-subtle)]/30">
                             <button
                               type="button"
@@ -2531,9 +2534,11 @@ export function ReaderView({
                                     : undefined
                                 }
                                 style={
-                                  isPaginated && pageSize.height > 0
-                                    ? { maxHeight: `${Math.min(280, Math.max(160, Math.floor(pageSize.height * 0.44)))}px` }
-                                    : undefined
+                                  readerSettings.inlineIllustrationMaxHeight
+                                    ? { maxHeight: `${readerSettings.inlineIllustrationMaxHeight}vh` }
+                                    : isPaginated && pageSize.height > 0
+                                      ? { maxHeight: `${Math.min(280, Math.max(160, Math.floor(pageSize.height * 0.44)))}px` }
+                                      : undefined
                                 }
                                 className={`max-w-full w-auto h-auto object-contain block ${
                                   isPaginated ? 'max-h-[280px]' : 'max-h-[320px] sm:max-h-[360px]'
@@ -3336,6 +3341,21 @@ export function ReaderView({
                         </button>
                       );
                     })}
+                  </div>
+                </div>
+
+                <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3">
+                  <div><span className="text-xs font-medium text-[var(--text-primary)]">正文插画显示尺寸</span><p className="text-[11px] text-[var(--text-muted)] mt-1">只调整正文里的预览大小，不改变原图；点击图片仍可查看大图。</p></div>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs"><span className="text-[var(--text-secondary)]">显示宽度</span><span className="tabular-nums text-[var(--text-muted)]">{readerSettings.inlineIllustrationWidth ?? 100}%</span></div>
+                    <input type="range" min={30} max={100} step={5} value={readerSettings.inlineIllustrationWidth ?? 100} onChange={(e) => onUpdateReaderSettings({ inlineIllustrationWidth: Number(e.target.value) })} className="w-full accent-[var(--accent)]" aria-label="正文插画显示宽度" />
+                    <div className="flex justify-between text-[10px] text-[var(--text-muted)]"><span>30%</span><span>100%</span></div>
+                  </div>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs"><span className="text-[var(--text-secondary)]">最大显示高度</span><span className="tabular-nums text-[var(--text-muted)]">{readerSettings.inlineIllustrationMaxHeight ? `${readerSettings.inlineIllustrationMaxHeight}vh` : '跟随原设置'}</span></div>
+                    <input type="range" min={30} max={100} step={5} value={readerSettings.inlineIllustrationMaxHeight ?? 100} onChange={(e) => onUpdateReaderSettings({ inlineIllustrationMaxHeight: Number(e.target.value) })} className="w-full accent-[var(--accent)]" aria-label="正文插画最大显示高度" />
+                    <div className="flex justify-between text-[10px] text-[var(--text-muted)]"><span>30vh</span><span>100vh</span></div>
+                    <button type="button" onClick={() => onUpdateReaderSettings({ inlineIllustrationWidth: undefined, inlineIllustrationMaxHeight: undefined })} className="text-[11px] text-[var(--accent)] hover:underline">恢复原始显示尺寸</button>
                   </div>
                 </div>
 
