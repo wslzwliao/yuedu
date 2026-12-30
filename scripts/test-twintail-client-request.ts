@@ -32,9 +32,14 @@ Object.defineProperty(globalThis, 'window', {
           delete preparedBody.temperature;
           preparedBody.max_tokens = 65536;
         }
-        if (['anthropic-tool-restore-fixture', 'responses-tool-restore-fixture', 'gemini-tool-restore-fixture'].includes(String(preparedBody.model))) {
+        if (['anthropic-tool-restore-fixture', 'responses-tool-restore-fixture', 'responses-bridge-fixture', 'gemini-tool-restore-fixture'].includes(String(preparedBody.model))) {
           // Simulate the plugin dropping the carrier definition for each native protocol.
           preparedBody.tools = [];
+        }
+        if (preparedBody.model === 'responses-bridge-fixture' && Array.isArray(preparedBody.messages)) {
+          const bridgeMessages = preparedBody.messages as Array<Record<string, unknown>>;
+          const last = bridgeMessages.at(-1);
+          if (last && typeof last.content === 'string') last.content += ' [TwinTail transformed]';
         }
         return {
           kind: 'prepared',
@@ -320,6 +325,24 @@ try {
   assert.equal(restoredResponsesTool.type, 'function');
   assert.equal(restoredResponsesTool.function, undefined, 'Responses tool does not use Chat Completions function wrapper');
   assert.ok(restoredResponsesTool.parameters && typeof restoredResponsesTool.parameters === 'object', 'Responses tool uses parameters');
+
+  const responsesBridgeBody = prepareTwinTailClientBody({
+    protocol: 'responses',
+    baseUrl: 'https://provider.example/v1',
+    apiKey: 'test-key',
+    model: 'responses-bridge-fixture',
+    messages: openAiGeminiTagMessages,
+    temperature: 0.25,
+    maxTokens: 4096,
+    twinTailToolTransport: true,
+  }).body;
+  assert.ok(Array.isArray(capturedBody.messages), 'Responses request exposes a temporary messages view to TwinTail');
+  assert.equal(responsesBridgeBody?.messages, undefined, 'temporary TwinTail messages are removed from the outgoing Responses body');
+  const bridgedResponsesInput = responsesBridgeBody?.input as Array<Record<string, unknown>>;
+  assert.ok(Array.isArray(bridgedResponsesInput), 'transformed messages are serialized back to Responses input');
+  assert.equal((bridgedResponsesInput.at(-1)?.content as Array<Record<string, unknown>>)?.[0]?.text, '【目标正文】夜幕降临。 [TwinTail transformed]', 'TwinTail message edits survive the Responses round trip');
+  const bridgedResponsesTools = responsesBridgeBody?.tools as Array<Record<string, unknown>>;
+  assert.ok(bridgedResponsesTools.some((tool) => tool.name === 'submit_story_output'), 'Responses storyboard carrier survives the native protocol bridge');
 
   const geminiRestoredBody = prepareTwinTailClientBody({
     protocol: 'gemini',
