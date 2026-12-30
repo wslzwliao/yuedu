@@ -174,8 +174,6 @@ export function scoreFemaleSceneParagraph(
 
   let positiveFromGroups = 0;
   let negativeFromGroups = 0; // <= 0
-  let femaleGateHitCount = 0;
-  let hasEnabledFemaleGate = false;
   let positiveNonGateCategoriesHit = 0;
   let positiveNonGateTotalHits = 0;
   let hardBlockHit: GroupHitResult | null = null;
@@ -187,7 +185,6 @@ export function scoreFemaleSceneParagraph(
   for (const group of activeLexicon.groups) {
     const rule = getGroupRule(group, profile);
     if (!rule.enabled || group.terms.length === 0) continue;
-    if (group.isFemaleGate) hasEnabledFemaleGate = true;
     const isNegGroup = rule.weight < 0 || Boolean(rule.hardBlock);
     const targetText = isNegGroup ? maskedForNegative : scoringText;
     const hits = matchLexiconTerms(targetText, group.terms);
@@ -213,9 +210,7 @@ export function scoreFemaleSceneParagraph(
       negativeFromGroups += delta;
     }
 
-    if (group.isFemaleGate) {
-      femaleGateHitCount += hits.length;
-    } else if (rule.weight > 0) {
+    if (!group.isFemaleGate && rule.weight > 0) {
       positiveNonGateCategoriesHit += 1;
       positiveNonGateTotalHits += hits.length;
     }
