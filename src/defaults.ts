@@ -39,6 +39,11 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   bgImageTextTone: 'auto',
   manualGenPreference: '',
   imageRoutingMode: 'round-robin',
+  shushanEnabled: false,
+  shushanCaptureEnabled: false,
+  shushanRecallEnabled: false,
+  shushanPersonaEnabled: false,
+  shushanAutoCreateNpc: false,
 };
 
 export const DEFAULT_STRIP_TAGS =
