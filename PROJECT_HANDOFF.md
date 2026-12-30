@@ -1163,3 +1163,5 @@ CI 证据：
 - 真实 Gemini / Responses / Anthropic 服务商端点联调仍未完成；这些是协议适配与回归 fixture，不等同于真实服务端验证。
 
 - 补充修复：Anthropic 多个连续 tool/function 结果会合并到同一条 user message 的多个 `tool_result` blocks，避免生成连续分离的 user tool-result 消息；对应 fixture 断言多个 `tool_use_id` 都保留。该项在 run 52691027998 完成后追加，需由后续 CI 再验证。
+
+- 再补充 Anthropic 元数据往返：assistant `tool_use` 的 `cache_control` block metadata 在转为下一轮原生 Anthropic messages 时一并保留，并加入回归断言。
