@@ -880,7 +880,7 @@ export default function App() {
             });
           }}
           onEnqueueImage={(payload) => {
-            const userWish = mergeGenerationPreference(payload.userWish, readerSettings.manualGenPreference);
+            const userWish = mergeGenerationPreference(undefined, readerSettings.manualGenPreference);
             imageQueue.enqueue({ ...payload, ...(userWish ? { userWish } : {}) });
           }}
           onOpenLightbox={(ill) => setLightboxIll(ill)}
