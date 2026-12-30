@@ -47,25 +47,33 @@ export function ShushanMemoryPanel({ books, activeBookId }: Props) {
     if (!books.some((book) => book.id === bookId)) setBookId(activeBookId || books[0]?.id || '');
   }, [books, activeBookId, bookId]);
 
-  const refresh = () => {
-    if (!bookId) { setRecords([]); return; }
+  const refresh = (): boolean => {
+    if (!bookId) { setRecords([]); return true; }
     const api = getMemoApi();
-    if (!api) { setMessage('TwinTail 原版接口尚未就绪，请刷新页面后重试'); setRecords([]); return; }
+    if (!api) return false;
     try {
       const rows = api.getShushanNpcMemosForSession?.(sessionKey(bookId));
       setRecords(Array.isArray(rows) ? rows as TwinTailNpcMemo[] : []);
+      return true;
     } catch {
       setMessage('读取 TwinTail 原版人物档案失败');
+      return true;
     }
   };
 
   useEffect(() => {
     setLoading(true);
-    const timer = window.setTimeout(() => {
-      refresh();
+    setMessage('');
+    if (refresh()) { setLoading(false); return; }
+    const poll = window.setInterval(() => {
+      if (refresh()) { setLoading(false); window.clearInterval(poll); window.clearTimeout(timeout); }
+    }, 250);
+    const timeout = window.setTimeout(() => {
+      window.clearInterval(poll);
       setLoading(false);
-    }, 0);
-    return () => window.clearTimeout(timer);
+      setMessage('TwinTail 原版接口尚未就绪，请刷新页面后重试');
+    }, 10_000);
+    return () => { window.clearInterval(poll); window.clearTimeout(timeout); };
   }, [bookId]);
 
   const save = () => {
