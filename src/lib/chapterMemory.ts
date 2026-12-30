@@ -79,10 +79,10 @@ export function renderChapterMemoryContext(memories: ChapterMemory[], maxChars =
       memory.keyEvents.length ? '事件：' + memory.keyEvents.slice(0, 8).join('；') : '',
       memory.characters.length ? '人物：' + memory.characters.slice(0, 12).map((item) => item.name + (item.state ? '（' + item.state + '）' : '')).join('、') : '',
       memory.scenes.length ? '场景：' + memory.scenes.slice(0, 8).map((item) => item.location + (item.mood ? '（' + item.mood + '）' : '')).join('、') : '',
-    ].filter(Boolean).join('\\n');
+    ].filter(Boolean).join('\n');
     if (chunk) chunks.push(chunk);
   }
-  return chunks.join('\\n\\n').slice(-Math.max(500, Math.min(12000, maxChars)));
+  return chunks.join('\n\n').slice(-Math.max(500, Math.min(12000, maxChars)));
 }
 
 /** Record only successfully saved illustrations; queue failures never alter memory. */
