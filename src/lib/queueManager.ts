@@ -11,13 +11,15 @@ import type {
   PromptPreset,
   QueueTask,
   ReplaceRule,
+  Chapter,
 } from '../types';
 import {
   buildCharacterSyncInstruction,
   parseCharacterUpdatesFromRaw,
   type ExtractedCharacterDraft,
 } from './characterExtractor';
-import { saveIllustration, loadCharacterMemory, saveCharacterMemory, loadKV } from './db';
+import { saveIllustration, getChapterMemory, saveChapterMemory, loadCharacterMemory, saveCharacterMemory, loadKV } from './db';
+import { appendChapterIllustrationMemory } from './chapterMemory';
 import { localAiPlugin, type LocalAiSettings } from './localAiPlugin';
 import {
   formatChapterCastHint,
@@ -1218,7 +1220,35 @@ class ImageQueueManager {
         },
       };
 
-      if (!task.previewOnly) await saveIllustration(illustration);
+      if (!task.previewOnly) {
+        await saveIllustration(illustration);
+        // Illustration history is secondary metadata: only record after the image
+        // is durably saved, and never let a memory write failure fail the image task.
+        try {
+          const chapterMemory = await getChapterMemory(task.chapterId);
+          const chapterRef: Chapter = {
+            id: task.chapterId,
+            bookId: task.bookId,
+            index: task.chapterIndex,
+            title: task.chapterTitle,
+            paragraphs: [],
+          };
+          const summary = (task.rawSelection || task.bodyPrompt || task.positivePrompt || '')
+            .replace(/\\s+/g, ' ')
+            .trim()
+            .slice(0, 400);
+          if (summary) {
+            await saveChapterMemory(appendChapterIllustrationMemory(chapterMemory, chapterRef, {
+              id: illustration.id,
+              paragraphIndex: task.paragraphIndex,
+              summary,
+              createdAt: illustration.createdAt,
+            }));
+          }
+        } catch {
+          // The saved image remains successful even if its optional memory update fails.
+        }
+      }
       task.status = 'done';
       task.resultId = illustration.id;
       saveRunHistory(finishRunRecord(loadRunHistory(), imageRun.record.id, { status: 'success', outputPreview: 'illustration:' + illustration.id, attempts: attemptsUsed }));
