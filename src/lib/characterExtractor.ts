@@ -87,7 +87,7 @@ export function parseExtractedCharacters(
     const rec = item as Record<string, unknown>;
     const name = typeof rec.name === 'string' ? rec.name.trim() : '';
     const appearanceTags = typeof rec.appearanceTags === 'string' ? rec.appearanceTags.trim() : '';
-    if (!name || !appearanceTags) continue;
+    if (!name || !hasSpecificAppearance(appearanceTags)) continue;
     const aliases = Array.isArray(rec.aliases)
       ? rec.aliases.map((a) => (typeof a === 'string' ? a.trim() : '')).filter(Boolean)
       : [];
@@ -370,6 +370,21 @@ export function buildCharacterSyncInstruction(
     'personality、history、status、gender 仅在正文明确提供依据时填写；不得推测或把暂时行为当成稳定性格。',
     `已有角色档案参考：\n${summary}`,
   ].join('\n');
+}
+
+const GENERIC_APPEARANCE_ONLY = new Set([
+  '1girl', '2girls', '3girls', '1boy', '2boys', '3boys', 'girl', 'girls', 'boy', 'boys',
+  'woman', 'women', 'man', 'men', 'female', 'male', 'person', 'beautiful', 'pretty',
+  'cute', 'solo', 'multiple girls', 'multiple boys',
+]);
+
+function hasSpecificAppearance(appearanceTags: string): boolean {
+  const normalized = appearanceTags.trim().toLowerCase();
+  if (!normalized) return false;
+  const parts = normalized.split(/[,，;；\\n]+/).map((part) => part.trim()).filter(Boolean);
+  const specific = parts.filter((part) => !GENERIC_APPEARANCE_ONLY.has(part));
+  // Do not allow a category label such as "1girl" to create or overwrite a character card.
+  return specific.length > 0 && (parts.length > 1 || specific.some((part) => part.length >= 8));
 }
 
 export function parseCharacterUpdatesFromRaw(
