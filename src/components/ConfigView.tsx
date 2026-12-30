@@ -43,20 +43,14 @@ import {
   type SillyTavernImportPreview,
 } from '../lib/sillyTavernPreset';
 import {
-  applyOutputReplaceRules,
-  applyReplaceRules,
+  applyConversion,
   parseStripTagList,
   stripCustomXmlTags,
-  transformNovelText,
-  type ReplaceRuleScope,
 } from '../lib/textEngine';
-import { AuditFilterPanel } from './AuditFilterPanel';
 import { VisualSceneLexiconPanel } from './VisualSceneLexiconPanel';
-import { TextCleaningPanel } from './TextCleaningPanel';
 import { SystemUpdatePanel } from './SystemUpdatePanel';
-import { LocalAiPluginPanel } from './LocalAiPluginPanel';
-import { prepareReaderPromptMessages } from '../lib/auditFilterReaderAdapter';
 import { translatePromptText } from '../lib/translator';
+import { TranslatorSettingsPanel } from './TranslatorSettingsPanel';
 import { fetchAiWithRotation } from '../lib/aiEndpointRouter';
 import type {
   AiFallbackEndpoint,
@@ -77,7 +71,6 @@ import type {
   PromptRole,
   QueueTask,
   ReaderSettings,
-  ReplaceRule,
 } from '../types';
 
 interface ConfigViewProps {
@@ -90,7 +83,6 @@ interface ConfigViewProps {
   presets: PromptPreset[];
   schemes: ImageScheme[];
   characters: CharacterCard[];
-  replaceRules: ReplaceRule[];
   queueTasks: QueueTask[];
   readerSettings: ReaderSettings;
   activePresetId: string;
@@ -105,7 +97,6 @@ interface ConfigViewProps {
   onSetPresets: (next: PromptPreset[]) => void;
   onSetSchemes: (next: ImageScheme[]) => void;
   onSetCharacters: (next: CharacterCard[]) => void;
-  onSetReplaceRules: (next: ReplaceRule[]) => void;
   onSetActivePresetId: (id: string) => void;
   onSetActiveSchemeId: (id: string) => void;
   onSetActiveEndpointId: (id: string) => void;
@@ -224,6 +215,7 @@ const SECTION_TABS: Array<{ id: ConfigSection; label: string }> = [
   { id: 'schemes', label: '画风方案' },
   { id: 'characters', label: '角色卡' },
   { id: 'visual-lexicon', label: '视觉词库' },
+  { id: 'translation', label: '翻译设置' },
   { id: 'twintail', label: '双马尾接入' },
   { id: 'system', label: '系统更新' },
 ];
@@ -239,7 +231,6 @@ export function ConfigView(props: ConfigViewProps) {
     presets,
     schemes,
     characters,
-    replaceRules,
     queueTasks,
     readerSettings,
     activePresetId,
@@ -254,7 +245,6 @@ export function ConfigView(props: ConfigViewProps) {
     onSetPresets,
     onSetSchemes,
     onSetCharacters,
-    onSetReplaceRules,
     onSetActivePresetId,
     onSetActiveSchemeId,
     onSetActiveEndpointId,
@@ -269,11 +259,6 @@ export function ConfigView(props: ConfigViewProps) {
   const [characterAppearanceDrafts, setCharacterAppearanceDrafts] = useState<Record<string, { appearanceTags: string; appearanceDescriptionZh: string }>>({});
   const autoCharacterTranslationIdsRef = useRef<Set<string>>(new Set());
   const [editingPresetId, setEditingPresetId] = useState(activePresetId || presets[0]?.id || '');
-  const [ruleTestInput, setRuleTestInput] = useState(
-    '这是一个<ta_plan>计划块</ta_plan>【广告示例】静静地站著的测试句子。'
-  );
-  const [ruleTestBookId, setRuleTestBookId] = useState('');
-  const [ruleTestScope, setRuleTestScope] = useState<ReplaceRuleScope>('promptInput');
 
   // SillyTavern preset import preview & collapsible section state
   const [stImportPreview, setStImportPreview] = useState<SillyTavernImportPreview | null>(null);
@@ -302,7 +287,6 @@ export function ConfigView(props: ConfigViewProps) {
   const [extractDrafts, setExtractDrafts] = useState<Array<ExtractedCharacterDraft & { selected: boolean }>>([]);
 
   const presetImportRef = useRef<HTMLInputElement>(null);
-  const rulesImportRef = useRef<HTMLInputElement>(null);
 
   const notify = (msg: string) => {
     setStatusMessage(msg);
@@ -578,13 +562,7 @@ export function ConfigView(props: ConfigViewProps) {
       const rawText = slice
         .map((ch) => `【${ch.title}】\n${ch.paragraphs.join('\n')}`)
         .join('\n\n');
-      const cleaned = transformNovelText(
-        rawText,
-        replaceRules,
-        targetBook.conversionMode,
-        targetBook.id,
-        true
-      );
+      const cleaned = applyConversion(rawText, targetBook.conversionMode);
 
       const existingForBook = characters.filter((c) => !c.bookId || c.bookId === targetBook.id);
       const messages = buildCharacterExtractionMessages({
@@ -603,7 +581,6 @@ export function ConfigView(props: ConfigViewProps) {
         });
       }
 
-      const filtered = prepareReaderPromptMessages(messages);
       const runStart = createRunRecord(loadRunHistory(), {
         kind: 'character-extraction', bookId: targetBook.id, model: openaiConfig.model,
         endpoint: openaiConfig.baseUrl, inputPreview: cleaned.slice(0, 3000),
@@ -612,7 +589,6 @@ export function ConfigView(props: ConfigViewProps) {
       saveRunHistory(runStart.history);
       let drafts: ExtractedCharacterDraft[] = [];
       try {
-        if (filtered.stats.changedMessages > 0) console.info('[audit-filter]', filtered.summary);
         const { response: res } = await fetchAiWithRotation(
           openaiConfig,
           (endpoint) => ({
@@ -620,7 +596,7 @@ export function ConfigView(props: ConfigViewProps) {
             protocol: endpoint.protocol,
             apiKey: endpoint.apiKey,
             model: endpoint.model,
-            messages: filtered.messages,
+            messages,
             temperature: 0.4,
             maxTokens: 1600,
           }),
@@ -804,24 +780,6 @@ export function ConfigView(props: ConfigViewProps) {
     setStImportPreview(null);
     setStPanelExpanded(false);
     notify(`已从酒馆预设创建《${created.name}》（共 ${stOnlyBlocks.length} 条酒馆条目）`);
-  };
-
-  const handleImportRules = async (file: File) => {
-    try {
-      const text = await file.text();
-      const parsed = JSON.parse(text) as { rules?: ReplaceRule[] } | ReplaceRule[];
-      const incoming = Array.isArray(parsed)
-        ? parsed
-        : Array.isArray(parsed.rules)
-          ? parsed.rules
-          : [];
-      if (incoming.length === 0) throw new Error('JSON 中未找到有效规则');
-      const normalized = incoming.map((r) => ({ ...r, id: makeId('rule') }));
-      onSetReplaceRules([...replaceRules, ...normalized]);
-      notify(`已导入 ${normalized.length} 条替换规则`);
-    } catch (err) {
-      notify(err instanceof Error ? err.message : '导入规则失败');
-    }
   };
 
   return (
@@ -2816,321 +2774,11 @@ export function ConfigView(props: ConfigViewProps) {
         );
       })()}
 
-      {/* 5. Replace & Purify Rules */}
-      {section === 'rules' && (
-        <div className="space-y-5 pt-6">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-sm text-[var(--text-secondary)]">
-              无损批量修正错别字或清理广告词，关闭或删除规则即可随时恢复原文
-            </p>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() =>
-                  onSetReplaceRules([
-                    {
-                      id: makeId('rule'),
-                      name: '新替换规则',
-                      pattern: '',
-                      replacement: '',
-                      isRegex: true,
-                      enabled: true,
-                      applyToReader: true,
-                      applyToPrompt: true,
-                      applyToOutput: false,
-                    },
-                    ...replaceRules,
-                  ])
-                }
-                className="h-10 px-3 rounded-lg bg-[var(--accent)] text-white text-xs font-medium flex items-center gap-1"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>新增规则</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => rulesImportRef.current?.click()}
-                className="h-10 px-3 rounded-lg border border-[var(--border-hairline)] text-xs font-medium flex items-center gap-1"
-              >
-                <Upload className="w-3.5 h-3.5" />
-                <span>导入</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => downloadJson('inkframe-replace-rules.json', { rules: replaceRules })}
-                className="h-10 px-3 rounded-lg border border-[var(--border-hairline)] text-xs font-medium flex items-center gap-1"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>导出</span>
-              </button>
-              <input
-                ref={rulesImportRef}
-                type="file"
-                accept=".json,application/json"
-                className="hidden"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) void handleImportRules(file);
-                  e.target.value = '';
-                }}
-              />
-            </div>
-          </div>
-
-          <div className="space-y-3">
-            {replaceRules.map((rule) => {
-              const updateRule = (patch: Partial<ReplaceRule>) => {
-                onSetReplaceRules(replaceRules.map((r) => (r.id === rule.id ? { ...r, ...patch } : r)));
-              };
-              return (
-                <div
-                  key={rule.id}
-                  className={`p-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-3 ${
-                    rule.enabled ? '' : 'opacity-65'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={rule.enabled}
-                      onChange={(e) => updateRule({ enabled: e.target.checked })}
-                      className="w-4 h-4 accent-[var(--accent)]"
-                      aria-label="启用规则"
-                    />
-                    <input
-                      type="text"
-                      value={rule.name}
-                      onChange={(e) => updateRule({ name: e.target.value })}
-                      placeholder="规则名称"
-                      className="flex-1 min-w-[140px] h-9 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-medium"
-                    />
-                    <select
-                      value={rule.bookId || ''}
-                      onChange={(e) => updateRule({ bookId: e.target.value || undefined })}
-                      className="h-9 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
-                    >
-                      <option value="">全部小说</option>
-                      {books.map((b) => (
-                        <option key={b.id} value={b.id}>
-                          {b.title}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() => onSetReplaceRules(replaceRules.filter((r) => r.id !== rule.id))}
-                      aria-label="删除规则"
-                      className="w-9 h-9 flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--danger)]"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <input
-                      type="text"
-                      value={rule.pattern}
-                      onChange={(e) => updateRule({ pattern: e.target.value })}
-                      placeholder="查找文本或正则（支持 /词/gi）"
-                      className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular"
-                    />
-                    <input
-                      type="text"
-                      value={rule.replacement}
-                      onChange={(e) => updateRule({ replacement: e.target.value })}
-                      placeholder="替换为（留空表示删除）"
-                      className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
-                    />
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-[var(--text-secondary)]">
-                    <label className="flex items-center gap-1.5 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={rule.isRegex}
-                        onChange={(e) => updateRule({ isRegex: e.target.checked })}
-                        className="accent-[var(--accent)]"
-                      />
-                      <span>正则表达式</span>
-                    </label>
-                    <label className="flex items-center gap-1.5 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={rule.applyToReader !== false}
-                        onChange={(e) => updateRule({ applyToReader: e.target.checked })}
-                        className="accent-[var(--accent)]"
-                      />
-                      <span>用于阅读显示</span>
-                    </label>
-                    <label className="flex items-center gap-1.5 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={rule.applyToPrompt}
-                        onChange={(e) => updateRule({ applyToPrompt: e.target.checked })}
-                        className="accent-[var(--accent)]"
-                      />
-                      <span>发送 AI 前替换正文</span>
-                    </label>
-                    <label className="flex items-center gap-1.5 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(rule.applyToOutput)}
-                        onChange={(e) => updateRule({ applyToOutput: e.target.checked })}
-                        className="accent-[var(--accent)]"
-                      />
-                      <span>AI 输出后替换/删除</span>
-                    </label>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Custom XML tag stripping */}
-          <div className="p-4 sm:p-5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                  自定义清洗标签（XML）
-                </h2>
-                <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                  在发送给 AI 提炼提示词前与解析 AI 返回结果时，自动剥离以下成对标签块（逗号分隔，已内置常见非正文/思考标签）。请勿填入正文标签。
-                </p>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() =>
-                    onSetOpenaiConfig({
-                      ...openaiConfig,
-                      customStripTags: DEFAULT_STRIP_TAGS,
-                    })
-                  }
-                  className="h-8 px-2.5 rounded-lg border border-[var(--border-hairline)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                >
-                  恢复默认
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onSetOpenaiConfig({
-                      ...openaiConfig,
-                      customStripTags: '',
-                    })
-                  }
-                  className="h-8 px-2.5 rounded-lg border border-[var(--border-hairline)] text-xs text-[var(--text-muted)] hover:text-[var(--danger)]"
-                >
-                  清空
-                </button>
-              </div>
-            </div>
-            <textarea
-              rows={3}
-              value={openaiConfig.customStripTags ?? DEFAULT_STRIP_TAGS}
-              onChange={(e) =>
-                onSetOpenaiConfig({
-                  ...openaiConfig,
-                  customStripTags: e.target.value,
-                })
-              }
-              placeholder="例如：ta_plan, ta_status, thinking, thought, cot"
-              className="w-full p-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono-tabular leading-relaxed focus:outline-none focus:border-[var(--accent)]"
-            />
-            <p className="text-[11px] text-[var(--text-muted)]">
-              当前生效标签数：
-              <span className="font-mono-tabular text-[var(--text-secondary)]">
-                {parseStripTagList(openaiConfig.customStripTags ?? DEFAULT_STRIP_TAGS).length}
-              </span>{' '}
-              个（不会删除你的原文内容）
-            </p>
-          </div>
-
-          {/* Live test bench */}
-          <div className="p-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-medium text-[var(--text-secondary)]">规则效果实时测试</span>
-              <div className="flex items-center gap-2">
-                <select
-                  value={ruleTestScope}
-                  onChange={(e) => setRuleTestScope(e.target.value as ReplaceRuleScope)}
-                  className="h-8 px-2 rounded-md bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
-                >
-                  <option value="reader">阅读显示</option>
-                  <option value="promptInput">发送前正文（含标签清洗）</option>
-                  <option value="promptOutput">AI 输出后（含标签清洗）</option>
-                </select>
-                <select
-                  value={ruleTestBookId}
-                  onChange={(e) => setRuleTestBookId(e.target.value)}
-                  className="h-8 px-2 rounded-md bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
-                >
-                  <option value="">仅全局规则</option>
-                  {books.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      含《{b.title}》规则
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-            <input
-              type="text"
-              value={ruleTestInput}
-              onChange={(e) => setRuleTestInput(e.target.value)}
-              className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
-            />
-            <p className="text-sm text-[var(--text-primary)] bg-[var(--bg-canvas)] px-3 py-2.5 rounded-lg border border-[var(--border-hairline)] break-words">
-              {ruleTestScope === 'promptOutput'
-                ? applyOutputReplaceRules(
-                    stripCustomXmlTags(
-                      ruleTestInput,
-                      openaiConfig.customStripTags ?? DEFAULT_STRIP_TAGS,
-                      { stripUnclosed: true }
-                    ),
-                    replaceRules,
-                    ruleTestBookId || '__global__'
-                  )
-                : ruleTestScope === 'promptInput'
-                  ? stripCustomXmlTags(
-                      applyReplaceRules(
-                        ruleTestInput,
-                        replaceRules,
-                        ruleTestBookId || '__global__',
-                        'promptInput'
-                      ),
-                      openaiConfig.customStripTags ?? DEFAULT_STRIP_TAGS
-                    )
-                  : applyReplaceRules(
-                      ruleTestInput,
-                      replaceRules,
-                      ruleTestBookId || '__global__',
-                      'reader'
-                    )}
-            </p>
-          </div>
-        </div>
-      )}
-
-      {/* 6. Raw-text Cleaning & Prompt Audit */}
-      {section === 'cleaning' && (
-        <TextCleaningPanel characters={characters} activeBookId={activeBookId || undefined} />
-      )}
       {section === 'visual-lexicon' && (
-        <VisualSceneLexiconPanel
-          books={books}
-          activeBookId={activeBookId}
-          characters={characters}
-          replaceRules={replaceRules}
-          schemes={schemes}
-          activeSchemeId={activeSchemeId}
-          defaultPromptMode={openaiConfig.promptMode}
-          stripTags={openaiConfig.customStripTags}
-        />
+        <VisualSceneLexiconPanel books={books} activeBookId={activeBookId} characters={characters} schemes={schemes} activeSchemeId={activeSchemeId} defaultPromptMode={openaiConfig.promptMode} stripTags={openaiConfig.customStripTags} />
       )}
-      {section === 'audit' && <AuditFilterPanel />}
-      {section === 'local-ai' && <LocalAiPluginPanel />}
+      {section === 'translation' && <TranslatorSettingsPanel />}
 
-      {/* 7. Local Manual Git Update */}
       {section === 'twintail' && (
         <div className="space-y-6 pt-6">
           <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3">
