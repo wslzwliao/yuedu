@@ -33,5 +33,16 @@ assert.equal(parsed.scenes.length, 1);
 assert.equal(parsed.visualMoments.length, 1);
 assert.equal(parsed.visualMoments[0].paragraphIndex, 1);
 assert.equal(parsed.sourceContentHash, hashChapterContent(chapter));
+const previousChapterMemory = {
+  id: 'chapter-0', bookId: 'book-1', chapterId: 'chapter-0', chapterIndex: 0,
+  chapterTitle: '前一章', version: 1 as const, status: 'ready' as const,
+  summary: '前一章摘要', keyEvents: [], characters: [], scenes: [], visualMoments: [],
+  illustrationHistory: [{ illustrationId: 'old-illustration', paragraphIndex: 0, summary: '前一章插图', createdAt: 1 }],
+  updatedAt: 1,
+};
+const parsedWithPrevious = parseChapterMemoryResponse(JSON.stringify({
+  summary: '新章节摘要', keyEvents: [], characters: [], scenes: [], visualMoments: [],
+}), chapter, previousChapterMemory);
+assert.equal(parsedWithPrevious.illustrationHistory.length, 0, 'previous chapter illustration history must not leak into this chapter');
 assert.throws(() => parseChapterMemoryResponse('not json', chapter));
 console.log('Chapter memory AI tests passed.');
