@@ -1735,7 +1735,17 @@ export function ConfigView(props: ConfigViewProps) {
               </button>
               <button
                 type="button"
-                onClick={() => downloadJson('inkframe-presets.json', { version: 1, presets })}
+                onClick={() => {
+                  if (!activePreset) {
+                    notify('请先选择要导出的预设');
+                    return;
+                  }
+                  const safeName = activePreset.name.trim().replace(/[\\\\/:*?"<>|]/g, '_') || 'preset';
+                  downloadJson(`inkframe-${safeName}.json`, {
+                    version: 1,
+                    presets: [activePreset],
+                  });
+                }}
                 className="h-10 px-3 rounded-lg border border-[var(--border-hairline)] text-xs font-medium flex items-center gap-1"
               >
                 <Download className="w-3.5 h-3.5" />
