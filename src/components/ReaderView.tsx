@@ -862,6 +862,7 @@ export function ReaderView({
       defaultPromptMode: openaiConfig.promptMode,
       stripTags: openaiConfig.customStripTags,
       customFocus: readerSettings.autoGenCustomFocus,
+      maxSearchChars: readerSettings.autoGenMaxSearchChars ?? 12000,
     });
     if (payloads.length === 0) {
       showAutoToast('本章未检测到符合条件的女性人物画面，已跳过');
