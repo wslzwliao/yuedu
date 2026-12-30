@@ -1072,3 +1072,26 @@ CI 证据：
 - 新增回归 fixture：模拟 TwinTail 分别移除 Anthropic、Responses、Gemini 原生工具定义，验证恢复后的 schema 各自符合协议，且 Gemini 不会混入 OpenAI wrapper。
 - 代码提交：`13f857a628132db1592743b0f9327a84cf282066`；测试提交：`242fd84ed2f51f58bb168008bdfb0caa2000c571`。测试提交的 Actions 结果待查询。
 - 该修复只验证 provider tool schema 恢复，不代表 Responses `input` 或 Gemini 原生 `contents` 已能被 TwinTail 原版分类为 `baibai_image_tag`；原生协议的 Tag 分类/可逆消息桥接仍是后续独立工作。
+
+## 27. 原生 Responses / Gemini 请求桥接（2026-12-30）
+
+### Responses API
+- 原版 TwinTail 的主分类/改写入口要求 body.messages，Responses API 使用 input，此前会被 messages-array-unavailable 旁路，不能识别柏宝绘 Tag。
+- providerProtocols.ts 新增共享 responsesInputFromMessages()，用于将 provider-neutral messages 序列化为 Responses API 的 input 项，包含普通消息、function_call 与 function_call_output。
+- twintailClientRequest.ts 现在只在调用 TwinTail 时临时附加 messages 视图；TwinTail 处理后把变更后的 messages 序列化回 input，并删除临时 messages，不向 Responses 服务商发送非标准字段。
+- 新增 bridge fixture：模拟 TwinTail 改写消息与移除 carrier，验证变更回写到 Responses input、工具定义恢复、临时字段不泄漏。
+- CI run 52686611125 success（TypeScript、请求适配测试及 production build 全部通过）。
+- 相关提交：cb80dd407d60039a0130833bd14f15670fdc76d4、1e818a3407d1cdfbcb1e3a92864a10a7794df8f3、ce13db205286541a67844ffcdd85e77547a17a5e、49caaa0f2e18415ca35df3d8540c0901c5a7455f。
+
+### Gemini 原生 contents
+- 原版 prepareRequest() 会根据 contents 进入 Google 原生处理分支，但原版 Tag classifier 只从 messages 识别柏宝绘请求；直接把完整 messages 与 contents 并列传入，又会让原版误走 OpenAI-compatible 分支。
+- 采用最小桥接标记：仅当 yuedu 已识别为符合模型资格的柏宝绘 Tag 请求时，临时附加一条仅含原版 companion metadata header 的 classifier message，并设置内部标记 __yueduGoogleNativeBridge。
+- vendored TwinTail 的 isGoogleNative 判断增加了这个内部标记分支，使原版仍进入 Google 原生 contents 处理路径，同时 classifier 能看到 Tag marker；provider body 返回前移除临时 messages 和内部标记，原生 contents / generationConfig 保持原样。
+- assembly integrity check 已要求该兼容分支存在，避免后续重新组装时意外丢失。
+- 测试覆盖临时 marker、contents 保留、generationConfig 保留、工具定义恢复及临时字段清理。此为 adapter/mock contract 与构建完整性验证，尚不等于真实 Gemini 原生 endpoint 联调或运行时 TwinTail 分类日志验证。
+- 相关提交：9eea658ea5bc18198266dd8ae5bef7a1ab778dbe、fc5fe6aac39709e2e4673d70247ce3578368a27b、90b7b3398238e38867d9b3903ef9180d9e4faa23、99791620516a05ed69a796b549387594e18d8120。对应 CI run 52686747015 提交时处于运行中，结果待确认。
+
+### 当前边界
+- 原生思维链不是适配目标；保留 TwinTail 原版默认的 pluginNativeThinkingMode=forbid，不额外开发隐藏思维链传递。
+- Responses 与 Gemini 原生现在已有桥接实现和 fixture，但仍需要真实 provider endpoint 验证。
+- Gemini 原生桥接刻意只提供分类标记，不复制整段原生 contents 到 messages，避免重复计入 token 和误触发 OpenAI-compatible 请求分支。
