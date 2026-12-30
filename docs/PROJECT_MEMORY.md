@@ -153,3 +153,10 @@
 - 两套 suffix 均包含 NSFW/mature/adult、sensual/erotic atmosphere、表情、身体细节、服装、姿态和光影标签。使用成人剧情时应确保画面角色明确成年；项目通用年龄一致性规则仍然生效。
 - 不把 child/underage 加入通用负面词，以免正常故事角色被一概排除；不使用具体在世画师姓名作为风格标签。
 - IndexedDB 通过 `builtInSchemesV5Seeded` 一次性刷新两套内置方案，保留用户自建方案和当前选中项。
+
+## 全局生图个人喜好与正文插画显示尺寸
+
+- 阅读器「个人喜好」字段为 `ReaderSettings.manualGenPreference`。主程序 `src/App.tsx` 的统一阅读器生图接线通过 `mergeGenerationPreference()` 将其与入口自带的 `userWish` 合并、去重，再传给 `imageQueue.enqueueFromSelection()` 或 `imageQueue.enqueue()`。
+- 覆盖阅读器手动选区、自动章节/翻页 AI 提炼、本地直发、手动补图、画风预览，以及灯箱智能重绘/原词重绘。个人喜好作为附加偏好，不替代正文、角色卡或现有入口指令；队列提示词层继续按原有 userWish 通路处理。
+- `ReaderSettings.inlineIllustrationWidth`（百分比）和 `inlineIllustrationMaxHeight`（vh）控制正文内 AI 插画预览宽度与最大高度。两个字段均为可选；未设置时完全沿用原来的宽度/高度限制。设置只作用于正文内联插画，不影响原图数据、生成分辨率、灯箱大图或画廊缩略图。
+- 阅读器设置抽屉提供宽度与最大高度滑块，以及「恢复原始显示尺寸」按钮。默认不写入新字段，保持升级前排版。
