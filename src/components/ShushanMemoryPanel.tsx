@@ -14,7 +14,7 @@ interface TwinTailNpcMemo {
   locked: boolean;
   createdAt: number;
   lastSeenAt: number;
-  revisions: Array<{ at?: number; source?: string }>;
+  revisions: Array<{ at?: number; source?: string; gender?: string; stature?: string; experience?: string; persona?: string; mind?: { tierCode?: string; age?: number | null; grade?: string; note?: string } }>;
 }
 
 function getMemoApi() {
@@ -119,6 +119,19 @@ export function ShushanMemoryPanel({ books, activeBookId }: Props) {
     refresh();
   };
 
+  const rollback = (record: TwinTailNpcMemo) => {
+    const api = getMemoApi();
+    const previous = record.revisions?.[record.revisions.length - 1];
+    if (!api || !previous) return;
+    const result = api.upsertShushanNpcMemoManual?.({
+      name: record.name, aliases: record.aliases, gender: previous.gender || '',
+      stature: previous.stature || '', experience: previous.experience || '', persona: previous.persona || '',
+      mind: previous.mind || { tierCode: '', age: null, grade: '', note: '' },
+    }, sessionKey(bookId));
+    if (result?.ok) { setMessage('已按原版历史记录恢复上一版本'); refresh(); }
+    else setMessage('原版历史版本恢复失败');
+  };
+
   return (
     <section className="rounded-xl border border-[var(--border-hairline)] p-3 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -158,6 +171,7 @@ export function ShushanMemoryPanel({ books, activeBookId }: Props) {
                   <p className="text-[10px] text-[var(--text-muted)]">{[record.gender, record.aliases?.join('、')].filter(Boolean).join(' · ')}</p>
                 </div>
                 <div className="flex shrink-0 gap-2">
+                  <button type="button" disabled={!record.revisions?.length} onClick={() => rollback(record)} className="text-xs text-[var(--text-secondary)] disabled:opacity-40">回滚</button>
                   <button type="button" onClick={() => toggleLock(record)} className="text-xs text-[var(--accent)]">{record.locked ? '解除锁定' : '锁定'}</button>
                   <button type="button" onClick={() => remove(record)} className="text-xs text-[var(--text-muted)]">删除</button>
                 </div>
