@@ -7,6 +7,7 @@ import {
   AGE_CONSISTENCY_INSTRUCTION,
   STRICT_SCENE_BOUNDARY_INSTRUCTION,
   detectInvalidPrompt,
+  ensureSelectionInMessages,
   extractCharCaptionsFromRaw,
   isV4PlusModel,
   parseLlmPromptOutput,
@@ -35,6 +36,21 @@ assert.match(AGE_CONSISTENCY_INSTRUCTION, /Never age up a child/);
 assert.match(AGE_CONSISTENCY_INSTRUCTION, /Preserve each character's canonical age/);
 assert.doesNotMatch(AGE_CONSISTENCY_INSTRUCTION, /non-sexualized/);
 assert.match(STRICT_SCENE_BOUNDARY_INSTRUCTION, /自动选段剧情推断模式/);
+const inferredMessages = ensureSelectionInMessages(
+  [{ role: 'system', content: 'test' }],
+  '她走进房间，停在窗边。',
+  {
+    contextSnippet: '她刚刚收起信件，转身走向房间。',
+    userWish: '【自动选段剧情推断模式】推断当前动作。',
+  }
+);
+assert.match(inferredMessages[inferredMessages.length - 1].content, /用于识别角色并推断目标角色当前动作的合理延续/);
+const ordinaryMessages = ensureSelectionInMessages(
+  [{ role: 'system', content: 'test' }],
+  '她走进房间，停在窗边。',
+  { contextSnippet: '她刚刚收起信件。' }
+);
+assert.match(ordinaryMessages[ordinaryMessages.length - 1].content, /仅用于确认人称指代与角色延续状态/);
 
 const captions = extractCharCaptionsFromRaw([
   { name: '艾琳', caption: '1girl, silver hair', negative: 'bad hands', center: { x: 1.5, y: -0.2 } },
