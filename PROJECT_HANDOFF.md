@@ -1053,3 +1053,11 @@ CI 证据：
 - 此策略 fixture commit `02b7f3037a11f698bfa07fbf9aeadda2e66e043a` 的 CI 尚待确认。注意该 fixture 是 adapter contract test，不等同于在真实嵌入 runtime 中再次运行 TwinTail 原始 `prepareRequest()`。
 
 - Gemini 4 policy fixture 的首次提交因测试 mock 的窄类型推断失败（`preparedBody` 被推断为仅含 `twinTailFixture`），已在 `29b33a064a304d0e890912ac46081ed7fabda593` 显式标注 `Record<string, unknown>` 修复。Actions run `52684854452` 最终 success，TypeScript、全部测试与 production build 通过。
+
+## 25. 原生协议工具恢复与 TwinTail tier 分类边界（2026-12-30）
+
+- 修复 Anthropic 工具恢复格式：TwinTail 返回体若移除了 carrier tool，yuedu 补回时现在会将 OpenAI `type:function` / `function.parameters` 转为 Anthropic `name` / `description` / `input_schema`，避免把 OpenAI schema 混入 Anthropic tools。
+- 新增 fixture：模拟 TwinTail 删除 Anthropic tools，断言 yuedu 恢复 `submit_story_output` 后不含 `type` / `function` 包装，且具有 `input_schema`。commit `3f7c161a82aa8254460a4a0a37785fca343604dc` 为实现，`68cfc9dc0d50e17e9fa809537e9dfefb2ddd9d74` 为测试；Actions run `52685134001` success。
+- 继续审计 TwinTail 原始 `classifyBaiBaiBookRequest()`：它在没有 `messages` 的情况下只对 Google 原生 `contents` 识别特定记忆回填任务，并不识别柏宝绘 Tag tier；Responses API 的 `input` 也不进入其 Tag classifier。当前 yuedu 直接把 Responses `input` 或 Gemini `contents` 交给原版 `prepareRequest()`，所以不能据现有 OpenAI-compatible Gemini 的成功结果推断这两种原生协议也已执行 Tag tier。
+- 当前可确认：OpenAI-compatible Gemini（Chat Completions `messages`）具备 Tag 分类和已验证工具 carrier；Anthropic `messages` 可分类且工具恢复格式已修复；Responses `input` 与 Gemini 原生 `contents` 的 Tag tier 识别仍是未支持/未验证边界。
+- 后续工作应设计独立的 TwinTail 分类/改写桥接层，把协议原生请求映射为插件可识别的 messages 视图，再把插件处理结果无损映射回目标协议；不能简单在 Gemini 原生 body 同时塞入 `messages` 和 `contents`，因为原版会先后运行两条处理分支，OpenAI messages 分支还会删除 `generationConfig`。需先做可逆转换与 fixture，再实现。
