@@ -1034,3 +1034,12 @@ CI 证据：
 - 测试还将角色 `characters[]` 交给 yuedu 通用 prompt parser，确认能映射为生图队列的 `charCaptions` 槽位；这对 NAI 4.5 原生多角色提示词尤其重要。
 - commit `9cbf32395ad7db4487e89a56a0c7aa51572d3eca` 的 Actions run `52684129350` 已 success：TypeScript、核心测试、集成测试、prompt security、audit filter、reader adapter、TwinTail/BaiBai fixtures、production build 全部通过。
 
+
+## 24. 分镜任务资格与 Gemini OpenAI-compatible 请求回归（2026-12-30）
+
+- 复查发现：`queueManager` 在本地模型分支与云端预设分支设置 `twinTailStoryboardEnabled` 时，原先只按消息特征判断，没有把当前模型名传给 `isTwinTailBaiBaiImageRequest()`。因此非 Max Qwen 等应旁路的模型，仍可能被 yuedu 队列按 TwinTail 分镜契约处理。
+- 已修复 `src/lib/queueManager.ts` 两处：本地分支传 `localAiSettings.model`，云端分支传 `cloudConfig.model`。这样分镜资格、客户端工具注入、服务端回包解包都使用相同模型 gate。
+- commit `2480985c492f23211b0cbb3a5c7f9fa2e4f70882`：修复本地/云端分镜队列资格判断；Actions run `52684457764` success。
+- commit `4841bb12af989540e2ceedac4a7cecbb863a06c2`：增加 Gemini 4h OpenAI-compatible body fixture，检查 `model`、`temperature`、`max_tokens`、`reasoning_effort`、`stream`、`tool_choice` 和 `submit_story_output` 工具定义；同时确认启用工具传输时不再同时发送 JSON response_format，并验证 Qwen Plus 不注入分镜工具。对应 Actions run `52684495761` 正在运行，结果待确认。
+- 当前 OpenAI-compatible Gemini 路径的静态协议检查显示：它按 OpenAI Chat Completions envelope 构造请求，模型名仍保留 `gemini-4-hydrogen`；TwinTail 处理后的 body 会保留原始 provider 参数，并在必要时恢复 carrier tool。尚未以用户实际 Gemini 服务商端点完成新一轮现场联调。
+- 下一步：等待第二组 CI 完成；随后继续检查 Responses/Gemini/Anthropic 原生协议下 TwinTail 改写后的工具配置合并和思考参数，不把 OpenAI-compatible Gemini 与 Gemini 原生协议混为一谈。
