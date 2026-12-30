@@ -16,8 +16,6 @@ import {
 import type { CharacterCard, CharCaptionItem, Illustration, ImageScheme, OpenAiConfig } from '../types';
 import { buildDirectRawPrompt } from '../lib/directRawPrompt';
 import { joinPromptParts, splitFullPrompt } from '../lib/promptBuilder';
-import { loadKV } from '../lib/db';
-import type { LocalAiSettings } from '../lib/localAiPlugin';
 import { hasChineseChars, translatePromptText, translateRawTextForPrompt } from '../lib/translator';
 import { buildTwinTailCharacterChangeReview, type TwinTailCharacterChangeSelection } from '../lib/twinTailCharacterChanges';
 
@@ -83,7 +81,6 @@ export function ImageLightbox({
   const [negativePrompt, setNegativePrompt] = useState('');
   const [charCaptions, setCharCaptions] = useState<CharCaptionItem[]>([]);
   const [inlineNotice, setInlineNotice] = useState('');
-  const [localAiEnabled, setLocalAiEnabled] = useState(false);
   const [translatingField, setTranslatingField] = useState<'positive' | 'negative' | null>(null);
   const [fillingRaw, setFillingRaw] = useState(false);
   const [twinTailSelections, setTwinTailSelections] = useState<Record<number, { selected: boolean; targetId: string; createNew: boolean }>>({});
@@ -120,13 +117,6 @@ export function ImageLightbox({
         ? illustration.recipe.charCaptions.map((slot) => ({ ...slot }))
         : []
     );
-    let alive = true;
-    void loadKV<LocalAiSettings>('localAiSettings').then((settings) => {
-      if (alive) setLocalAiEnabled(Boolean(settings?.enabled));
-    });
-    return () => {
-      alive = false;
-    };
   }, [illustration, schemes]);
 
   useEffect(() => {
@@ -315,9 +305,7 @@ export function ImageLightbox({
             ? '离线词典'
             : result.backend === 'libretranslate'
               ? '独立翻译服务'
-              : result.backend === 'local-ai'
-                ? '本地模型'
-                : '云端 AI';
+              : '云端 AI';
       setInlineNotice(
         field === 'positive'
           ? `已通过${via}仅翻译中间提示词为${targetLang === 'en' ? '英文' : '中文'}（前后置词未改动）`
@@ -331,7 +319,7 @@ export function ImageLightbox({
   };
 
   const handleSubmitThinkingRegenerate = () => {
-    if (!hasCloudAi && !localAiEnabled) {
+    if (!hasCloudAi) {
       setInlineNotice('尚未配置 AI 接口或启用本地模型，请先前往配置，或使用“原词重绘”');
       return;
     }
