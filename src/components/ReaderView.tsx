@@ -26,9 +26,7 @@ import {
 } from 'lucide-react';
 import { ApiLogsPanel } from './ApiLogsPanel';
 import {
-  generateAutoChapterPayloads,
   generateAutoChapterPayloadsWithMemory,
-  generateAutoParagraphPayload,
   generateAutoParagraphPayloadWithMemory,
   type AutoEnqueuePayload,
 } from '../lib/autoIllustrator';
