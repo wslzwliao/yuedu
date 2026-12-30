@@ -195,7 +195,26 @@ export async function hydrateDatabase(): Promise<HydratedState> {
   const endpointsBackup = readEndpointsBackup();
 
   reportHydrationStage('正在打开本地数据库…');
-  const db = await getDb();
+  if (typeof indexedDB === 'undefined') {
+    throw new Error('当前浏览器环境不支持 IndexedDB，无法读取本地书库。请使用支持本地数据库的浏览器打开 yuedu。');
+  }
+  // Some Android browser/WebView combinations can leave an IndexedDB open
+  // request pending without firing either success, error, or blocked.
+  // Bound the wait so the UI can report this specific failure instead of
+  // spinning forever. The underlying request is kept intact; no data is changed.
+  let openTimeout: number | undefined;
+  const db = await Promise.race([
+    getDb(),
+    new Promise<never>((_, reject) => {
+      openTimeout = window.setTimeout(() => {
+        reject(new Error(
+          '打开本地数据库超过 15 秒仍未完成（IndexedDB open pending）。请先关闭其他 yuedu 页面/标签，再刷新当前页面；不要清除浏览器数据。若仍失败，请告诉我浏览器名称及版本。'
+        ));
+      }, 15000);
+    }),
+  ]).finally(() => {
+    if (openTimeout !== undefined) window.clearTimeout(openTimeout);
+  });
   reportHydrationStage('数据库已打开，正在检查数据迁移…');
   const retiredCleanupDone = await db.get('kv', 'retiredHiddenModulesCleanupV1');
   if (!retiredCleanupDone) {
