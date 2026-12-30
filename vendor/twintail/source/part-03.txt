@@ -3268,7 +3268,8 @@ ap = [
         const isGeminiFamily = modelCtx.geminiFamily === 'no'
             ? false
             : (modelCtx.isGeminiFamily !== undefined ? modelCtx.isGeminiFamily : (opts.isGeminiFamily !== false));
-        const isGoogleNative = !Array.isArray(bodyObj?.messages) && Array.isArray(bodyObj?.contents);
+        const isGoogleNative = Array.isArray(bodyObj?.contents)
+            && (!Array.isArray(bodyObj?.messages) || bodyObj.__yueduGoogleNativeBridge === true);
 
         const plan = policy?.thinkingPlan || {
             level: 'auto',
@@ -5225,7 +5226,8 @@ ap = [
 
         // 第 3 层：酒馆助手脚本 / 通用改进特征指纹（不绑定 API 域名，切主/副 API 渠道不丢规则）
         const toolNames = extractWhitelistToolNames(body);
-        const isGoogleNative = (!Array.isArray(body.messages) || !body.messages.length) && Array.isArray(body.contents);
+        const isGoogleNative = Array.isArray(body.contents)
+            && ((!Array.isArray(body.messages) || !body.messages.length) || body.__yueduGoogleNativeBridge === true);
         const msgs = isGoogleNative ? body.contents : (Array.isArray(body.messages) ? body.messages : []);
 
         let sysText = '';
