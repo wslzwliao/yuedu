@@ -6,6 +6,8 @@ import { anthropicMessagesFromPipeline } from '../src/lib/providerProtocols';
 import { parseLlmPromptOutput } from '../src/lib/promptBuilder';
 
 const previousWindow = (globalThis as { window?: unknown }).window;
+const runtimeSettings: Record<string, unknown> = { externalPluginEnabled: true };
+let prepareRequestCalls = 0;
 const host = {
   mode: 'embedded' as const,
   storage: { getItem: () => null, setItem: () => undefined },
@@ -21,7 +23,10 @@ Object.defineProperty(globalThis, 'window', {
   value: {
     __TWINTAIL_EMBEDDED_HOST__: host,
     __twintailPlugin__: {
+      getSettings() { return { ...runtimeSettings }; },
+      setExternalPluginEnabled(enabled: boolean) { runtimeSettings.externalPluginEnabled = enabled; },
       prepareRequest(raw: string, url: string) {
+        prepareRequestCalls += 1;
         capturedUrl = url;
         capturedBody = JSON.parse(raw);
         capturedChat = host.getChatMessages();
@@ -238,6 +243,28 @@ assert.equal(anthropicResponse.outcome, 'tool-call', 'Anthropic tool_use is norm
 assert.equal(extractTwinTailStoryboardToolOutput(anthropicResponse.toolCalls), storyboardPayload, 'Anthropic tool input preserves the storyboard response');
 
 try {
+  runtimeSettings.externalPluginEnabled = false;
+  const disabledHookResult = twinTailIllustrationRequestHook.beforeRequest!(
+    tagHookMessages as unknown as import('../src/lib/requestPipeline').PipelineMessage[],
+    { protocol: 'openai', model: 'gemini-4-hydrogen', taskKind: 'illustration-prompt', attempt: 0 },
+  );
+  assert.equal(disabledHookResult, tagHookMessages, 'master switch disables yuedu TwinTail compatibility injection');
+  const callsBeforeDisabledRequest = prepareRequestCalls;
+  const disabledRequest = prepareTwinTailClientBody({
+    protocol: 'openai',
+    baseUrl: 'https://provider.example/v1',
+    apiKey: 'test-key',
+    model: 'test-model',
+    messages,
+    temperature: 0.4,
+    maxTokens: 800,
+  });
+  assert.ok(disabledRequest.body, 'provider request body remains available with TwinTail disabled');
+  assert.equal(disabledRequest.body?.twinTailFixture, undefined, 'disabled master switch bypasses original prepareRequest');
+  assert.equal(prepareRequestCalls, callsBeforeDisabledRequest, 'disabled master switch does not call TwinTail prepareRequest');
+  assert.equal(diagnostics.at(-1)?.reason, 'external-plugin-disabled', 'disabled master switch is diagnosed');
+  runtimeSettings.externalPluginEnabled = true;
+
   for (const item of cases) {
     const result = prepareTwinTailClientBody({
       protocol: item.protocol,
