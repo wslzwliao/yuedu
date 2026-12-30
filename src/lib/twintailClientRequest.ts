@@ -1,5 +1,6 @@
 import {
   buildProviderRequest,
+  responsesInputFromMessages,
   type ProviderProtocol,
 } from './providerProtocols';
 import type { PipelineMessage } from './requestPipeline';
@@ -190,8 +191,14 @@ export function prepareTwinTailClientBody(
       presetId: input.presetId,
       currentUserText: [...chat].reverse().find((message) => message.is_user)?.mes || '',
     };
+    // Responses API uses "input" rather than "messages". Supply TwinTail a
+    // temporary message view for its classifier/transformer, then serialize the
+    // transformed messages back to native Responses input below.
+    const twinTailRequestBody = input.protocol === 'responses'
+      ? { ...provider.body, messages: requestMessages }
+      : provider.body;
     const result = api.prepareRequest?.(
-      JSON.stringify(provider.body),
+      JSON.stringify(twinTailRequestBody),
       provider.endpoint,
       requestMeta,
     ) as Record<string, unknown> | undefined;
@@ -244,6 +251,10 @@ export function prepareTwinTailClientBody(
       const parsed = JSON.parse(result.body);
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
         const body = parsed as Record<string, unknown>;
+        if (input.protocol === 'responses' && Array.isArray(body.messages)) {
+          body.input = responsesInputFromMessages(body.messages as PipelineMessage[]);
+          delete body.messages;
+        }
         let anthropicNormalized = false;
         if (input.protocol === 'anthropic') {
           anthropicNormalized = true;
