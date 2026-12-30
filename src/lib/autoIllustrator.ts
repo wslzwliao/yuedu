@@ -262,6 +262,7 @@ export function generateAutoChapterPayloads(params: {
     customFocus,
     maxSearchChars = 12000,
     fallbackToLatestFemaleScene = false,
+    audience = 'male',
   } = params;
 
   const targetCount = Math.max(1, Math.min(6, Math.round(count)));
@@ -365,6 +366,11 @@ export function generateAutoChapterPayloadsWithMemory(params: {
   audience?: 'male' | 'female';
 }): AutoEnqueuePayload[] {
   const { mode, memory, count } = params;
+  const targetCue = params.audience === 'female' ? /他|男孩|少年|男人|男子|男修|男弟子|丈夫|父亲|哥哥|弟弟|师兄|师弟/ : /她|女孩|少女|女人|女子|姑娘|女修|女弟子|女仆|妻子|母亲|姐姐|妹妹|夫人|公主|仙子|学姐|学妹|师姐|师妹/;
+  const rankMoment = (item: { paragraphIndex: number }) => {
+    const text = params.chapter.paragraphs[item.paragraphIndex] || '';
+    return targetCue.test(text) ? 2 : 0;
+  };
   const targetCount = Math.max(1, Math.min(6, Math.round(count)));
   if (mode === 'visual' || !memory || memory.status !== 'ready' || memory.visualMoments.length === 0) {
     return generateAutoChapterPayloads(params);
@@ -382,7 +388,8 @@ export function generateAutoChapterPayloadsWithMemory(params: {
     .filter((item) => allowed.has(item.paragraphIndex) && !params.excludedIndices.has(item.paragraphIndex))
     .filter((item) => (params.chapter.paragraphs[item.paragraphIndex] || '').trim().length >= 16)
     .filter((item) => !params.chapter.paragraphs[item.paragraphIndex].match(/^第[一二三四五六七八九十百千万零\d]+[章节卷回]/))
-    .filter((item, index, all) => all.findIndex((candidate) => candidate.paragraphIndex === item.paragraphIndex) === index);
+    .filter((item, index, all) => all.findIndex((candidate) => candidate.paragraphIndex === item.paragraphIndex) === index)
+    .sort((a, b) => rankMoment(b) - rankMoment(a) || a.paragraphIndex - b.paragraphIndex);
   if (moments.length === 0) return generateAutoChapterPayloads(params);
   const buildMemoryPayload = (moment: typeof moments[number]): AutoEnqueuePayload => {
     const index = moment.paragraphIndex;
@@ -482,7 +489,8 @@ export function generateAutoParagraphPayloadWithMemory(params: {
     }
     const candidates = memory.visualMoments
       .filter((item) => allowed.has(item.paragraphIndex))
-      .filter((item) => !params.excludedIndices?.has(item.paragraphIndex));
+      .filter((item) => !params.excludedIndices?.has(item.paragraphIndex))
+      .sort((a, b) => rankMoment(b) - rankMoment(a) || a.paragraphIndex - b.paragraphIndex);
     for (const item of candidates) {
       const candidate = generateAutoParagraphPayload({ ...params, windowIndices: [item.paragraphIndex] });
       if (candidate) return candidate;
@@ -503,7 +511,8 @@ export function generateAutoParagraphPayloadWithMemory(params: {
   }
   const candidates = memory.visualMoments
     .filter((item) => allowed.has(item.paragraphIndex))
-    .filter((item) => !params.excludedIndices?.has(item.paragraphIndex));
+    .filter((item) => !params.excludedIndices?.has(item.paragraphIndex))
+    .sort((a, b) => rankMoment(b) - rankMoment(a) || a.paragraphIndex - b.paragraphIndex);
   const moment = candidates[0];
   if (!moment) return generateAutoParagraphPayload(params);
   const index = moment.paragraphIndex;
