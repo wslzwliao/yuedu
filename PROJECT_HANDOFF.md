@@ -1089,7 +1089,7 @@ CI 证据：
 - vendored TwinTail 的 isGoogleNative 判断增加了这个内部标记分支，使原版仍进入 Google 原生 contents 处理路径，同时 classifier 能看到 Tag marker；provider body 返回前移除临时 messages 和内部标记，原生 contents / generationConfig 保持原样。
 - assembly integrity check 已要求该兼容分支存在，避免后续重新组装时意外丢失。
 - 测试覆盖临时 marker、contents 保留、generationConfig 保留、工具定义恢复及临时字段清理。此为 adapter/mock contract 与构建完整性验证，尚不等于真实 Gemini 原生 endpoint 联调或运行时 TwinTail 分类日志验证。
-- 相关提交：9eea658ea5bc18198266dd8ae5bef7a1ab778dbe、fc5fe6aac39709e2e4673d70247ce3578368a27b、90b7b3398238e38867d9b3903ef9180d9e4faa23、99791620516a05ed69a796b549387594e18d8120。对应 CI run 52686747015 提交时处于运行中，结果待确认。
+- 相关提交：9eea658ea5bc18198266dd8ae5bef7a1ab778dbe、fc5fe6aac39709e2e4673d70247ce3578368a27b、90b7b3398238e38867d9b3903ef9180d9e4faa23、99791620516a05ed69a796b549387594e18d8120。对应 CI run 52686747015 已 success（TypeScript、全部测试、嵌入脚本组装与 production build 通过）。
 
 ### 当前边界
 - 原生思维链不是适配目标；保留 TwinTail 原版默认的 pluginNativeThinkingMode=forbid，不额外开发隐藏思维链传递。
