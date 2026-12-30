@@ -194,7 +194,6 @@ const picked = pickBestFemaleScene({
   characters,
   bookId: 'b1',
   conversionMode: 'none',
-  replaceRules: [],
   lexicon: lex,
 });
 assert.ok(picked, 'expected female scene to be picked');
@@ -208,7 +207,6 @@ const skipped = pickBestFemaleScene({
   characters,
   bookId: 'b1',
   conversionMode: 'none',
-  replaceRules: [],
   lexicon: lex,
 });
 assert.equal(skipped, null);
@@ -319,7 +317,6 @@ const focusedPick = pickBestFemaleScene({
   characters,
   bookId: 'b1',
   conversionMode: 'none',
-  replaceRules: [],
   lexicon: lex,
 });
 assert.ok(focusedPick, 'expected eligible pick');
@@ -339,7 +336,6 @@ const cleanNeighborPick = pickBestFemaleScene({
   characters,
   bookId: 'b1',
   conversionMode: 'none',
-  replaceRules: [],
   lexicon: lex,
 });
 assert.ok(!cleanNeighborPick?.text.includes('暧昧'), `negative prev sentence leaked: ${cleanNeighborPick?.text}`);
@@ -352,7 +348,6 @@ const dedupedPick = pickBestFemaleScene({
   characters,
   bookId: 'b1',
   conversionMode: 'none',
-  replaceRules: [],
   lexicon: lex,
   recentTexts: [ctxParas[1]],
 });
@@ -509,7 +504,6 @@ const orderedPick = pickBestFemaleScene({
   characters,
   bookId: 'b1',
   conversionMode: 'none',
-  replaceRules: [],
   lexicon: lex,
 });
 assert.equal(orderedPick?.index, 0, 'should stop at first passing candidate in reading order');
