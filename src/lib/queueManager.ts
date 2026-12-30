@@ -17,8 +17,7 @@ import {
   parseCharacterUpdatesFromRaw,
   type ExtractedCharacterDraft,
 } from './characterExtractor';
-import { saveIllustration, getChapterMemory, saveChapterMemory, loadCharacterMemory, saveCharacterMemory, loadKV } from './db';
-import { appendChapterIllustrationMemory } from './chapterMemory';
+import { saveIllustration, appendSavedIllustrationToChapterMemory, loadCharacterMemory, saveCharacterMemory, loadKV } from './db';
 import { localAiPlugin, type LocalAiSettings } from './localAiPlugin';
 import {
   formatChapterCastHint,
@@ -1224,7 +1223,6 @@ class ImageQueueManager {
         // Illustration history is secondary metadata: only record after the image
         // is durably saved, and never let a memory write failure fail the image task.
         try {
-          const chapterMemory = await getChapterMemory(task.chapterId);
           const chapterRef: Chapter = {
             id: task.chapterId,
             bookId: task.bookId,
@@ -1237,12 +1235,12 @@ class ImageQueueManager {
             .trim()
             .slice(0, 400);
           if (summary) {
-            await saveChapterMemory(appendChapterIllustrationMemory(chapterMemory, chapterRef, {
+            await appendSavedIllustrationToChapterMemory(chapterRef, {
               id: illustration.id,
               paragraphIndex: task.paragraphIndex,
               summary,
               createdAt: illustration.createdAt,
-            }));
+            });
           }
         } catch {
           // The saved image remains successful even if its optional memory update fails.
