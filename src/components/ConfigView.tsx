@@ -293,6 +293,23 @@ export function ConfigView(props: ConfigViewProps) {
   >({});
   const [showOpenaiApiKey, setShowOpenaiApiKey] = useState(false);
   const [twinTailSettings, setTwinTailSettings] = useState<Record<string, unknown>>(readTwinTailSettings);
+  const [twinTailModelProfileOverride, setTwinTailModelProfileOverride] = useState(() => {
+    try {
+      const value = window.localStorage.getItem('yuedu:twintail:modelProfileOverride') || 'auto';
+      return ['auto', '4a', '4h', 'he', '4c', '4n', '38f'].includes(value) ? value : 'auto';
+    } catch {
+      return 'auto';
+    }
+  });
+  const updateTwinTailModelProfileOverride = (value: string) => {
+    const next = ['auto', '4a', '4h', 'he', '4c', '4n', '38f'].includes(value) ? value : 'auto';
+    setTwinTailModelProfileOverride(next);
+    try {
+      window.localStorage.setItem('yuedu:twintail:modelProfileOverride', next);
+    } catch {
+      notify('模型档位设置保存失败，请检查浏览器存储权限');
+    }
+  };
 
   useEffect(() => {
     const syncWhenReady = () => {
@@ -2865,6 +2882,35 @@ export function ConfigView(props: ConfigViewProps) {
             </div>
             <p className="text-xs text-[var(--text-muted)]">
               当前状态：{twinTailEnabled ? '已启用' : '已停用'}。默认值遵循 TwinTail v5.6.31（开启）。
+            </p>
+          </section>
+
+          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3">
+            <div>
+              <h3 className="text-sm font-semibold">模型档位识别</h3>
+              <p className="mt-1 text-xs text-[var(--text-secondary)] leading-5">
+                默认自动识别实际模型名称。遇到模型别名、代理重写模型名或识别不准确时，可手动指定 TwinTail 原版模型档位；只影响插件内部策略识别，不会修改实际发给服务商的模型 ID。
+              </p>
+            </div>
+            <label className="block space-y-1.5">
+              <span className="text-xs text-[var(--text-secondary)]">模型档位</span>
+              <select
+                value={twinTailModelProfileOverride}
+                disabled={!twinTailEnabled}
+                onChange={(event) => updateTwinTailModelProfileOverride(event.target.value)}
+                className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] disabled:opacity-50"
+              >
+                <option value="auto">自动识别（默认）</option>
+                <option value="4a">Argon / Gemini 4A</option>
+                <option value="4h">Hydrogen / Gemini 4H</option>
+                <option value="he">Helium / Gemini 4HE</option>
+                <option value="4c">Carbon / Gemini 4C</option>
+                <option value="4n">Neon / Gemini 4N</option>
+                <option value="38f">Gemini 3.8 Flash（38F）</option>
+              </select>
+            </label>
+            <p className="text-[11px] text-[var(--text-muted)]">
+              手动档位仅用于覆盖 TwinTail 的模型分类结果；各档位具体规则仍由原版源码执行。选择“自动识别”即可恢复原版行为。
             </p>
           </section>
 
