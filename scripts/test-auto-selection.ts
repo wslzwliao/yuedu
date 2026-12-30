@@ -104,7 +104,7 @@ const pageChapter = {
   ...chapter,
   paragraphs: [
     '章节开头背景。'.repeat(100),
-    '翻页窗口内的少女站在窗边，回头看向门口。'.repeat(40),
+    '翻页窗口内的少女站在窗边，回头看向门口。'.repeat(60),
     '翻页窗口更后面的少女拿起信封，神情坚定。'.repeat(40),
   ],
 } as Chapter;
