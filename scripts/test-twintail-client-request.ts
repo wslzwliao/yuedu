@@ -32,6 +32,9 @@ Object.defineProperty(globalThis, 'window', {
           delete preparedBody.temperature;
           preparedBody.max_tokens = 65536;
         }
+        if (preparedBody.model === 'anthropic-tool-restore-fixture') {
+          preparedBody.tools = [];
+        }
         return {
           kind: 'prepared',
           body: JSON.stringify(preparedBody),
@@ -281,6 +284,24 @@ try {
   }).body;
   assert.ok(qwenPlusStoryboardBody, 'Qwen Plus request still builds a provider body');
   assert.equal(qwenPlusStoryboardBody.tools, undefined, 'non-Max Qwen is not given the storyboard carrier tool');
+
+  const anthropicRestoredBody = prepareTwinTailClientBody({
+    protocol: 'anthropic',
+    baseUrl: 'https://api.anthropic.com',
+    apiKey: 'test-key',
+    model: 'anthropic-tool-restore-fixture',
+    messages: openAiGeminiTagMessages,
+    temperature: 0.25,
+    maxTokens: 4096,
+    twinTailToolTransport: true,
+  }).body;
+  assert.ok(Array.isArray(anthropicRestoredBody?.tools), 'Anthropic storyboard tool is restored after TwinTail removes it');
+  const restoredAnthropicTool = (anthropicRestoredBody?.tools as Array<Record<string, unknown>>)
+    .find((tool) => tool.name === 'submit_story_output');
+  assert.ok(restoredAnthropicTool, 'Anthropic restored tool is present');
+  assert.equal(restoredAnthropicTool.type, undefined, 'Anthropic tool does not retain OpenAI type wrapper');
+  assert.equal(restoredAnthropicTool.function, undefined, 'Anthropic tool does not retain OpenAI function wrapper');
+  assert.ok(restoredAnthropicTool.input_schema && typeof restoredAnthropicTool.input_schema === 'object', 'Anthropic tool uses input_schema');
   console.log('TwinTail browser request protocol fixtures passed');
 } finally {
   if (previousWindow === undefined) delete (globalThis as { window?: unknown }).window;
