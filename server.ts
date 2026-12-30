@@ -2708,7 +2708,35 @@ async function translateChunkViaFreeWeb(
     // Fall through to Google web endpoint
   }
 
-  // 2) Try Google Translate free web endpoint (no API key required)
+  // 2) Try public LibreTranslate instances. They are community-hosted and may
+  // rate-limit or go offline, so every instance is isolated by a short timeout.
+  const libreSource = source === 'auto' ? 'auto' : source === 'zh' ? 'zh' : 'en';
+  const libreTarget = target === 'zh' ? 'zh' : 'en';
+  for (const endpoint of [
+    'https://translate.terraprint.co/translate',
+    'https://libretranslate.de/translate',
+  ]) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ q: chunk, source: libreSource, target: libreTarget, format: 'text' }),
+        signal: controller.signal,
+      });
+      if (!res.ok) continue;
+      const data = await res.json().catch(() => null) as { translatedText?: string } | null;
+      const out = typeof data?.translatedText === 'string' ? data.translatedText.trim() : '';
+      if (out && out !== chunk && !/^[{[]/.test(out)) return out;
+    } catch {
+      // Try the next public instance.
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // 3) Try Google Translate free web endpoint (no API key required)
   const gSl = source === 'auto' ? 'auto' : source === 'zh' ? 'zh-CN' : 'en';
   const gTl = target === 'zh' ? 'zh-CN' : 'en';
   const controller = new AbortController();
