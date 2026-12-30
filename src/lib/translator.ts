@@ -1,10 +1,9 @@
 import type { OpenAiConfig } from '../types';
 import { fetchAiWithRotation } from './aiEndpointRouter';
 import { loadKV } from './db';
-import { DEFAULT_LOCAL_AI_SETTINGS, type LocalAiSettings } from './localAiPlugin';
 import { extractTagHintsFromText } from './visualSceneLexicon';
 
-export type TranslatorBackend = 'free-web' | 'offline-dict' | 'libretranslate' | 'cloud' | 'local-ai';
+export type TranslatorBackend = 'free-web' | 'offline-dict' | 'libretranslate' | 'cloud';
 
 export interface TranslatorSettings {
   backend: TranslatorBackend;
@@ -280,15 +279,10 @@ async function callOpenAiCompatibleTranslate(
     protocol?: string;
     maxTokens?: number;
   },
-  isLocal = false,
   rotationConfig?: OpenAiConfig
 ): Promise<string> {
   if (!config.baseUrl.trim() || !config.model.trim()) {
-    throw new Error(
-      isLocal
-        ? '请先在本地模型设置中填写 Base URL 与模型名称'
-        : '请先在配置中填写云端 AI 接口 Base URL 与模型名称'
-    );
+    throw new Error('请先在配置中填写云端 AI 接口 Base URL 与模型名称');
   }
   const system =
     target === 'en'
@@ -301,44 +295,6 @@ async function callOpenAiCompatibleTranslate(
   ];
   const maxTokens = Math.max(400, Math.min(config.maxTokens || 1200, 2000));
 
-  if (isLocal) {
-    const cleanBase = config.baseUrl.trim().replace(/\/+$/, '');
-    const chatUrl = /\/chat\/completions$/i.test(cleanBase)
-      ? cleanBase
-      : /\/models$/i.test(cleanBase)
-        ? cleanBase.replace(/\/models$/i, '/chat/completions')
-        : `${cleanBase}/chat/completions`;
-    try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (config.apiKey.trim()) headers.Authorization = `Bearer ${config.apiKey.trim()}`;
-      const res = await fetch(chatUrl, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          model: config.model,
-          temperature: 0.2,
-          max_tokens: maxTokens,
-          messages,
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        choices?: Array<{ message?: { content?: string } }>;
-        error?: { message?: string } | string;
-      };
-      if (!res.ok) {
-        const msg =
-          typeof data.error === 'string'
-            ? data.error
-            : data.error?.message || `HTTP ${res.status}`;
-        throw new Error(msg);
-      }
-      const content = data.choices?.[0]?.message?.content?.trim() || '';
-      if (!content) throw new Error('本地模型翻译返回为空');
-      return content;
-    } catch (err) {
-      if (!isNetworkFetchError(err)) throw err;
-    }
-  }
 
   const { response: res } = await fetchAiWithRotation(
     rotationConfig || ({
@@ -366,7 +322,7 @@ async function callOpenAiCompatibleTranslate(
       reasoningEffort: '',
       jsonMode: false,
     }),
-    isLocal ? '本地模型翻译' : '提示词翻译'
+    '提示词翻译'
   );
   const data = (await res.json().catch(() => ({}))) as { content?: string; error?: string };
   if (!res.ok) {
@@ -379,11 +335,9 @@ async function callOpenAiCompatibleTranslate(
 
 export async function loadTranslatorSettings(): Promise<TranslatorSettings> {
   const saved = await loadKV<Partial<TranslatorSettings>>(TRANSLATOR_SETTINGS_KV_KEY);
-  return {
-    ...DEFAULT_TRANSLATOR_SETTINGS,
-    ...(saved || {}),
-    autoTranslate: saved?.autoTranslate !== false,
-  };
+  const allowed = new Set<TranslatorBackend>(['free-web', 'offline-dict', 'libretranslate', 'cloud']);
+  const backend = allowed.has(saved?.backend as TranslatorBackend) ? saved!.backend as TranslatorBackend : DEFAULT_TRANSLATOR_SETTINGS.backend;
+  return { ...DEFAULT_TRANSLATOR_SETTINGS, ...(saved || {}), backend, autoTranslate: saved?.autoTranslate !== false };
 }
 
 export async function translatePromptText(
@@ -429,27 +383,6 @@ export async function translatePromptText(
     return { text: translated, backend: 'libretranslate' };
   }
 
-  if (settings.backend === 'local-ai') {
-    const savedLocal = await loadKV<Partial<LocalAiSettings>>('localAiSettings');
-    const localSettings: LocalAiSettings = {
-      ...DEFAULT_LOCAL_AI_SETTINGS,
-      ...(savedLocal || {}),
-    };
-    const translated = await callOpenAiCompatibleTranslate(
-      clean,
-      target,
-      {
-        baseUrl: localSettings.baseUrl,
-        apiKey: localSettings.apiKey,
-        model: localSettings.model,
-        protocol: 'openai',
-        maxTokens: localSettings.maxTokens,
-      },
-      true
-    );
-    return { text: translated, backend: 'local-ai' };
-  }
-
   if (!openaiConfig || !openaiConfig.baseUrl.trim() || !openaiConfig.model.trim()) {
     const translated = await callFreeWebTranslate(
       clean,
@@ -468,7 +401,6 @@ export async function translatePromptText(
       protocol: openaiConfig.protocol || 'openai',
       maxTokens: openaiConfig.maxTokens,
     },
-    false,
     openaiConfig
   );
   return { text: translated, backend: 'cloud' };
