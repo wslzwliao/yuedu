@@ -405,6 +405,37 @@ export function ConfigView(props: ConfigViewProps) {
     }
   };
 
+  const translateCharacterAppearanceToEnglish = async (char: CharacterCard) => {
+    const draft = characterAppearanceDrafts[char.id] || {
+      appearanceTags: char.appearanceTags,
+      appearanceDescriptionZh: char.appearanceDescriptionZh || '',
+    };
+    const source = draft.appearanceDescriptionZh.trim();
+    if (!source) {
+      notify('请先填写中文外貌描述');
+      return;
+    }
+    setTranslatingCharacterId(char.id);
+    try {
+      const translated = await translatePromptText(source, 'en', openaiConfig);
+      if (/[\\u4e00-\\u9fff]/.test(translated.text)) {
+        throw new Error('译文仍包含中文，请切换翻译引擎后重试');
+      }
+      setCharacterAppearanceDrafts((previous) => ({
+        ...previous,
+        [char.id]: {
+          appearanceTags: translated.text.trim(),
+          appearanceDescriptionZh: source,
+        },
+      }));
+      notify(`英文提示词已生成（${translated.backend}），点击保存后生效`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : '角色外貌反向翻译失败');
+    } finally {
+      setTranslatingCharacterId((current) => current === char.id ? null : current);
+    }
+  };
+
   const saveCharacterAppearance = (char: CharacterCard) => {
     const draft = characterAppearanceDrafts[char.id] || {
       appearanceTags: char.appearanceTags,
@@ -2466,7 +2497,7 @@ export function ConfigView(props: ConfigViewProps) {
                 return (
                   <>
                     <label className="block">
-                      <span className="text-xs text-[var(--text-muted)] block mb-1">中文外貌描述（自动翻译，可编辑）</span>
+                      <span className="text-xs text-[var(--text-muted)] block mb-1">中文外貌描述（可编辑）</span>
                       <textarea
                         rows={2}
                         value={appearanceDraft.appearanceDescriptionZh}
@@ -2475,6 +2506,16 @@ export function ConfigView(props: ConfigViewProps) {
                         className="w-full p-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
                       />
                     </label>
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => void translateCharacterAppearanceToEnglish(char)}
+                        disabled={translatingCharacterId === char.id || !appearanceDraft.appearanceDescriptionZh.trim()}
+                        className="h-8 px-3 rounded-lg border border-[var(--border-hairline)] text-xs font-medium text-[var(--accent)] disabled:opacity-40"
+                      >
+                        {translatingCharacterId === char.id ? '翻译中…' : '中文翻译为英文'}
+                      </button>
+                    </div>
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs text-[var(--text-muted)]">英文生图提示词（Danbooru 标签）</span>
