@@ -1216,3 +1216,13 @@ CI 证据：
 2. 对输入编码、消息路由清理、工具传输、模型思考参数分别补充可观察的回归断言。
 3. 逐项检查 Char tier 的原版策略是否在 yuedu 的各协议桥接中保真；Workflow 继续遵循原版旁路语义。
 4. 只有在有真实请求诊断与 provider 回包证据时，才把某项列为真实联调通过。
+
+
+## 33. TwinTail 原版 externalPluginJailbreak 设置入口（2026-12-30）
+
+- yuedu「设置 → 双马尾接入」新增「原版破甲策略接口」选择器，选项为 `follow` / `on` / `off`。
+- 选择器直接调用嵌入运行时公开的原版 `setPluginJailbreak(value)`，读取当前值通过 `getSettings().externalPluginJailbreak`，由 TwinTail 原生设置管理器持久化；没有自行改写 vendor 默认值，也没有另外实现一套近似策略。
+- 此设置是外部插件策略域 `externalPluginJailbreak`，不要与正文域 `jailbreakEnabled` 混淆。
+- UI 文案说明该设置控制原版请求清理/规范化策略，不承诺突破模型服务商安全规则。
+- 代码提交：`a35d6f54a8b54a34d9313518b33bf4e9bf298ceb`。
+- GitHub Actions run `52694039748` 创建后处于 queued / in_progress；需在后续确认结论。当前仅完成设置入口接入，尚未完成浏览器交互实测。
