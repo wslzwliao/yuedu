@@ -3,7 +3,7 @@ import { fetchAiWithRotation } from './aiEndpointRouter';
 import { loadKV } from './db';
 import { extractTagHintsFromText } from './visualSceneLexicon';
 
-export type TranslatorBackend = 'free-web' | 'offline-dict' | 'libretranslate' | 'cloud';
+export type TranslatorBackend = 'auto' | 'free-web' | 'offline-dict' | 'libretranslate' | 'cloud';
 
 export interface TranslatorSettings {
   backend: TranslatorBackend;
@@ -15,7 +15,7 @@ export interface TranslatorSettings {
 export const TRANSLATOR_SETTINGS_KV_KEY = 'translatorSettings';
 
 export const DEFAULT_TRANSLATOR_SETTINGS: TranslatorSettings = {
-  backend: 'free-web',
+  backend: 'auto',
   autoTranslate: true,
   libreTranslateUrl: 'http://127.0.0.1:5000/translate',
   libreTranslateApiKey: '',
@@ -335,7 +335,7 @@ async function callOpenAiCompatibleTranslate(
 
 export async function loadTranslatorSettings(): Promise<TranslatorSettings> {
   const saved = await loadKV<Partial<TranslatorSettings>>(TRANSLATOR_SETTINGS_KV_KEY);
-  const allowed = new Set<TranslatorBackend>(['free-web', 'offline-dict', 'libretranslate', 'cloud']);
+  const allowed = new Set<TranslatorBackend>(['auto', 'free-web', 'offline-dict', 'libretranslate', 'cloud']);
   const backend = allowed.has(saved?.backend as TranslatorBackend) ? saved!.backend as TranslatorBackend : DEFAULT_TRANSLATOR_SETTINGS.backend;
   return { ...DEFAULT_TRANSLATOR_SETTINGS, ...(saved || {}), backend, autoTranslate: saved?.autoTranslate !== false };
 }
@@ -352,58 +352,52 @@ export async function translatePromptText(
 
   if (settings.backend === 'offline-dict') {
     const out = translateWithOfflineDict(clean, target);
-    if (!out) throw new Error('离线词典未匹配到可替换词条');
+    if (!out || out === clean) throw new Error('离线词典未匹配到可替换词条，无法完成完整翻译');
     return { text: out, backend: 'offline-dict' };
   }
 
-  if (settings.backend === 'free-web') {
+  const source = target === 'en' ? 'zh' : 'en';
+  const attempts: Array<{ backend: TranslatorBackend; run: () => Promise<string> }> = [];
+
+  if (settings.backend === 'libretranslate') {
+    attempts.push({ backend: 'libretranslate', run: () => callLibreTranslate(clean, source, target, settings) });
+  } else if (settings.backend === 'cloud') {
+    if (openaiConfig?.baseUrl.trim() && openaiConfig.model.trim()) {
+      attempts.push({ backend: 'cloud', run: () => callOpenAiCompatibleTranslate(clean, target, {
+        baseUrl: openaiConfig.baseUrl, apiKey: openaiConfig.apiKey, model: openaiConfig.model,
+        protocol: openaiConfig.protocol || 'openai', maxTokens: openaiConfig.maxTokens,
+      }, openaiConfig) });
+    }
+  } else {
+    attempts.push({ backend: 'free-web', run: () => callFreeWebTranslate(clean, source, target) });
+  }
+
+  if (settings.backend !== 'libretranslate' && settings.libreTranslateUrl.trim()) {
+    attempts.push({ backend: 'libretranslate', run: () => callLibreTranslate(clean, source, target, settings) });
+  }
+  if (settings.backend !== 'cloud' && openaiConfig?.baseUrl.trim() && openaiConfig.model.trim()) {
+    attempts.push({ backend: 'cloud', run: () => callOpenAiCompatibleTranslate(clean, target, {
+      baseUrl: openaiConfig.baseUrl, apiKey: openaiConfig.apiKey, model: openaiConfig.model,
+      protocol: openaiConfig.protocol || 'openai', maxTokens: openaiConfig.maxTokens,
+    }, openaiConfig) });
+  }
+
+  const errors: string[] = [];
+  for (const attempt of attempts) {
     try {
-      const translated = await callFreeWebTranslate(
-        clean,
-        target === 'en' ? 'zh' : 'en',
-        target
-      );
-      return { text: translated, backend: 'free-web' };
-    } catch (err) {
-      const fallback = translateWithOfflineDict(clean, target);
-      if (fallback && fallback !== clean) {
-        return { text: fallback, backend: 'offline-dict' };
-      }
-      throw err;
+      const translated = (await attempt.run()).trim();
+      if (!translated || translated === clean) throw new Error('返回空译文或未发生翻译');
+      if (target === 'zh' && !hasChineseChars(translated)) throw new Error('返回内容不是中文');
+      if (target === 'en' && hasChineseChars(translated)) throw new Error('返回内容仍包含中文，疑似翻译不完整');
+      return { text: translated, backend: attempt.backend };
+    } catch (error) {
+      errors.push(`${attempt.backend}: ${error instanceof Error ? error.message : '请求失败'}`);
     }
   }
 
-  if (settings.backend === 'libretranslate') {
-    const translated = await callLibreTranslate(
-      clean,
-      target === 'en' ? 'zh' : 'en',
-      target,
-      settings
-    );
-    return { text: translated, backend: 'libretranslate' };
-  }
-
-  if (!openaiConfig || !openaiConfig.baseUrl.trim() || !openaiConfig.model.trim()) {
-    const translated = await callFreeWebTranslate(
-      clean,
-      target === 'en' ? 'zh' : 'en',
-      target
-    );
-    return { text: translated, backend: 'free-web' };
-  }
-  const translated = await callOpenAiCompatibleTranslate(
-    clean,
-    target,
-    {
-      baseUrl: openaiConfig.baseUrl,
-      apiKey: openaiConfig.apiKey,
-      model: openaiConfig.model,
-      protocol: openaiConfig.protocol || 'openai',
-      maxTokens: openaiConfig.maxTokens,
-    },
-    openaiConfig
-  );
-  return { text: translated, backend: 'cloud' };
+  const offline = translateWithOfflineDict(clean, target);
+  if (offline && offline !== clean) return { text: offline, backend: 'offline-dict' };
+  throw new Error(`所有翻译引擎均失败：${errors.join('；') || '未配置可用引擎'}`);
 }
 
 /**
