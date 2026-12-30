@@ -3,8 +3,7 @@ import {
   DEFAULT_AGE_TERMS,
   DEFAULT_SCHOOL_TERMS,
   DEFAULT_SENSITIVE_TERMS,
-} from './auditFilterLexicon';
-import { getProxyLexiconBuckets } from './auditFilter/plainTextProxy';
+} from './visualSceneSafetyTerms';
 
 export const VISUAL_LEXICON_STORAGE_KEY = 'inkframe_visual_scene_lexicon_v1';
 export const DEFAULT_VISUAL_MIN_SCORE = 140;
@@ -490,13 +489,12 @@ export function buildDefaultProhibitedTypeLists(customSource?: {
   school?: readonly string[];
   sensitive?: readonly string[];
 }): Record<ProhibitedTypeId, string[]> {
-  const proxy = getProxyLexiconBuckets();
   const ageTerms = customSource?.age ?? DEFAULT_AGE_TERMS;
   const schoolTerms = customSource?.school ?? DEFAULT_SCHOOL_TERMS;
   const sensitiveTerms = customSource?.sensitive ?? DEFAULT_SENSITIVE_TERMS;
 
-  const schoolSet = new Set([...schoolTerms, ...proxy.school]);
-  const coreSet = new Set(proxy.nsfwCore);
+  const schoolSet = new Set(schoolTerms);
+  const coreSet = new Set(EXTRA_SEXUAL_TERMS);
 
   const rawMerged = Array.from(
     new Set([
@@ -505,14 +503,6 @@ export function buildDefaultProhibitedTypeLists(customSource?: {
       ...sensitiveTerms,
       ...DEFAULT_FEMALE_INSULT_TERMS,
       ...EXTRA_SEXUAL_TERMS,
-      ...proxy.minorStrict,
-      ...proxy.school,
-      ...proxy.identityWeak,
-      ...proxy.nsfwCore,
-      ...proxy.gatewayCjk,
-      ...proxy.gatewayEn,
-      ...proxy.contextual,
-      ...proxy.zhuyinExtra,
     ])
   )
     .map((s) => s.trim())
@@ -995,24 +985,17 @@ export function normalizeVisualSceneLexicon(raw: unknown): VisualSceneLexicon {
 
     const seenIds = new Set<string>();
     const normalized: VisualLexiconGroup[] = [];
-    const oldProxyTerms = new Set<string>();
+    const oldBuiltinSafetyTerms = new Set<string>();
     const legacyGroupsCustomTerms: string[] = [];
 
     if (hasLegacyGroups) {
-      const p = getProxyLexiconBuckets();
       [
         ...DEFAULT_AGE_TERMS,
         ...DEFAULT_SCHOOL_TERMS,
         ...DEFAULT_SENSITIVE_TERMS,
-        ...p.minorStrict,
-        ...p.school,
-        ...p.identityWeak,
-        ...p.nsfwCore,
-        ...p.gatewayCjk,
-        ...p.gatewayEn,
-        ...p.contextual,
-        ...p.zhuyinExtra,
-      ].forEach((t) => oldProxyTerms.add(t));
+        ...DEFAULT_FEMALE_INSULT_TERMS,
+        ...EXTRA_SEXUAL_TERMS,
+      ].forEach((t) => oldBuiltinSafetyTerms.add(t));
     }
 
     for (const rawGroup of obj.groups) {
@@ -1024,7 +1007,7 @@ export function normalizeVisualSceneLexicon(raw: unknown): VisualSceneLexicon {
       if (LEGACY_REMOVED_GROUP_IDS.has(id)) {
         if (id.startsWith('audit') && Array.isArray(g.terms)) {
           for (const t of g.terms) {
-            if (typeof t === 'string' && t.trim() && !oldProxyTerms.has(t.trim())) {
+            if (typeof t === 'string' && t.trim() && !oldBuiltinSafetyTerms.has(t.trim())) {
               legacyGroupsCustomTerms.push(t.trim());
             }
           }
