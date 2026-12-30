@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict';
+import type { Chapter } from '../src/types';
+import { hashChapterContent, buildChapterMemoryMessages, parseChapterMemoryResponse } from '../src/lib/chapterMemoryAI';
+
+const chapter: Chapter = {
+  id: 'chapter-1', bookId: 'book-1', index: 0, title: '初遇',
+  paragraphs: ['她推开教室门。', '窗边的少女抬起头。'],
+};
+const changed = { ...chapter, paragraphs: ['她推开教室门。', '窗边的少女站起身。'] };
+assert.notEqual(hashChapterContent(chapter), hashChapterContent(changed));
+assert.equal(hashChapterContent(chapter), hashChapterContent({ ...chapter, paragraphs: [...chapter.paragraphs] }));
+
+const messages = buildChapterMemoryMessages(chapter);
+assert.equal(messages.length, 2);
+assert.match(messages[0].content, /visualMoments/);
+assert.match(messages[1].content, /初遇/);
+
+const parsed = parseChapterMemoryResponse(JSON.stringify({
+  summary: '少女在教室与同伴初次相遇。',
+  keyEvents: ['初次见面'],
+  characters: [{ name: '小夏', state: '坐在窗边' }],
+  scenes: [{ location: '教室', mood: '安静' }],
+  visualMoments: [
+    { paragraphIndex: 1, summary: '窗边少女抬头', reason: '人物表情清晰', sceneKey: 'classroom-window' },
+    { paragraphIndex: 99, summary: 'invalid index' },
+  ],
+}), chapter);
+assert.equal(parsed.status, 'ready');
+assert.equal(parsed.characters.length, 1);
+assert.equal(parsed.scenes.length, 1);
+assert.equal(parsed.visualMoments.length, 1);
+assert.equal(parsed.visualMoments[0].paragraphIndex, 1);
+assert.equal(parsed.sourceContentHash, hashChapterContent(chapter));
+assert.throws(() => parseChapterMemoryResponse('not json', chapter));
+console.log('Chapter memory AI tests passed.');
