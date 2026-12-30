@@ -198,3 +198,14 @@
 - 当前角色卡同步仍以正文文本提取为主；已生成图片保存在 Illustration.imageDataUrl，但还没有接入自动视觉分析并回写角色卡。后续图片视觉分析应使用支持图片输入的 AI 模型，先做身份匹配和特征草稿，再经审核更新；不能确定身份时不猜。视觉分析应避免每张图片无提示地额外消耗 AI 额度，并在 429/不支持视觉输入时保留原角色卡。
 
 - 2026-12-31 补充核对：此前 `hasSpecificAppearance()` 只被旧的 `parseExtractedCharacters()` 使用，而真正的正文同步入口 `parseCharacterUpdatesFromRaw()` 仍只检查非空字符串；已在提交 `40f598c` 将同一低信息标签拦截应用到实际同步入口。需要后续为该解析器增加单元测试，防止回归。
+
+## 生图思考阶段的角色标签更新模块（2026-12-31）
+
+- 角色标签更新不新增独立 AI 请求，也不新增图片视觉分析；它复用 `queueManager.runExtraction()` 已有的 AI 生图提炼请求。
+- 接入点位于 `buildCharacterSyncInstruction()`，由 `characterExtractor.ts` 内部独立的 `buildCharacterTagUpdateInstruction()` 生成角色标签规则。这样角色标签规则与队列编排、预设编译、画风/分镜逻辑分离，避免把规则散落到多个模块。
+- 模型在同一次正文/画面分析中核对角色卡，并在响应根对象可选输出 `characters[]`；已有角色变化时必须返回合并后的完整 `appearanceTags`，不是增量标签。图片提示词同时采用本次分析得到的最新外貌。
+- 明确要求模型不输出思维链或分析过程，只返回最终角色标签结构；无变化时省略 `characters` 或返回空数组。
+- 长期固有外貌与当前画面状态分开：姿势、表情、普通临时服装/妆容/伤口/湿发默认只影响当前画面，不写入长期角色卡；正文明确长期变化才更新。纹身、胎记、文字、符文、印记仍只进入 `visualTextChanges` 待审核链，不混入普通自动更新。
+- 响应继续由 `parseCharacterUpdatesFromRaw()` 校验，再通过既有 `setCharacterUpdatesHandler()` / `mergeCharacterDrafts()` 写回角色卡；不增加新的持久化结构。
+- 该模块仅适用于普通 AI 提炼提示词路径；本地直发不调用 LLM，TwinTail 柏宝绘分镜继续保留原生 `changes` 协议并走原有审核流程，预览任务不自动同步角色卡。
+- 本次代码提交：`8ee1916e031b3b33e1bedff8a12e4c6fd8e018fc`。GitHub Actions 验证启动时为 queued，需后续确认最终结果；尚未进行用户真实模型 API 端到端测试。
