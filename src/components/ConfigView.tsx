@@ -193,6 +193,22 @@ function readTwinTailSettings(): Record<string, unknown> {
     pluginForbidReasoningEffort: 'auto',
     pluginExtraInjection: 'off',
     pluginEncourageGuide: 'off',
+    shushanSpecEnabled: false,
+    shushanSpecMode: 'map',
+    shushanAutoStatureAnchor: true,
+    shushanStatureAnchorEnabled: true,
+    shushanExperienceAnchorEnabled: true,
+    shushanMindAnchorEnabled: false,
+    shushanAnchorForceEnabled: false,
+    shushanAnchorForcePersist: false,
+    shushanMindAnchorEscapeEnabled: false,
+    shushanMindAnchorTemplate: '由于特殊原因，记忆停留在{{age}}，其心智停留{{age}}，并正在上{{grade}}。',
+    shushanPersonaAnchorEnabled: false,
+    shushanPersonaAllAgesEnabled: false,
+    shushanPersonaForceEnabled: false,
+    shushanPersonaForcePersist: false,
+    shushanNpcMemoEnabled: true,
+    shushanNpcMemoAutoCreateEnabled: false,
   };
 }
 
@@ -277,6 +293,19 @@ export function ConfigView(props: ConfigViewProps) {
   >({});
   const [showOpenaiApiKey, setShowOpenaiApiKey] = useState(false);
   const [twinTailSettings, setTwinTailSettings] = useState<Record<string, unknown>>(readTwinTailSettings);
+
+  useEffect(() => {
+    const syncWhenReady = () => {
+      if (typeof window.__twintailPlugin__?.getSettings !== 'function') return false;
+      setTwinTailSettings(readTwinTailSettings());
+      return true;
+    };
+    if (syncWhenReady()) return;
+    const timer = window.setInterval(() => {
+      if (syncWhenReady()) window.clearInterval(timer);
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const [visibleEndpointKeys, setVisibleEndpointKeys] = useState<Record<string, boolean>>({});
 
@@ -2928,73 +2957,52 @@ export function ConfigView(props: ConfigViewProps) {
         <div className="space-y-6 pt-6">
           <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
             <div>
-              <h2 className="text-base font-semibold">蜀山特化</h2>
-              <p className="mt-1 text-xs text-[var(--text-secondary)] leading-5">按 TwinTail v5.6.31 原版设置拆分适配。默认关闭蜀山特化；体型、阅历、心智、强制修正分别控制，不修改原角色卡。</p>
+              <h2 className="text-base font-semibold">TwinTail 原版 · 蜀山特化</h2>
+              <p className="mt-1 text-xs text-[var(--text-secondary)] leading-5">下面的开关直接调用 TwinTail v5.6.31 原版设置接口，原版负责规则、识别、随机性格和请求增强；yuedu 不复制或改写这些规则。</p>
             </div>
-            <label className="flex items-start gap-3">
-              <input type="checkbox" checked={readerSettings.shushanSpecEnabled === true} onChange={(event) => {
-                const enabled = event.target.checked;
-                onSetReaderSettings({
-                  shushanSpecEnabled: enabled,
-                  ...(enabled && !readerSettings.shushanPersonaAnchorEnabled ? { shushanPersonaAnchorEnabled: true } : {}),
-                  ...(!enabled && readerSettings.shushanPersonaAnchorEnabled ? { shushanPersonaAnchorEnabled: false } : {}),
-                });
-              }} className="mt-1 accent-[var(--accent)]" />
-              <span><span className="block text-sm font-medium">启用蜀山特化</span><span className="block text-xs text-[var(--text-muted)] mt-1">开启时联动开启随机性格；关闭时同步关闭随机性格，但仍可独立管理人物存档。</span></span>
-            </label>
-            {([
-              ['shushanAutoStatureAnchor', '新登场蜀山防 OOC'],
-              ['shushanStatureAnchorEnabled', '体型修正'],
-              ['shushanExperienceAnchorEnabled', '阅历修正'],
-              ['shushanMindAnchorEnabled', '心智修正'],
-              ['shushanAnchorForceEnabled', '强制修正（单次）'],
-              ['shushanAnchorForcePersist', '强制修正不自动关闭'],
-              ['shushanMindAnchorEscapeEnabled', '修正转义'],
-            ] as const).map(([key, label]) => (
-              <label key={key} className="flex items-center justify-between gap-3 text-sm">
-                <span>{label}</span>
-                <input type="checkbox" checked={readerSettings[key] === true} disabled={readerSettings.shushanSpecEnabled !== true} onChange={(event) => onSetReaderSettings({ [key]: event.target.checked } as Partial<ReaderSettings>)} className="accent-[var(--accent)] disabled:opacity-40" />
-              </label>
-            ))}
+            {renderTwinTailCheckbox('shushanSpecEnabled', 'setShushanSpecEnabled', '蜀山特化', '原版蜀山特化总开关。', false)}
+            {renderTwinTailSelect('shushanSpecMode', 'setShushanSpecMode', '蜀山模式', 'map', [{ value: 'map', label: '原版映射模式' }])}
+            <div className="grid gap-2 sm:grid-cols-2">
+              {renderTwinTailCheckbox('shushanAutoStatureAnchor', 'setShushanAutoStatureAnchor', '新登场蜀山防 OOC', '沿用原版新登场人物锚定策略。', true)}
+              {renderTwinTailCheckbox('shushanStatureAnchorEnabled', 'setShushanStatureAnchorEnabled', '体型修正', '沿用原版体型识别与修正规则。', true)}
+              {renderTwinTailCheckbox('shushanExperienceAnchorEnabled', 'setShushanExperienceAnchorEnabled', '阅历修正', '沿用原版履历与阅历锚定规则。', true)}
+              {renderTwinTailCheckbox('shushanMindAnchorEnabled', 'setShushanMindAnchorEnabled', '心智修正', '沿用原版心智锚点规则。', false)}
+              {renderTwinTailCheckbox('shushanAnchorForceEnabled', 'setShushanAnchorForceEnabled', '强制修正（单次）', '沿用原版单次强制修正策略。', false)}
+              {renderTwinTailCheckbox('shushanAnchorForcePersist', 'setShushanAnchorForcePersist', '强制修正持续生效', '沿用原版持续开关策略。', false)}
+              {renderTwinTailCheckbox('shushanMindAnchorEscapeEnabled', 'setShushanMindAnchorEscapeEnabled', '心智锚点转义', '沿用原版转义方式。', false)}
+            </div>
             <label className="block space-y-1">
-              <span className="text-xs text-[var(--text-secondary)]">心智锚点模板</span>
-              <textarea value={readerSettings.shushanMindAnchorTemplate || '由于特殊原因，记忆停留在{{age}}，其心智停留{{age}}，并正在上{{grade}}。'} disabled={readerSettings.shushanSpecEnabled !== true} onChange={(event) => onSetReaderSettings({ shushanMindAnchorTemplate: event.target.value })} rows={2} className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 text-xs disabled:opacity-40" />
-              <span className="text-[10px] text-[var(--text-muted)]">支持占位符：{'{{age}}'}、{'{{grade}}'}。</span>
+              <span className="text-xs text-[var(--text-secondary)]">原版心智锚点模板</span>
+              <textarea
+                value={String(twinTailSettings.shushanMindAnchorTemplate ?? '由于特殊原因，记忆停留在{{age}}，其心智停留{{age}}，并正在上{{grade}}。')}
+                disabled={!twinTailEnabled}
+                onChange={(event) => applyTwinTailSetting('shushanMindAnchorTemplate', 'setShushanMindAnchorTemplate', event.target.value)}
+                rows={2}
+                className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 text-xs disabled:opacity-40"
+              />
+              <span className="text-[10px] text-[var(--text-muted)]">直接写入原版设置，不创建 yuedu 私有模板。</span>
             </label>
           </section>
           <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3">
-            <h3 className="text-sm font-semibold">随机性格</h3>
-            <p className="text-xs text-[var(--text-secondary)]">新登场角色抽取 DND 阵营与 ACG 性格标签。原版默认关闭；蜀山特化开启时会自动联动开启，也可独立调整。</p>
-            {([
-              ['shushanPersonaAnchorEnabled', '随机性格'],
-              ['shushanPersonaAllAgesEnabled', '全年龄生效'],
-              ['shushanPersonaForceEnabled', '强制生成（单次）'],
-              ['shushanPersonaForcePersist', '强制生成不自动关闭'],
-            ] as const).map(([key, label]) => (
-              <label key={key} className="flex items-center justify-between gap-3 text-sm">
-                <span>{label}</span>
-                <input type="checkbox" checked={readerSettings[key] === true} onChange={(event) => onSetReaderSettings({ [key]: event.target.checked } as Partial<ReaderSettings>)} className="accent-[var(--accent)]" />
-              </label>
-            ))}
+            <h3 className="text-sm font-semibold">原版随机性格</h3>
+            <p className="text-xs text-[var(--text-secondary)]">性格池、DND 阵营匹配、全年龄判定、强制生成及防重复逻辑均由 TwinTail 原版执行。</p>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {renderTwinTailCheckbox('shushanPersonaAnchorEnabled', 'setShushanPersonaAnchorEnabled', '随机性格', '原版新登场人物随机性格开关。', false)}
+              {renderTwinTailCheckbox('shushanPersonaAllAgesEnabled', 'setShushanPersonaAllAgesEnabled', '全年龄生效', '沿用原版全年龄生效策略。', false)}
+              {renderTwinTailCheckbox('shushanPersonaForceEnabled', 'setShushanPersonaForceEnabled', '强制生成（单次）', '沿用原版单次强制生成策略。', false)}
+              {renderTwinTailCheckbox('shushanPersonaForcePersist', 'setShushanPersonaForcePersist', '强制生成持续生效', '沿用原版持续开关策略。', false)}
+            </div>
           </section>
           <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3">
             <div>
-              <h3 className="text-sm font-semibold">人物存档</h3>
-              <p className="text-xs text-[var(--text-secondary)] mt-1">保存新登场原创配角的体态、履历、性格、心智补充和别名。原版上限为每会话 12 人、最多 20 个会话；yuedu 会按书籍与章节记录适配，不伪造酒馆楼层生命周期。</p>
+              <h3 className="text-sm font-semibold">原版人物存档</h3>
+              <p className="text-xs text-[var(--text-secondary)] mt-1">启用后由 TwinTail 原版请求链负责便笺捕获和回注。档案数据直接读写原版存储，并按 yuedu 书籍映射会话。</p>
             </div>
-            {([
-              ['shushanNpcMemoEnabled', '启用人物存档'],
-              ['shushanNpcMemoAutoCreateEnabled', '自动建档（识别原版便笺标签）'],
-            ] as const).map(([key, label]) => (
-              <label key={key} className="flex items-center justify-between gap-3 text-sm">
-                <span>{label}</span>
-                <input type="checkbox" checked={readerSettings[key] === true} onChange={(event) => onSetReaderSettings({ [key]: event.target.checked } as Partial<ReaderSettings>)} className="accent-[var(--accent)]" />
-              </label>
-            ))}
+            <div className="grid gap-2 sm:grid-cols-2">
+              {renderTwinTailCheckbox('shushanNpcMemoEnabled', 'setShushanNpcMemoEnabled', '启用人物存档', '沿用原版人物存档总开关。', true)}
+              {renderTwinTailCheckbox('shushanNpcMemoAutoCreateEnabled', 'setShushanNpcMemoAutoCreateEnabled', '自动为新人物建档', '沿用原版自动建档策略。', false)}
+            </div>
             <ShushanMemoryPanel books={books} activeBookId={activeBookId} />
-          </section>
-          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
-            <p className="text-xs text-[var(--text-secondary)] leading-6">当前已接通：独立人物档案存储、按当前选区中出现的人名/别名回注体态与阅历等记忆、手动建档、导入原版 &lt;xxs_npc_memo&gt; 便笺、锁定、删除、版本回滚，以及手动生成 DND 阵营 / ACG 性格。自动建档开关目前只会在选区包含原版便笺标签时触发。待继续移植：从模型回复自动捕获便笺、原版完整 67 项性格池与防重复抽取、按年龄/体态触发的完整体型修正、强制修正与心智锚点编码。yuedu 不是酒馆聊天宿主，因此原版按真实聊天楼层、重摇和删楼清理的机制需要改为书籍/章节版本管理。</p>
           </section>
         </div>
       )}
