@@ -1061,3 +1061,14 @@ CI 证据：
 - 继续审计 TwinTail 原始 `classifyBaiBaiBookRequest()`：它在没有 `messages` 的情况下只对 Google 原生 `contents` 识别特定记忆回填任务，并不识别柏宝绘 Tag tier；Responses API 的 `input` 也不进入其 Tag classifier。当前 yuedu 直接把 Responses `input` 或 Gemini `contents` 交给原版 `prepareRequest()`，所以不能据现有 OpenAI-compatible Gemini 的成功结果推断这两种原生协议也已执行 Tag tier。
 - 当前可确认：OpenAI-compatible Gemini（Chat Completions `messages`）具备 Tag 分类和已验证工具 carrier；Anthropic `messages` 可分类且工具恢复格式已修复；Responses `input` 与 Gemini 原生 `contents` 的 Tag tier 识别仍是未支持/未验证边界。
 - 后续工作应设计独立的 TwinTail 分类/改写桥接层，把协议原生请求映射为插件可识别的 messages 视图，再把插件处理结果无损映射回目标协议；不能简单在 Gemini 原生 body 同时塞入 `messages` 和 `contents`，因为原版会先后运行两条处理分支，OpenAI messages 分支还会删除 `generationConfig`。需先做可逆转换与 fixture，再实现。
+
+## 26. Responses / Gemini 原生工具 schema 恢复（2026-12-30）
+
+- `twintailClientRequest.ts` 在 TwinTail 返回后不再盲目保留混杂协议工具定义。按目标协议过滤无效/异构工具条目，再从 provider 原始请求恢复缺失的 storyboard carrier：
+  - Responses：`{ type: 'function', name, description, parameters }`。
+  - Gemini 原生：`{ functionDeclarations: [...] }`，并在缺失时补 `toolConfig.functionCallingConfig.mode=AUTO`。
+  - Anthropic：`{ name, description, input_schema }`。
+  - OpenAI Chat Completions：保留 `{ type: 'function', function: {...} }`。
+- 新增回归 fixture：模拟 TwinTail 分别移除 Anthropic、Responses、Gemini 原生工具定义，验证恢复后的 schema 各自符合协议，且 Gemini 不会混入 OpenAI wrapper。
+- 代码提交：`13f857a628132db1592743b0f9327a84cf282066`；测试提交：`242fd84ed2f51f58bb168008bdfb0caa2000c571`。测试提交的 Actions 结果待查询。
+- 该修复只验证 provider tool schema 恢复，不代表 Responses `input` 或 Gemini 原生 `contents` 已能被 TwinTail 原版分类为 `baibai_image_tag`；原生协议的 Tag 分类/可逆消息桥接仍是后续独立工作。
