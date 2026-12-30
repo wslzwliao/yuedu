@@ -163,12 +163,20 @@ export function extractProviderResponse(raw: unknown): ResponseClassification {
     const fn = message.function_call as Record<string, unknown>;
     if (typeof fn.name === 'string') toolCalls.push({ id:'legacy-function-call', type:'function', function:{name:fn.name,arguments:typeof fn.arguments==='string'?fn.arguments:JSON.stringify(fn.arguments ?? {})} });
   }
-  for (const part of candidateParts) {
-    if (!part || typeof part !== 'object') continue;
-    const call = (part as Record<string, unknown>).functionCall;
+  for (const partRaw of candidateParts) {
+    if (!partRaw || typeof partRaw !== 'object') continue;
+    const part = partRaw as Record<string, unknown>;
+    const call = part.functionCall;
     if (call && typeof call === 'object') {
       const fn = call as Record<string, unknown>;
-      if (typeof fn.name === 'string') toolCalls.push({...call, id:typeof fn.id==='string'?fn.id:'gemini-function-call', provider:'gemini', type:'function', function:{name:fn.name,arguments:JSON.stringify(fn.args ?? {})}});
+      if (typeof fn.name === 'string') toolCalls.push({
+        ...fn,
+        ...(typeof part.thoughtSignature === 'string' ? {thoughtSignature:part.thoughtSignature} : {}),
+        id:typeof fn.id==='string'?fn.id:'gemini-function-call',
+        provider:'gemini',
+        type:'function',
+        function:{name:fn.name,arguments:JSON.stringify(fn.args ?? {})},
+      });
     }
   }
   if (Array.isArray(data.content)) {
