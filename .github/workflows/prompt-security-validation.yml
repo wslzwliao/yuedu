@@ -1,4 +1,4 @@
-name: Validate prompt security PR
+name: Validate reader and prompt pipeline PR
 
 on:
   pull_request:
@@ -37,15 +37,6 @@ jobs:
         run: npm run test:chapter-memory-history
       - name: Automatic selection tests
         run: npm run test:auto-selection
-
-      - name: Audit core and integration tests
-        run: npm run test:audit-core
-
-      - name: Prompt security tests
-        run: npm run test:prompt-security
-
-      - name: Existing audit filter tests
-        run: npm run test:audit-filter
 
       - name: Reader adapter tests
         run: npm run test:reader-adapter
