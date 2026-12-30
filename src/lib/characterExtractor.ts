@@ -419,7 +419,7 @@ export function parseCharacterUpdatesFromRaw(
     const rec = item as Record<string, unknown>;
     const name = typeof rec.name === 'string' ? rec.name.trim() : '';
     const appearanceTags = typeof rec.appearanceTags === 'string' ? rec.appearanceTags.trim() : '';
-    if (!name || !appearanceTags) continue;
+    if (!name || !hasSpecificAppearance(appearanceTags)) continue;
     const aliases = Array.isArray(rec.aliases)
       ? rec.aliases
           .map((a) => (typeof a === 'string' ? a.trim() : ''))
