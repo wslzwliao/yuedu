@@ -2019,7 +2019,8 @@ export function ReaderView({
 
   // Dedicated mobile touch handlers: live finger-following swipe in paginated modes + double-tap + single-tap
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (e.touches.length !== 1 || isInteractiveTarget(e.target)) {
+    const startedOnSwipeImage = e.target instanceof Element && Boolean(e.target.closest('[data-reader-swipe-image]'));
+    if (e.touches.length !== 1 || (isInteractiveTarget(e.target) && !startedOnSwipeImage)) {
       resetTouchDrag();
       return;
     }
