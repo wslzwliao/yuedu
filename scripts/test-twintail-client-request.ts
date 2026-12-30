@@ -336,7 +336,10 @@ try {
   }).body;
   assert.equal(capturedBody.system, undefined, 'Anthropic system prompt is moved into the temporary TwinTail message view');
   assert.equal((capturedBody.messages as Array<Record<string, unknown>>)[0]?.name, '__yuedu_twintail_system_bridge__', 'Anthropic bridge marks the temporary system message');
-  assert.equal(anthropicSystemBridgeBody?.system, '[COMPANION ILLUSTRATION METADATA MODE v1] [TwinTail transformed]', 'TwinTail system transformations are restored to Anthropic system');
+  assert.ok(typeof anthropicSystemBridgeBody?.system === 'string', 'Anthropic system prompt is restored');
+  assert.ok((anthropicSystemBridgeBody?.system as string).startsWith('[COMPANION ILLUSTRATION METADATA MODE v1]'), 'Anthropic companion header remains in the restored system prompt');
+  assert.ok((anthropicSystemBridgeBody?.system as string).includes('画面内容以本轮明确标记的目标正文为唯一来源'), 'reader compatibility instructions remain in the restored system prompt');
+  assert.ok((anthropicSystemBridgeBody?.system as string).endsWith('[TwinTail transformed]'), 'TwinTail system transformations survive restoration');
   assert.ok(!(anthropicSystemBridgeBody?.messages as Array<Record<string, unknown>>).some((message) => message.name === '__yuedu_twintail_system_bridge__'), 'temporary Anthropic system message is removed before provider delivery');
 
   const responsesRestoredBody = prepareTwinTailClientBody({
