@@ -249,6 +249,9 @@ export function parseVisualTextChangesFromRaw(
     const reason = clean(record.reason, 600);
     if (!name || !action || !reason) return [];
     if ((action === 'add' || action === 'update') && !details) return [];
+    // Removal requires explicit disappearance/removal evidence in the model's cited reason.
+    // Being covered, unseen, or simply unmentioned must never clear a persistent record.
+    if (action === 'remove' && !/(洗去|抹去|抹除|擦除|解除|去除|剥除|永久移除|永久消失|不复存在|被毁掉|removed|erased|washed off|cleansed|permanently gone|no longer exists|lifted)/i.test(reason)) return [];
 
     const names = new Set([name].map(normalize));
     const matches = scoped.filter((character) =>
