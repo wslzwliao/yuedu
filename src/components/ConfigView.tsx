@@ -321,7 +321,7 @@ export function ConfigView(props: ConfigViewProps) {
         autoCharacterTranslationIdsRef.current.add(char.id);
         try {
           const translated = await translatePromptText(char.appearanceTags, 'zh', openaiConfig);
-          if (!/[\\u4e00-\\u9fff]/.test(translated.text)) continue;
+          if (!/[\u4e00-\u9fff]/.test(translated.text)) continue;
           setCharacterAppearanceDrafts((previous) => ({
             ...previous,
             [char.id]: {
@@ -351,7 +351,7 @@ export function ConfigView(props: ConfigViewProps) {
     setTranslatingCharacterId(char.id);
     try {
       const translated = await translatePromptText(source, 'zh', openaiConfig);
-      if (!/[\\u4e00-\\u9fff]/.test(translated.text)) {
+      if (!/[\u4e00-\u9fff]/.test(translated.text)) {
         throw new Error('当前翻译后端没有生成中文译文，请检查翻译后端设置后重试');
       }
       setCharacterAppearanceDrafts((previous) => ({
