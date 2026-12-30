@@ -40,6 +40,8 @@ import {
   deleteIllustrations,
   getBookAssets,
   getChaptersByBook,
+  getChapterMemory,
+  saveChapterMemory,
   hydrateDatabase,
   saveBookWithChapters,
   saveKV,
@@ -48,6 +50,7 @@ import {
   updateBook,
 } from './lib/db';
 import { imageQueue } from './lib/queueManager';
+import { generateChapterMemory, hashChapterContent } from './lib/chapterMemoryAI';
 import { applyTwinTailCharacterChanges, buildTwinTailCharacterChangeReview, undoTwinTailCharacterChanges, type TwinTailCharacterChangeSelection, type TwinTailCharacterChangeUndoToken } from './lib/twinTailCharacterChanges';
 import { loadRunHistory, saveRunHistory } from './lib/runHistory';
 import type {
@@ -101,6 +104,7 @@ export default function App() {
   const [characterLocksReady, setCharacterLocksReady] = useState(false);
   const [characterLocksLoadFailed, setCharacterLocksLoadFailed] = useState(false);
   const [focusParagraphIndex, setFocusParagraphIndex] = useState<number | null>(null);
+  const chapterMemoryInFlightRef = useRef(new Set<string>());
 
   // Quick replace rule dialog from reading view
   const [quickRuleModal, setQuickRuleModal] = useState<{
@@ -273,6 +277,37 @@ export default function App() {
   }, [handleApplyCharacterUpdates]);
 
   const activeBook = books.find((b) => b.id === activeBookId) || null;
+
+  // Build compact chapter memory in the background. Any AI failure is intentionally
+  // non-blocking: the reader and local visual selector continue unchanged.
+  useEffect(() => {
+    if (!hydrated || !readerSettings.chapterMemoryEnabled || !activeBook || !activeChapters.length) return;
+    const chapterIndex = Math.max(0, Math.min(activeChapters.length - 1, activeBook.progress?.chapterIndex || 0));
+    const chapter = activeChapters[chapterIndex];
+    if (!chapter || chapterMemoryInFlightRef.current.has(chapter.id)) return;
+    const fingerprint = hashChapterContent(chapter);
+    chapterMemoryInFlightRef.current.add(chapter.id);
+    void (async () => {
+      try {
+        const existing = await getChapterMemory(chapter.id);
+        if (existing?.status === 'ready' && existing.sourceContentHash === fingerprint) return;
+        const previousChapter = chapterIndex > 0 ? activeChapters[chapterIndex - 1] : undefined;
+        const previousMemory = previousChapter ? await getChapterMemory(previousChapter.id) : undefined;
+        const result = await generateChapterMemory(openaiConfig, chapter, previousMemory);
+        // Do not write a result if the user switched books/settings while the request ran.
+        if (!readerSettingsRef.current.chapterMemoryEnabled) return;
+        if (activeBookId !== chapter.bookId) return;
+        const currentBook = books.find((item) => item.id === chapter.bookId);
+        const currentChapter = activeChapters.find((item) => item.id === chapter.id);
+        if (!currentBook || !currentChapter || hashChapterContent(currentChapter) !== fingerprint) return;
+        await saveChapterMemory(result.memory);
+      } catch {
+        // No quota, auth, network, or malformed-response errors should interrupt reading.
+      } finally {
+        chapterMemoryInFlightRef.current.delete(chapter.id);
+      }
+    })();
+  }, [hydrated, activeBookId, activeBook?.progress?.chapterIndex, activeChapters, books, openaiConfig, readerSettings.chapterMemoryEnabled]);
 
   const openBook = useCallback(async (book: Book, jumpChapterIndex?: number, jumpParagraphIndex?: number) => {
     const now = Date.now();
