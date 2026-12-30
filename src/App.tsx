@@ -482,6 +482,7 @@ export default function App() {
       book, chapter, paragraphIndex: 0, selectedText: previewText,
       preset: effectivePreset, scheme, endpoint,
       characters: activeBook ? characters.filter((item) => !item.bookId || item.bookId === activeBook.id) : [],
+      readerSettings,
       previewOnly: true,
     });
     setSchemePreviewTaskId(task.id);
