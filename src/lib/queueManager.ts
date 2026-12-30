@@ -228,7 +228,7 @@ class ImageQueueManager {
     // Preserve the original TwinTail hidden memo tag before the XML stripping layer.
     if (input.readerSettings?.shushanNpcMemoEnabled &&
         input.readerSettings.shushanNpcMemoAutoCreateEnabled &&
-        /<xxs_npc_memo\\b/i.test(input.shushanMemoSource || '')) {
+        /<xxs_npc_memo\b/i.test(input.shushanMemoSource || '')) {
       try {
         const entries = parseShushanNpcMemoEntries(input.shushanMemoSource || '');
         if (entries.length) {
