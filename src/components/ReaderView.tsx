@@ -769,7 +769,7 @@ export function ReaderView({
 
   const handleSaveMemorySummary = useCallback(async (memory: ChapterMemory) => {
     const target = chapters.find((item) => item.id === memory.chapterId);
-    const parseLines = (value: string) => value.split(/\\r?\\n/).map((line) => line.trim()).filter(Boolean);
+    const parseLines = (value: string) => value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
     const existingCharacters = new Map(memory.characters.map((item) => [item.name, item]));
     const characters = parseLines(editingMemoryCharacters).flatMap((line) => {
       const [name = '', state = '', relationship = ''] = line.split('｜').map((part) => part.trim());
@@ -3644,7 +3644,7 @@ export function ReaderView({
                               <button type="button" onClick={() => {
                                 setEditingMemoryId(memory.chapterId);
                                 setEditingMemorySummary(memory.summary);
-                                setEditingMemoryCharacters(memory.characters.map((item) => [item.name, item.state || '', item.relationship || ''].join('｜')).join('\\n'));
+                                setEditingMemoryCharacters(memory.characters.map((item) => [item.name, item.state || '', item.relationship || ''].join('｜')).join('\n'));
                                 setEditingMemoryScenes(memory.scenes.map((item) => [item.location, item.description || '', item.mood || ''].join('｜')).join('\\n'));
                                 setEditingMemoryVisualMoments(memory.visualMoments.map((item) => [item.paragraphIndex, item.summary, item.reason || '', item.sceneKey || ''].join('｜')).join('\\n'));
                               }} className="text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border-hairline)]">编辑记忆</button>
