@@ -913,6 +913,7 @@ export function ReaderView({
     readerSettings.autoGenMinImageGap,
     readerSettings.autoGenMaxSearchChars,
     readerSettings.autoGenSelectionMode,
+    readerSettings.autoGenAudience,
     readerSettings.chapterMemoryEnabled,
     chapterMemoryLoadedKey,
     persistChapterIllustrationMemory,
