@@ -22,7 +22,8 @@ function getMemoApi() {
   if (!api || typeof api.getShushanNpcMemosForSession !== 'function'
     || typeof api.upsertShushanNpcMemoManual !== 'function'
     || typeof api.setShushanNpcMemoLocked !== 'function'
-    || typeof api.deleteShushanNpcMemo !== 'function') return null;
+    || typeof api.deleteShushanNpcMemo !== 'function'
+    || typeof api.clearShushanNpcMemos !== 'function') return null;
   return api;
 }
 
@@ -42,6 +43,9 @@ export function ShushanMemoryPanel({ books, activeBookId }: Props) {
   const [experience, setExperience] = useState('');
   const [persona, setPersona] = useState('');
   const [mindNote, setMindNote] = useState('');
+  const [mindAge, setMindAge] = useState('');
+  const [mindGrade, setMindGrade] = useState('');
+  const [editingName, setEditingName] = useState('');
 
   useEffect(() => {
     if (!books.some((book) => book.id === bookId)) setBookId(activeBookId || books[0]?.id || '');
@@ -82,12 +86,13 @@ export function ShushanMemoryPanel({ books, activeBookId }: Props) {
     if (!api || !bookId) { setMessage('TwinTail 原版接口尚未就绪'); return; }
     const result = api.upsertShushanNpcMemoManual?.({
       name: name.trim(),
+      ...(editingName ? { oldName: editingName } : {}),
       aliases: aliases.split(/[、,，/]/).map((item) => item.trim()).filter(Boolean),
       gender,
       stature: stature.trim(),
       experience: experience.trim(),
       persona: persona.trim(),
-      mind: { tierCode: '', age: null, grade: '', note: mindNote.trim() },
+      mind: { tierCode: '', age: mindAge.trim() ? Number(mindAge) : null, grade: mindGrade.trim(), note: mindNote.trim() },
     }, sessionKey(bookId)) as { ok?: boolean; reason?: string } | undefined;
     if (!result?.ok) {
       const reasons: Record<string, string> = {
@@ -100,9 +105,30 @@ export function ShushanMemoryPanel({ books, activeBookId }: Props) {
       setMessage(reasons[result?.reason || ''] || '原版档案保存失败');
       return;
     }
-    setName(''); setAliases(''); setStature(''); setExperience(''); setPersona(''); setMindNote('');
+    setName(''); setAliases(''); setStature(''); setExperience(''); setPersona(''); setMindNote(''); setMindAge(''); setMindGrade(''); setEditingName('');
     setMessage('已通过 TwinTail 原版档案接口保存');
     refresh();
+  };
+
+  const edit = (record: TwinTailNpcMemo) => {
+    setEditingName(record.name);
+    setName(record.name);
+    setGender(record.gender || 'neutral');
+    setAliases(record.aliases?.join('、') || '');
+    setStature(record.stature || '');
+    setExperience(record.experience || '');
+    setPersona(record.persona || '');
+    setMindNote(record.mind?.note || '');
+    setMindAge(record.mind?.age == null ? '' : String(record.mind.age));
+    setMindGrade(record.mind?.grade || '');
+  };
+
+  const clearAll = () => {
+    const api = getMemoApi();
+    if (!api) return;
+    api.clearShushanNpcMemos?.(sessionKey(bookId));
+    setRecords([]);
+    setMessage('已通过 TwinTail 原版接口清空本书档案');
   };
 
   const toggleLock = (record: TwinTailNpcMemo) => {
@@ -146,6 +172,7 @@ export function ShushanMemoryPanel({ books, activeBookId }: Props) {
         )}
       </div>
       <div className="space-y-2">
+        {editingName && <p className="text-[10px] text-[var(--text-muted)]">正在编辑：{editingName}</p>}
         <input value={name} onChange={(event) => setName(event.target.value)} placeholder="人物姓名（必填）" className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-xs" />
         <div className="grid grid-cols-2 gap-2">
           <select value={gender} onChange={(event) => setGender(event.target.value)} className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-xs">
@@ -156,13 +183,21 @@ export function ShushanMemoryPanel({ books, activeBookId }: Props) {
         <textarea value={stature} onChange={(event) => setStature(event.target.value)} placeholder="体态 / 外貌要点" rows={2} className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 text-xs" />
         <textarea value={experience} onChange={(event) => setExperience(event.target.value)} placeholder="履历 / 阅历要点" rows={2} className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 text-xs" />
         <textarea value={persona} onChange={(event) => setPersona(event.target.value)} placeholder="阵营与性格（原版生成逻辑在模型请求中触发）" rows={2} className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 text-xs" />
+        <div className="grid grid-cols-2 gap-2">
+          <input value={mindAge} onChange={(event) => setMindAge(event.target.value)} inputMode="numeric" placeholder="心智年龄（可选）" className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-xs" />
+          <input value={mindGrade} onChange={(event) => setMindGrade(event.target.value)} placeholder="年级 / 阶段（可选）" className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-xs" />
+        </div>
         <textarea value={mindNote} onChange={(event) => setMindNote(event.target.value)} placeholder="心智补充" rows={2} className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 text-xs" />
-        <button type="button" disabled={!name.trim() || !bookId} onClick={save} className="rounded-lg bg-[var(--accent)] px-3 py-2 text-xs text-white disabled:opacity-40">保存到原版档案</button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" disabled={!name.trim() || !bookId} onClick={save} className="rounded-lg bg-[var(--accent)] px-3 py-2 text-xs text-white disabled:opacity-40">{editingName ? '保存修改' : '保存到原版档案'}</button>
+          {editingName && <button type="button" onClick={() => { setEditingName(''); setName(''); setAliases(''); setStature(''); setExperience(''); setPersona(''); setMindNote(''); setMindAge(''); setMindGrade(''); }} className="rounded-lg border border-[var(--border-hairline)] px-3 py-2 text-xs">取消编辑</button>}
+        </div>
       </div>
       {loading ? <p className="text-xs text-[var(--text-muted)]">正在读取档案…</p> : records.length === 0 ? (
         <p className="text-xs text-[var(--text-muted)]">当前书籍暂无原版人物档案。</p>
       ) : (
         <div className="space-y-2">
+          <button type="button" onClick={clearAll} className="text-xs text-[var(--text-muted)]">清空本书全部原版档案</button>
           {records.map((record) => (
             <article key={record.name} className="rounded-lg border border-[var(--border-hairline)] p-3 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
@@ -171,6 +206,7 @@ export function ShushanMemoryPanel({ books, activeBookId }: Props) {
                   <p className="text-[10px] text-[var(--text-muted)]">{[record.gender, record.aliases?.join('、')].filter(Boolean).join(' · ')}</p>
                 </div>
                 <div className="flex shrink-0 gap-2">
+                  <button type="button" onClick={() => edit(record)} className="text-xs text-[var(--text-secondary)]">编辑</button>
                   <button type="button" disabled={!record.revisions?.length} onClick={() => rollback(record)} className="text-xs text-[var(--text-secondary)] disabled:opacity-40">回滚</button>
                   <button type="button" onClick={() => toggleLock(record)} className="text-xs text-[var(--accent)]">{record.locked ? '解除锁定' : '锁定'}</button>
                   <button type="button" onClick={() => remove(record)} className="text-xs text-[var(--text-muted)]">删除</button>
@@ -179,7 +215,7 @@ export function ShushanMemoryPanel({ books, activeBookId }: Props) {
               {record.stature && <p className="text-xs text-[var(--text-secondary)]">体态：{record.stature}</p>}
               {record.experience && <p className="text-xs text-[var(--text-secondary)]">履历：{record.experience}</p>}
               {record.persona && <p className="text-xs text-[var(--text-secondary)]">性格：{record.persona}</p>}
-              {record.mind?.note && <p className="text-xs text-[var(--text-secondary)]">心智：{record.mind.note}</p>}
+              {(record.mind?.note || record.mind?.age || record.mind?.grade) && <p className="text-xs text-[var(--text-secondary)]">心智：{[record.mind.age ? '年龄 ' + record.mind.age : '', record.mind.grade, record.mind.note].filter(Boolean).join('；')}</p>}
               <p className="text-[10px] text-[var(--text-muted)]">原版修改记录：{record.revisions?.length || 0} 条</p>
             </article>
           ))}
