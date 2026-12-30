@@ -120,6 +120,42 @@ function anthropicContent(content:unknown):unknown {
   }
   return result;
 }
+/** Convert provider-neutral messages back to Anthropic's native message/content-block schema. */
+export function anthropicMessagesFromPipeline(messages: PipelineMessage[]): Record<string,unknown>[] {
+  const chat: Array<Record<string,unknown>> = [];
+  for (const message of messages) {
+    if (message.role === 'tool' || message.role === 'function') {
+      if (message.tool_call_id) chat.push({
+        role:'user',
+        content:[{type:'tool_result',tool_use_id:message.tool_call_id,content:textOf(message.content)}],
+      });
+      continue;
+    }
+    if (message.role !== 'user' && message.role !== 'assistant') continue;
+    const content = anthropicContent(message.content);
+    const blocks = Array.isArray(content) ? [...content] : (content ? [{type:'text',text:content}] : []);
+    if (message.role === 'assistant' && Array.isArray(message.tool_calls)) {
+      for (const rawCall of message.tool_calls) {
+        if (!rawCall || typeof rawCall !== 'object') continue;
+        const call = rawCall as Record<string,unknown>, fn = call.function as Record<string,unknown>|undefined;
+        if (typeof call.id === 'string' && typeof fn?.name === 'string') {
+          let args: unknown = {};
+          try { args = typeof fn.arguments === 'string' ? JSON.parse(fn.arguments) : {}; } catch { args = {}; }
+          blocks.push({type:'tool_use',id:call.id,name:fn.name,input:args});
+        }
+      }
+    }
+    chat.push({role:message.role,content:blocks.length?blocks:''});
+  }
+  return chat;
+}
+export function anthropicSystemFromPipeline(messages: PipelineMessage[]): string {
+  return messages
+    .filter(message => message.role === 'system' || message.role === 'developer')
+    .map(message => textOf(message.content))
+    .filter(Boolean)
+    .join('\n\n');
+}
 function bearer(apiKey:string):Record<string,string>{
   return apiKey.trim()?{Authorization:'Bearer '+apiKey.trim().replace(/^Bearer\s+/i,'')}:{};
 }
@@ -156,29 +192,8 @@ export function buildProviderRequest(input:ProviderRequestInput):ProviderRequest
     return {endpoint:url,headers:{'Content-Type':'application/json',...bearer(apiKey)},body};
   }
   if(protocol==='anthropic'){
-    const system=messages.filter(m=>m.role==='system'||m.role==='developer').map(m=>textOf(m.content)).filter(Boolean).join('\n\n');
-    const chat: Array<Record<string,unknown>> = [];
-    for (const message of messages) {
-      if (message.role === 'tool' || message.role === 'function') {
-        if (message.tool_call_id) chat.push({role:'user',content:[{type:'tool_result',tool_use_id:message.tool_call_id,content:textOf(message.content)}]});
-        continue;
-      }
-      if (message.role !== 'user' && message.role !== 'assistant') continue;
-      const content = anthropicContent(message.content);
-      const blocks = Array.isArray(content) ? [...content] : (content ? [{type:'text',text:content}] : []);
-      if (message.role === 'assistant' && Array.isArray(message.tool_calls)) {
-        for (const rawCall of message.tool_calls) {
-          if (!rawCall || typeof rawCall !== 'object') continue;
-          const call = rawCall as Record<string,unknown>, fn = call.function as Record<string,unknown>|undefined;
-          if (typeof call.id === 'string' && typeof fn?.name === 'string') {
-            let args: unknown = {};
-            try { args = typeof fn.arguments === 'string' ? JSON.parse(fn.arguments) : {}; } catch { args = {}; }
-            blocks.push({type:'tool_use',id:call.id,name:fn.name,input:args});
-          }
-        }
-      }
-      chat.push({role:message.role,content:blocks.length?blocks:''});
-    }
+    const system=anthropicSystemFromPipeline(messages);
+    const chat=anthropicMessagesFromPipeline(messages);
     const body:Record<string,unknown>={model,max_tokens:maxTokens,messages:chat,temperature};
     if(system)body.system=system;
     const anthropicTools = (tools || []).flatMap((raw) => {
