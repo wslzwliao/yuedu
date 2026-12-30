@@ -280,6 +280,8 @@ export interface ReaderSettings {
   autoGenPageInterval: number;
   autoGenPageLead: number;
   autoGenCustomFocus: string;
+  /** Automatic illustration target preference: male audience prefers women; female audience prefers men. */
+  autoGenAudience?: 'male' | 'female';
   autoGenUseAiPrompt?: boolean;
   /** Automatic scene selection strategy; visual preserves the legacy lexicon selector. */
   autoGenSelectionMode?: 'visual' | 'ai' | 'hybrid';
