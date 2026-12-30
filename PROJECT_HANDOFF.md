@@ -1427,3 +1427,10 @@ CI 证据：
 - 新增 `scripts/test-chapter-memory-history.ts`，覆盖首次记录、ready/stale 状态保留、重复 ID 幂等和 40 条上限；已加入 npm script 与 GitHub Actions。
 - 本轮提交：`4577e4bf`（队列接线）、`6261c19c`（测试）、`b58fc524`（测试脚本）、`301156a9`（CI）、`7fc2d483`（修正重复类型导入）。
 - 等待最新 GitHub Actions 验证；尚未在用户本机浏览器实测真实生图后的 IndexedDB 记录。
+
+
+## 2026-12-30：章节记忆过期状态保护
+- App 进入章节时若发现已有 `ready` 记忆的 `sourceContentHash` 与当前正文指纹不一致（或旧记忆缺少指纹），会先将其保存为 `stale`，再尝试调用 AI 重建。
+- 即使 AI 接口无额度、认证失败、网络失败或输出无效，旧记忆也不会继续以 `ready` 状态参与 AI/hybrid 自动选段；选择器只接受 `ready`，因此会静默回退本地视觉词库。
+- 新增自动选段回归测试，验证 stale 记忆与缺失记忆一样回退本地视觉词库。
+- 待最新 GitHub Actions 验证。
