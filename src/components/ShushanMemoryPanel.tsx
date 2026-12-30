@@ -66,7 +66,7 @@ export function ShushanMemoryPanel({ books, activeBookId }: Props) {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="min-w-0">
                   <p className="text-sm font-medium">{record.name}</p>
-                  <p className="text-[11px] text-[var(--text-muted)]">{record.aliases.join('、') || '暂无别名'}{record.alignment ? ' · ' + record.alignment : ''}</p>
+                  <p className="text-[11px] text-[var(--text-muted)]">{record.aliases.join('、') || '暂无别名'}{record.gender ? ' · ' + record.gender : ''}</p>
                 </div>
                 <div className="flex items-center gap-2">
                   <button type="button" onClick={() => void persist(setShushanMemoLocked(store, bookId, record.id, !record.locked))} className="text-xs text-[var(--accent)]">{record.locked ? '解除锁定' : '锁定'}</button>
@@ -76,12 +76,12 @@ export function ShushanMemoryPanel({ books, activeBookId }: Props) {
                   }} className="text-xs text-[var(--text-secondary)] disabled:opacity-40">撤销上次修改</button>
                 </div>
               </div>
-              {record.personality && <p className="text-xs text-[var(--text-secondary)]">性格：{record.personality}</p>}
-              {record.history && <p className="text-xs text-[var(--text-secondary)]">经历：{record.history}</p>}
-              {record.relationship && <p className="text-xs text-[var(--text-secondary)]">关系：{record.relationship}</p>}
-              {record.status && <p className="text-xs text-[var(--text-secondary)]">状态：{record.status}</p>}
-              {record.notes && <p className="text-xs text-[var(--text-secondary)]">便笺：{record.notes}</p>}
-              <p className="text-[10px] text-[var(--text-muted)]">修改记录：{record.revisions.length} 条{record.lastSeenChapter != null ? ' · 最近出现章节序号：' + (record.lastSeenChapter + 1) : ''}</p>
+              {record.stature && <p className="text-xs text-[var(--text-secondary)]">体态：{record.stature}</p>}
+              {record.experience && <p className="text-xs text-[var(--text-secondary)]">履历：{record.experience}</p>}
+              
+              {record.persona && <p className="text-xs text-[var(--text-secondary)]">阵营与性格：{record.persona}</p>}{(record.mind.note || record.mind.age || record.mind.grade) && <p className="text-xs text-[var(--text-secondary)]">心智：{[record.mind.note, record.mind.age ? '年龄 ' + record.mind.age : '', record.mind.grade ? '年级 ' + record.mind.grade : ''].filter(Boolean).join('；')}</p>}
+              
+              <p className="text-[10px] text-[var(--text-muted)]">修改记录：{record.revisions.length} 条{record.lastSeenChapterIndex >= 0 ? ' · 最近出现章节序号：' + (record.lastSeenChapterIndex + 1) : ''}</p>
             </article>
           ))}
         </div>
