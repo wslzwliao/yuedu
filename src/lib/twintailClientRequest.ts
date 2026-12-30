@@ -286,6 +286,18 @@ export function prepareTwinTailClientBody(
             const candidateName = typeof candidate.name === 'string'
               ? candidate.name
               : typeof candidateFn?.name === 'string' ? candidateFn.name : '';
+            // The canonical provider body is already protocol-shaped. TwinTail may
+            // return OpenAI-style function tools even for Anthropic; normalize any
+            // restored OpenAI function definition before merging it into Anthropic.
+            const protocolTool = input.protocol === 'anthropic' && candidate.type === 'function' && candidateFn
+              ? {
+                  name: candidateFn.name,
+                  ...(typeof candidateFn.description === 'string' ? { description: candidateFn.description } : {}),
+                  input_schema: candidateFn.parameters && typeof candidateFn.parameters === 'object'
+                    ? candidateFn.parameters
+                    : { type: 'object', properties: {} },
+                }
+              : candidate;
             if (Array.isArray(candidate.functionDeclarations)) {
               const existing = currentTools.find((item) =>
                 Boolean(item) && typeof item === 'object' &&
@@ -316,7 +328,7 @@ export function prepareTwinTailClientBody(
               const fn = record.function as Record<string, unknown> | undefined;
               return record.name === candidateName || fn?.name === candidateName;
             });
-            if (!alreadyPresent) currentTools.push(candidate);
+            if (!alreadyPresent) currentTools.push(protocolTool);
           }
           if (currentTools.length > 0) body.tools = currentTools;
           if (input.protocol === 'openai' || input.protocol === 'responses') {
