@@ -5,7 +5,6 @@ import {
   DEFAULT_OPENAI_CONFIG,
   DEFAULT_PRESETS,
   DEFAULT_READER_SETTINGS,
-  DEFAULT_RULES,
   DEFAULT_SCHEMES,
   SAMPLE_BOOKS,
   SAMPLE_CHAPTERS,
@@ -23,7 +22,6 @@ import type {
   OpenAiConfig,
   PromptPreset,
   ReaderSettings,
-  ReplaceRule,
   ChapterMemory,
 } from '../types';
 
@@ -161,7 +159,6 @@ export interface HydratedState {
   presets: PromptPreset[];
   schemes: ImageScheme[];
   characters: CharacterCard[];
-  replaceRules: ReplaceRule[];
   readerSettings: ReaderSettings;
   activePresetId: string;
   activeSchemeId: string;
@@ -176,6 +173,18 @@ export async function hydrateDatabase(): Promise<HydratedState> {
   const endpointsBackup = readEndpointsBackup();
 
   const db = await getDb();
+  const retiredCleanupDone = await db.get('kv', 'retiredHiddenModulesCleanupV1');
+  if (!retiredCleanupDone) {
+    const tx = db.transaction('kv', 'readwrite');
+    await Promise.all([tx.store.delete('replaceRules'), tx.store.delete('localAiSettings'), tx.store.delete('customLocalModels')]);
+    const savedTranslator = await tx.store.get('translatorSettings');
+    if (savedTranslator && typeof savedTranslator === 'object' && (savedTranslator as { backend?: unknown }).backend === 'local-ai') {
+      await tx.store.put({ ...(savedTranslator as Record<string, unknown>), backend: 'free-web' }, 'translatorSettings');
+    }
+    await tx.store.put(true, 'retiredHiddenModulesCleanupV1');
+    await tx.done;
+    try { window.localStorage?.removeItem('yuedu:audit-filter:v1'); window.localStorage?.removeItem('inkframe_text_cleaning_v1'); } catch { /* Ignore unavailable browser storage. */ }
+  }
   const initialized = await db.get('kv', 'initialized');
 
   if (!initialized) {
@@ -196,7 +205,6 @@ export async function hydrateDatabase(): Promise<HydratedState> {
     await tx.objectStore('kv').put(DEFAULT_PRESETS, 'presets');
     await tx.objectStore('kv').put(DEFAULT_SCHEMES, 'schemes');
     await tx.objectStore('kv').put(DEFAULT_CHARACTERS, 'characters');
-    await tx.objectStore('kv').put(DEFAULT_RULES, 'replaceRules');
     await tx.objectStore('kv').put(DEFAULT_READER_SETTINGS, 'readerSettings');
     await tx.objectStore('kv').put(DEFAULT_PRESETS[0].id, 'activePresetId');
     await tx.objectStore('kv').put(DEFAULT_SCHEMES[0].id, 'activeSchemeId');
@@ -213,7 +221,6 @@ export async function hydrateDatabase(): Promise<HydratedState> {
     presets,
     schemes,
     characters,
-    replaceRules,
     readerSettings,
     activePresetId,
     activeSchemeId,
@@ -226,7 +233,6 @@ export async function hydrateDatabase(): Promise<HydratedState> {
     db.get('kv', 'presets'),
     db.get('kv', 'schemes'),
     db.get('kv', 'characters'),
-    db.get('kv', 'replaceRules'),
     db.get('kv', 'readerSettings'),
     db.get('kv', 'activePresetId'),
     db.get('kv', 'activeSchemeId'),
@@ -443,7 +449,6 @@ export async function hydrateDatabase(): Promise<HydratedState> {
     presets: mergedPresets,
     schemes: (schemes as ImageScheme[])?.length ? (schemes as ImageScheme[]) : DEFAULT_SCHEMES,
     characters: (characters as CharacterCard[]) || DEFAULT_CHARACTERS,
-    replaceRules: (replaceRules as ReplaceRule[]) || DEFAULT_RULES,
     readerSettings: (() => {
       const merged = { ...DEFAULT_READER_SETTINGS, ...((readerSettings as Partial<ReaderSettings>) || {}) };
       if ((merged.pageTurnMode as string) !== 'scroll' && (merged.pageTurnMode as string) !== 'slide') {
