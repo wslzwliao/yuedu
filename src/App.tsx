@@ -297,9 +297,8 @@ export default function App() {
         // Do not write a result if the user switched books/settings while the request ran.
         if (!readerSettingsRef.current.chapterMemoryEnabled) return;
         if (activeBookId !== chapter.bookId) return;
-        const currentBook = books.find((item) => item.id === chapter.bookId);
         const currentChapter = activeChapters.find((item) => item.id === chapter.id);
-        if (!currentBook || !currentChapter || hashChapterContent(currentChapter) !== fingerprint) return;
+        if (!currentChapter || hashChapterContent(currentChapter) !== fingerprint) return;
         await saveChapterMemory(result.memory);
       } catch {
         // No quota, auth, network, or malformed-response errors should interrupt reading.
@@ -307,7 +306,7 @@ export default function App() {
         chapterMemoryInFlightRef.current.delete(chapter.id);
       }
     })();
-  }, [hydrated, activeBookId, activeBook?.progress?.chapterIndex, activeChapters, books, openaiConfig, readerSettings.chapterMemoryEnabled]);
+  }, [hydrated, activeBookId, activeBook?.progress?.chapterIndex, activeChapters, openaiConfig, readerSettings.chapterMemoryEnabled]);
 
   const openBook = useCallback(async (book: Book, jumpChapterIndex?: number, jumpParagraphIndex?: number) => {
     const now = Date.now();
