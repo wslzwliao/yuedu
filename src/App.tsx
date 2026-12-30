@@ -70,6 +70,8 @@ import type {
 
 export default function App() {
   const [hydrated, setHydrated] = useState(false);
+  const [hydrationError, setHydrationError] = useState('');
+  const [hydrationRetry, setHydrationRetry] = useState(0);
   const [tab, setTab] = useState<AppTab>('shelf');
   const [readerOpen, setReaderOpen] = useState(false);
   const [configSection, setConfigSection] = useState<ConfigSection>('endpoints');
@@ -175,9 +177,17 @@ export default function App() {
     saveRunHistory(recovered);
   }, []);
 
-  // Initial IndexedDB hydration
+  // Initial IndexedDB hydration. Surface failures instead of leaving the
+  // application on an infinite loading screen.
   useEffect(() => {
     let alive = true;
+    const handleDatabaseBlocked = () => {
+      if (alive) {
+        setHydrationError('本地数据库升级被其他页面占用。请关闭其他打开的 yuedu 页面，再点击重试。');
+      }
+    };
+    window.addEventListener('yuedu:idb-blocked', handleDatabaseBlocked);
+    setHydrationError('');
     hydrateDatabase().then(async (state) => {
       if (!alive) return;
       setBooks(state.books);
@@ -214,12 +224,21 @@ export default function App() {
           setActiveBookAssets(assets);
         }
       }
-      setHydrated(true);
+      if (alive) {
+        setHydrationError('');
+        setHydrated(true);
+      }
+    }).catch((error: unknown) => {
+      if (!alive) return;
+      const detail = error instanceof Error ? error.message : String(error);
+      console.error('[yuedu] Local library initialization failed:', error);
+      setHydrationError(detail || '未知错误');
     });
     return () => {
       alive = false;
+      window.removeEventListener('yuedu:idb-blocked', handleDatabaseBlocked);
     };
-  }, []);
+  }, [hydrationRetry]);
 
   // Persistent character card updater shared by background manual & auto-illustration flows
   const handleApplyCharacterUpdates = useCallback(
@@ -847,7 +866,27 @@ export default function App() {
       ) : (
         <main className="flex-1">
           {!hydrated ? (
-            <div className="py-24 text-center text-sm text-[var(--text-muted)]">正在加载本地书库...</div>
+            <div className="mx-auto max-w-lg px-5 py-24 text-center">
+              {hydrationError ? (
+                <div className="space-y-4">
+                  <p className="text-sm font-medium text-[var(--text-primary)]">本地书库加载失败</p>
+                  <p className="text-sm text-[var(--text-secondary)] break-words">{hydrationError}</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHydrationError('');
+                      setHydrationRetry((value) => value + 1);
+                    }}
+                    className="h-10 px-5 rounded-lg bg-[var(--accent)] text-white text-sm font-medium"
+                  >
+                    重试加载
+                  </button>
+                  <p className="text-xs text-[var(--text-muted)]">不会清除书籍、章节、图片或配置数据。</p>
+                </div>
+              ) : (
+                <div className="text-sm text-[var(--text-muted)]">正在加载本地书库...</div>
+              )}
+            </div>
           ) : tab === 'shelf' ? (
             <BookshelfView
               books={books}
