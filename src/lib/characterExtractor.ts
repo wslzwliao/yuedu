@@ -242,8 +242,8 @@ export function parseVisualTextChangesFromRaw(
     const record = entry as Record<string, unknown>;
     const name = clean(record.name, 200);
     const actionRaw = clean(record.action, 20).toLowerCase();
-    const action = actionRaw === 'add' || actionRaw === 'update' || actionRaw === 'remove'
-      ? actionRaw
+    const action: VisualTextChangeDraft['action'] | null = actionRaw === 'add' || actionRaw === 'update' || actionRaw === 'remove'
+      ? actionRaw as VisualTextChangeDraft['action']
       : null;
     const details = clean(record.details ?? record.visualTextDetails, 2000);
     const reason = clean(record.reason, 600);
