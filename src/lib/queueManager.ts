@@ -203,7 +203,7 @@ class ImageQueueManager {
       height: defaultDims.height,
       noiseSchedule: scheme?.noiseSchedule || 'karras',
       seed: scheme?.seed,
-      ...(input.previewOnly ? { previewOnly: true } : {}),
+      ...(input.previewOnly ? { previewOnly: true, previewSchemeId: scheme?.id } : {}),
       rawSelection,
       ...(input.fallbackContextSnippet?.trim()
         ? { contextSnippet: input.fallbackContextSnippet.trim() }
@@ -735,7 +735,7 @@ class ImageQueueManager {
             height: frameDims.height,
             noiseSchedule: scheme.noiseSchedule,
             seed: scheme.seed,
-            ...(input.previewOnly ? { previewOnly: true } : {}),
+            ...(input.previewOnly ? { previewOnly: true, previewSchemeId: scheme?.id } : {}),
             contextSnippet,
             promptMode,
             presetName: preset?.name || '双马尾柏宝绘分镜',
