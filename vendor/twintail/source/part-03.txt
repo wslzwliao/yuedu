@@ -3831,7 +3831,10 @@ ap = [
         // =========================================================================
         // 分支 B: SillyTavern 统一后端载荷 / OpenAI 格式 (messages)
         // =========================================================================
-        if (Array.isArray(bodyObj.messages) && bodyObj.messages.length > 0) {
+        // yuedu's Gemini-native bridge adds a classifier-only messages marker.
+        // Do not execute the OpenAI-compatible message pipeline as well: the
+        // native contents branch above already processed the provider payload.
+        if (Array.isArray(bodyObj.messages) && bodyObj.messages.length > 0 && bodyObj.__yueduGoogleNativeBridge !== true) {
             delete bodyObj.generationConfig;
             if (isGeminiFamily && !plan.keepExisting && plan.clearEffortParam) {
                 delete bodyObj.reasoning_effort;
