@@ -1,0 +1,63 @@
+import assert from 'node:assert/strict';
+import type { Chapter, ChapterMemory } from '../src/types';
+import {
+  appendChapterIllustrationMemory,
+  createEmptyChapterMemory,
+  normalizeChapterMemory,
+} from '../src/lib/chapterMemory';
+
+const chapter: Chapter = {
+  id: 'chapter-1',
+  bookId: 'book-1',
+  index: 2,
+  title: '夜晚的约定',
+  paragraphs: [],
+};
+const empty = createEmptyChapterMemory(chapter);
+const first = appendChapterIllustrationMemory(empty, chapter, {
+  id: 'ill-1', paragraphIndex: 4, summary: '  她站在窗边，望向远处。  ', createdAt: 100,
+});
+assert.equal(first.status, 'empty', 'recording an image must not mark an unanalyzed chapter ready');
+assert.equal(first.illustrationHistory.length, 1);
+assert.equal(first.illustrationHistory[0].summary, '她站在窗边，望向远处。');
+
+const ready: ChapterMemory = {
+  ...empty,
+  status: 'ready',
+  summary: '本章摘要',
+  visualMoments: [{ paragraphIndex: 4, summary: '窗边回望', sceneKey: 'window' }],
+  sourceContentHash: 'hash',
+};
+const second = appendChapterIllustrationMemory(ready, chapter, {
+  id: 'ill-2', paragraphIndex: 4, summary: '她回头微笑。', sceneKey: 'window', createdAt: 200,
+});
+assert.equal(second.status, 'ready');
+assert.equal(second.summary, '本章摘要');
+assert.equal(second.visualMoments.length, 1);
+assert.equal(second.illustrationHistory.length, 2);
+
+// Re-recording the same illustration is idempotent.
+const duplicate = appendChapterIllustrationMemory(second, chapter, {
+  id: 'ill-2', paragraphIndex: 4, summary: '更新后的插图描述', createdAt: 300,
+});
+assert.equal(duplicate.illustrationHistory.length, 2);
+assert.equal(duplicate.illustrationHistory[1].summary, '更新后的插图描述');
+
+// Stale memories remain stale and therefore cannot become eligible for AI selection.
+const stale = appendChapterIllustrationMemory({ ...ready, status: 'stale' }, chapter, {
+  id: 'ill-3', paragraphIndex: 1, summary: '过期章节中的已保存插图', createdAt: 400,
+});
+assert.equal(stale.status, 'stale');
+
+// Persisted history is bounded and normalized.
+let bounded = empty;
+for (let index = 0; index < 45; index += 1) {
+  bounded = appendChapterIllustrationMemory(bounded, chapter, {
+    id: `ill-${index}`, paragraphIndex: index, summary: '插图记录 ' + index, createdAt: index,
+  });
+}
+assert.equal(bounded.illustrationHistory.length, 40);
+assert.equal(bounded.illustrationHistory[0].illustrationId, 'ill-5');
+assert.equal(normalizeChapterMemory(bounded)?.illustrationHistory.length, 40);
+
+console.log('Chapter illustration history tests passed.');
