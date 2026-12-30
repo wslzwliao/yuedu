@@ -107,7 +107,7 @@ export function parseChapterMemoryResponse(
     id: chapter.id, bookId: chapter.bookId, chapterId: chapter.id, chapterIndex: chapter.index,
     chapterTitle: chapter.title, version: 1, status: 'ready',
     summary: asText(row.summary, 2400), keyEvents, characters, scenes, visualMoments,
-    illustrationHistory: previous?.illustrationHistory || [],
+    illustrationHistory: [],
     sourceContentHash: hashChapterContent(chapter), generatedAt: Date.now(), updatedAt: Date.now(),
   };
   const normalized = normalizeChapterMemory(memory);
