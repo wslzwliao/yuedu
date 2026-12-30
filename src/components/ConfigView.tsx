@@ -168,6 +168,9 @@ function readTwinTailSettings(): Record<string, unknown> {
   }
   return {
     pluginEnabled: true,
+    extraInjectionEnabled: false,
+    encourageGuideEnabled: false,
+    jailbreakEnabled: true,
     externalPluginEnabled: true,
     externalPluginPolicyMode: 'custom',
     externalPluginRoutingLevel: 'clean',
@@ -2912,6 +2915,34 @@ export function ConfigView(props: ConfigViewProps) {
             <p className="text-[11px] text-[var(--text-muted)]">
               手动档位仅用于覆盖 TwinTail 的模型分类结果；各档位具体规则仍由原版源码执行。选择“自动识别”即可恢复原版行为。
             </p>
+          </section>
+
+          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3">
+            <div>
+              <h3 className="text-sm font-semibold">正文路径原版设置</h3>
+              <p className="mt-1 text-xs text-[var(--text-secondary)] leading-5">
+                这三项对应 TwinTail 原版正文业务设置，只影响正文请求；不会替代或覆盖下方的「插件破甲策略」「插件额外注入」等独立选项。默认值遵循原版 v5.6.31。
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {([
+                ["jailbreakEnabled", "setJailbreakEnabled", "正文破甲防护", true],
+                ["extraInjectionEnabled", "setExtraInjectionEnabled", "正文额外注入（塞垃圾）", false],
+                ["encourageGuideEnabled", "setEncourageGuideEnabled", "正文原生思维引导", false],
+              ] as const).map(([key, setter, label, defaultValue]) => (
+                <label key={key} className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-hairline)] p-3">
+                  <span className="text-xs text-[var(--text-secondary)]">{label}</span>
+                  <input
+                    type="checkbox"
+                    aria-label={label}
+                    checked={typeof twinTailSettings[key] === "boolean" ? twinTailSettings[key] as boolean : defaultValue}
+                    disabled={!twinTailEnabled}
+                    onChange={(event) => applyTwinTailSetting(key, setter, event.target.checked)}
+                    className="h-5 w-5 shrink-0 accent-[var(--accent)]"
+                  />
+                </label>
+              ))}
+            </div>
           </section>
 
           <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
