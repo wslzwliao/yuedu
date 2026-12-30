@@ -206,7 +206,10 @@ export interface CharacterCard {
   id: string;
   name: string;
   aliases: string[];
+  /** English Danbooru tags / image prompt; retained as the canonical legacy field. */
   appearanceTags: string;
+  /** User-editable Chinese source description for the English appearance prompt. */
+  appearanceDescriptionZh?: string;
   bookId?: string; // undefined = global
   note?: string;
 }
