@@ -1,7 +1,7 @@
 import { DEFAULT_STRIP_TAGS } from '../defaults';
 import { buildDirectRawPrompt, pickBestFemaleScene } from './directRawPrompt';
 import { resolveDimensions } from './promptBuilder';
-import { stripCustomXmlTags, transformNovelText } from './textEngine';
+import { applyConversion, stripCustomXmlTags } from './textEngine';
 import type {
   Book,
   Chapter,
@@ -11,7 +11,6 @@ import type {
   ImageEndpoint,
   ImageScheme,
   PromptMode,
-  ReplaceRule,
 } from '../types';
 
 import { matchCharactersInText } from './promptBuilder';
@@ -117,7 +116,7 @@ export function generateAutoParagraphPayload(params: {
   scheme: ImageScheme;
   endpoint: ImageEndpoint;
   characters: CharacterCard[];
-  replaceRules: ReplaceRule[];
+
   defaultPromptMode: PromptMode;
   stripTags?: string;
   customFocus?: string;
@@ -133,7 +132,7 @@ export function generateAutoParagraphPayload(params: {
     scheme,
     endpoint,
     characters,
-    replaceRules,
+
     defaultPromptMode,
     stripTags = DEFAULT_STRIP_TAGS,
     customFocus,
@@ -143,7 +142,7 @@ export function generateAutoParagraphPayload(params: {
 
   const cleanPara = (idx: number) =>
     stripCustomXmlTags(
-      transformNovelText(chapter.paragraphs[idx] || '', replaceRules, book.conversionMode, book.id, true),
+      applyConversion(chapter.paragraphs[idx] || '', book.conversionMode),
       stripTags
     ).trim();
 
@@ -183,7 +182,7 @@ export function generateAutoParagraphPayload(params: {
     characters,
     bookId: book.id,
     conversionMode: book.conversionMode,
-    replaceRules,
+
     stripTags,
     recentTexts,
   });
@@ -227,7 +226,7 @@ export function generateAutoChapterPayloads(params: {
   scheme: ImageScheme;
   endpoint: ImageEndpoint;
   characters: CharacterCard[];
-  replaceRules: ReplaceRule[];
+
   defaultPromptMode: PromptMode;
   stripTags?: string;
   customFocus?: string;
@@ -241,7 +240,7 @@ export function generateAutoChapterPayloads(params: {
     scheme,
     endpoint,
     characters,
-    replaceRules,
+
     defaultPromptMode,
     stripTags = DEFAULT_STRIP_TAGS,
     customFocus,
@@ -255,7 +254,7 @@ export function generateAutoChapterPayloads(params: {
     if (scannedChars >= boundedChars) return '';
     scannedChars += p.length;
     return stripCustomXmlTags(
-      transformNovelText(p, replaceRules, book.conversionMode, book.id, true),
+      applyConversion(p, book.conversionMode),
       stripTags
     ).trim();
   });
@@ -291,7 +290,7 @@ export function generateAutoChapterPayloads(params: {
       characters,
       bookId: book.id,
       conversionMode: book.conversionMode,
-      replaceRules,
+
       stripTags,
       recentTexts: pickedRawTexts,
     });
@@ -337,7 +336,7 @@ export function generateAutoChapterPayloadsWithMemory(params: {
   scheme: ImageScheme;
   endpoint: ImageEndpoint;
   characters: CharacterCard[];
-  replaceRules: ReplaceRule[];
+
   defaultPromptMode: PromptMode;
   stripTags?: string;
   customFocus?: string;
@@ -366,11 +365,11 @@ export function generateAutoChapterPayloadsWithMemory(params: {
   const buildMemoryPayload = (moment: typeof moments[number]): AutoEnqueuePayload => {
     const index = moment.paragraphIndex;
     const raw = stripCustomXmlTags(
-      transformNovelText(params.chapter.paragraphs[index] || '', params.replaceRules, params.book.conversionMode, params.book.id, true),
+      applyConversion(params.chapter.paragraphs[index] || '', params.book.conversionMode),
       params.stripTags || DEFAULT_STRIP_TAGS
     ).trim();
     const context = [index > 0 ? params.chapter.paragraphs[index - 1] : '', index + 1 < params.chapter.paragraphs.length ? params.chapter.paragraphs[index + 1] : '']
-      .map((value) => stripCustomXmlTags(transformNovelText(value, params.replaceRules, params.book.conversionMode, params.book.id, true), params.stripTags || DEFAULT_STRIP_TAGS).trim())
+      .map((value) => stripCustomXmlTags(applyConversion(value, params.book.conversionMode), params.stripTags || DEFAULT_STRIP_TAGS).trim())
       .filter(Boolean).join('\n').slice(0, 1200);
     const matched = matchCharactersInText(raw, params.characters, params.book.id);
     return buildLocalAutoPayload({
@@ -432,7 +431,7 @@ export function generateAutoParagraphPayloadWithMemory(params: {
   scheme: ImageScheme;
   endpoint: ImageEndpoint;
   characters: CharacterCard[];
-  replaceRules: ReplaceRule[];
+
   defaultPromptMode: PromptMode;
   stripTags?: string;
   customFocus?: string;
@@ -484,9 +483,9 @@ export function generateAutoParagraphPayloadWithMemory(params: {
   const moment = candidates[0];
   if (!moment) return generateAutoParagraphPayload(params);
   const index = moment.paragraphIndex;
-  const raw = stripCustomXmlTags(transformNovelText(params.chapter.paragraphs[index] || '', params.replaceRules, params.book.conversionMode, params.book.id, true), params.stripTags || DEFAULT_STRIP_TAGS).trim();
+  const raw = stripCustomXmlTags(applyConversion(params.chapter.paragraphs[index] || '', params.book.conversionMode), params.stripTags || DEFAULT_STRIP_TAGS).trim();
   const context = [index > 0 ? params.chapter.paragraphs[index - 1] : '', index + 1 < params.chapter.paragraphs.length ? params.chapter.paragraphs[index + 1] : '']
-    .map((value) => stripCustomXmlTags(transformNovelText(value, params.replaceRules, params.book.conversionMode, params.book.id, true), params.stripTags || DEFAULT_STRIP_TAGS).trim())
+    .map((value) => stripCustomXmlTags(applyConversion(value, params.book.conversionMode), params.stripTags || DEFAULT_STRIP_TAGS).trim())
     .filter(Boolean).join('\n').slice(0, 1200);
   return buildLocalAutoPayload({
     book: params.book, chapter: params.chapter, paragraphIndex: index,
