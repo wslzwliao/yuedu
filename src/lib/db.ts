@@ -646,6 +646,17 @@ export async function hydrateDatabase(): Promise<HydratedState> {
     await db.put('kv', resolvedActiveSchemeId, 'activeSchemeId');
     await db.put('kv', true, 'builtInSchemesV3Seeded');
   }
+  // Refresh the two retained built-ins with the separately stored adult-scene tag banks.
+  const builtInSchemesV4Seeded = await db.get('kv', 'builtInSchemesV4Seeded');
+  if (!builtInSchemesV4Seeded) {
+    const customSchemes = mergedSchemes.filter((scheme) => !refreshedBuiltInSchemeIds.has(scheme.id));
+    const retainedActiveSchemeId = resolvedActiveSchemeId;
+    mergedSchemes = [...customSchemes, ...DEFAULT_SCHEMES];
+    resolvedActiveSchemeId = retainedActiveSchemeId || DEFAULT_SCHEMES[1].id;
+    await db.put('kv', mergedSchemes, 'schemes');
+    await db.put('kv', resolvedActiveSchemeId, 'activeSchemeId');
+    await db.put('kv', true, 'builtInSchemesV4Seeded');
+  }
 
   reportHydrationStage('书库数据读取完成，正在显示书架…');
   return {
