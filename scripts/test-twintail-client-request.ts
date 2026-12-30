@@ -32,7 +32,8 @@ Object.defineProperty(globalThis, 'window', {
           delete preparedBody.temperature;
           preparedBody.max_tokens = 65536;
         }
-        if (preparedBody.model === 'anthropic-tool-restore-fixture') {
+        if (['anthropic-tool-restore-fixture', 'responses-tool-restore-fixture', 'gemini-tool-restore-fixture'].includes(String(preparedBody.model))) {
+          // Simulate the plugin dropping the carrier definition for each native protocol.
           preparedBody.tools = [];
         }
         return {
@@ -302,6 +303,42 @@ try {
   assert.equal(restoredAnthropicTool.type, undefined, 'Anthropic tool does not retain OpenAI type wrapper');
   assert.equal(restoredAnthropicTool.function, undefined, 'Anthropic tool does not retain OpenAI function wrapper');
   assert.ok(restoredAnthropicTool.input_schema && typeof restoredAnthropicTool.input_schema === 'object', 'Anthropic tool uses input_schema');
+
+  const responsesRestoredBody = prepareTwinTailClientBody({
+    protocol: 'responses',
+    baseUrl: 'https://provider.example/v1',
+    apiKey: 'test-key',
+    model: 'responses-tool-restore-fixture',
+    messages: openAiGeminiTagMessages,
+    temperature: 0.25,
+    maxTokens: 4096,
+    twinTailToolTransport: true,
+  }).body;
+  const restoredResponsesTools = responsesRestoredBody?.tools as Array<Record<string, unknown>>;
+  const restoredResponsesTool = restoredResponsesTools?.find((tool) => tool.name === 'submit_story_output');
+  assert.ok(restoredResponsesTool, 'Responses carrier tool is restored after TwinTail removes it');
+  assert.equal(restoredResponsesTool.type, 'function');
+  assert.equal(restoredResponsesTool.function, undefined, 'Responses tool does not use Chat Completions function wrapper');
+  assert.ok(restoredResponsesTool.parameters && typeof restoredResponsesTool.parameters === 'object', 'Responses tool uses parameters');
+
+  const geminiRestoredBody = prepareTwinTailClientBody({
+    protocol: 'gemini',
+    baseUrl: 'https://generativelanguage.googleapis.com',
+    apiKey: 'test-key',
+    model: 'gemini-tool-restore-fixture',
+    messages: openAiGeminiTagMessages,
+    temperature: 0.25,
+    maxTokens: 4096,
+    twinTailToolTransport: true,
+  }).body;
+  const restoredGeminiTools = geminiRestoredBody?.tools as Array<Record<string, unknown>>;
+  assert.ok(restoredGeminiTools?.length, 'Gemini native carrier tool is restored after TwinTail removes it');
+  assert.equal(restoredGeminiTools.some((tool) => tool.type === 'function' || tool.function), false, 'Gemini tools contain no OpenAI tool wrappers');
+  const restoredGeminiDeclarations = restoredGeminiTools.flatMap((tool) =>
+    Array.isArray(tool.functionDeclarations) ? tool.functionDeclarations as Array<Record<string, unknown>> : []
+  );
+  assert.ok(restoredGeminiDeclarations.some((tool) => tool.name === 'submit_story_output'), 'Gemini native functionDeclarations include storyboard carrier');
+  assert.ok(geminiRestoredBody?.toolConfig && typeof geminiRestoredBody.toolConfig === 'object', 'Gemini toolConfig remains configured');
   console.log('TwinTail browser request protocol fixtures passed');
 } finally {
   if (previousWindow === undefined) delete (globalThis as { window?: unknown }).window;
