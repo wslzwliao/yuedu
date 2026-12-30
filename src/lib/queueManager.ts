@@ -40,6 +40,7 @@ import {
 import { applyConversion, stripCustomXmlTags } from './textEngine';
 import { buildDirectRawPrompt } from './directRawPrompt';
 import { translateRawTextForPrompt } from './translator';
+import { fetchAiWithRotation } from './aiEndpointRouter';
 import { isTwinTailBaiBaiImageRequest, parseTwinTailStoryboardOutput, prepareTwinTailIllustrationMessages, validateTwinTailStoryboard } from './twintailIllustrationAdapter';
 import { prepareTwinTailClientBody } from './twintailClientRequest';
 import { isTwinTailExternalPluginEnabled } from './twintailEmbeddedHost';
@@ -547,53 +548,50 @@ class ImageQueueManager {
         ): Promise<string> => {
           const filtered = msgs;
           try {
-            const requestProtocol = cloudConfig.protocol || 'openai';
             const requestTokens = Math.max(cloudConfig.maxTokens || 1600, tokens);
-            // Run TwinTail preparation for storyboard requests too. The synthetic
-            // submit_story_output tool is added before preparation so TwinTail can
-            // preserve it while applying its own request enhancements.
+            // Build TwinTail's provider-specific prepared body separately for each
+            // endpoint so failover across OpenAI-compatible protocols stays valid.
             const twinTailToolTransportActive =
               twinTailStoryboardEnabled && cloudConfig.twinTailToolTransportEnabled === true;
-            const twinTailPrepared = prepareTwinTailClientBody({
-              protocol: requestProtocol,
-              baseUrl: cloudConfig.baseUrl,
-              apiKey: cloudConfig.apiKey,
-              model: cloudConfig.model,
-              messages: filtered as unknown as Record<string, unknown>[],
-              temperature: cloudConfig.temperature,
-              maxTokens: requestTokens,
-              reasoningEffort: cloudConfig.reasoningEffort || '',
-              jsonMode: allowJsonMode && Boolean(cloudConfig.jsonMode),
-              bookId: book.id,
-              bookTitle: book.title,
-              chapterId: chapter.id,
-              chapterIndex: chapter.index,
-              presetId: preset?.id,
-              caller: sourceLabel,
-              twinTailToolTransport: twinTailToolTransportActive,
-            });
-            const res = await fetch('/api/proxy/openai', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'x-log-source': encodeURIComponent(sourceLabel),
+            const { response: res } = await fetchAiWithRotation(
+              cloudConfig,
+              (endpoint) => {
+                const twinTailPrepared = prepareTwinTailClientBody({
+                  protocol: endpoint.protocol,
+                  baseUrl: endpoint.baseUrl,
+                  apiKey: endpoint.apiKey,
+                  model: endpoint.model,
+                  messages: filtered as unknown as Record<string, unknown>[],
+                  temperature: cloudConfig.temperature,
+                  maxTokens: requestTokens,
+                  reasoningEffort: cloudConfig.reasoningEffort || '',
+                  jsonMode: allowJsonMode && Boolean(cloudConfig.jsonMode),
+                  bookId: book.id,
+                  bookTitle: book.title,
+                  chapterId: chapter.id,
+                  chapterIndex: chapter.index,
+                  presetId: preset?.id,
+                  caller: sourceLabel,
+                  twinTailToolTransport: twinTailToolTransportActive,
+                });
+                return {
+                  baseUrl: endpoint.baseUrl,
+                  protocol: endpoint.protocol,
+                  apiKey: endpoint.apiKey,
+                  model: endpoint.model,
+                  messages: filtered,
+                  temperature: cloudConfig.temperature,
+                  maxTokens: requestTokens,
+                  reasoningEffort: cloudConfig.reasoningEffort || '',
+                  jsonMode: allowJsonMode && Boolean(cloudConfig.jsonMode),
+                  twinTailPreparedBody: twinTailPrepared?.body,
+                  twinTailRequestId: twinTailPrepared.requestId,
+                  twinTailToolTransportEnabled: twinTailToolTransportActive,
+                  twinTailStoryboardRequest: twinTailStoryboardEnabled,
+                };
               },
-              body: JSON.stringify({
-                baseUrl: cloudConfig.baseUrl,
-                protocol: requestProtocol,
-                apiKey: cloudConfig.apiKey,
-                model: cloudConfig.model,
-                messages: filtered,
-                temperature: cloudConfig.temperature,
-                maxTokens: requestTokens,
-                reasoningEffort: cloudConfig.reasoningEffort || '',
-                jsonMode: allowJsonMode && Boolean(cloudConfig.jsonMode),
-                twinTailPreparedBody: twinTailPrepared?.body,
-                twinTailRequestId: twinTailPrepared.requestId,
-                twinTailToolTransportEnabled: twinTailStoryboardEnabled && cloudConfig.twinTailToolTransportEnabled === true,
-                twinTailStoryboardRequest: twinTailStoryboardEnabled,
-              }),
-            });
+              sourceLabel
+            );
             const data = (await res.json()) as { content?: string; error?: string };
             if (!res.ok) {
               throw new Error(data.error || `提炼提示词失败 (${res.status})`);
