@@ -884,7 +884,7 @@ export default function App() {
               {hydrationError ? (
                 <div className="space-y-4">
                   <p className="text-sm font-medium text-[var(--text-primary)]">本地书库加载失败</p>
-                  <p className="text-sm text-[var(--text-secondary)] break-words">{hydrationError}</p>
+                  <p className="text-sm text-[var(--text-secondary)] break-words whitespace-pre-wrap text-left">{hydrationError}</p>
                   <button
                     type="button"
                     onClick={() => {
