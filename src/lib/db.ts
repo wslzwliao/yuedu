@@ -202,19 +202,39 @@ export async function hydrateDatabase(): Promise<HydratedState> {
   // request pending without firing either success, error, or blocked.
   // Bound the wait so the UI can report this specific failure instead of
   // spinning forever. The underlying request is kept intact; no data is changed.
+  const opening = getDb();
   let openTimeout: number | undefined;
-  const db = await Promise.race([
-    getDb(),
-    new Promise<never>((_, reject) => {
-      openTimeout = window.setTimeout(() => {
-        reject(new Error(
-          '打开本地数据库超过 15 秒仍未完成（IndexedDB open pending）。请先关闭其他 yuedu 页面/标签，再刷新当前页面；不要清除浏览器数据。若仍失败，请告诉我浏览器名称及版本。'
-        ));
-      }, 15000);
-    }),
-  ]).finally(() => {
+  let db: IDBPDatabase<InkReaderDB>;
+  try {
+    db = await Promise.race([
+      opening,
+      new Promise<never>((_, reject) => {
+        openTimeout = window.setTimeout(() => {
+          const browser = typeof navigator !== 'undefined' ? navigator.userAgent : 'unknown';
+          const origin = typeof location !== 'undefined' ? location.origin : 'unknown';
+          const secure = typeof window !== 'undefined' ? String(window.isSecureContext) : 'unknown';
+          reject(new Error(
+            [
+              '打开本地数据库超过 15 秒仍未完成（IndexedDB open pending）。',
+              '当前连接：' + origin,
+              '安全上下文：' + secure,
+              '浏览器信息：' + browser,
+              '请不要清除浏览器数据。可以先关闭其他 yuedu 页面后重试；若仍失败，请把以上诊断信息发给开发者。'
+            ].join('\\n')
+          ));
+        }, 15000);
+      }),
+    ]);
+  } catch (error) {
+    // A timed-out open request cannot be cancelled by the IndexedDB API.
+    // Release the cached promise so Retry can issue a fresh request, and close
+    // the old connection if the browser eventually completes that request.
+    if (dbPromise === opening) dbPromise = null;
+    void opening.then((lateDb) => lateDb.close()).catch(() => undefined);
+    throw error;
+  } finally {
     if (openTimeout !== undefined) window.clearTimeout(openTimeout);
-  });
+  }
   reportHydrationStage('数据库已打开，正在检查数据迁移…');
   const retiredCleanupDone = await db.get('kv', 'retiredHiddenModulesCleanupV1');
   if (!retiredCleanupDone) {
