@@ -68,6 +68,12 @@ import type {
   ReaderSettings,
 } from './types';
 
+function mergeGenerationPreference(userWish: string | undefined, savedPreference: string | undefined): string | undefined {
+  const parts = [userWish?.trim(), savedPreference?.trim()].filter((value): value is string => Boolean(value));
+  const unique = Array.from(new Set(parts));
+  return unique.length ? unique.join('\n') : undefined;
+}
+
 export default function App() {
   const [hydrated, setHydrated] = useState(false);
   const [hydrationError, setHydrationError] = useState('');
@@ -489,6 +495,7 @@ export default function App() {
       preset: effectivePreset, scheme, endpoint,
       characters: activeBook ? characters.filter((item) => !item.bookId || item.bookId === activeBook.id) : [],
       readerSettings,
+      userWish: mergeGenerationPreference(undefined, readerSettings.manualGenPreference),
       previewOnly: true,
     });
     setSchemePreviewTaskIds((previous) => ({ ...previous, [scheme.id]: task.id }));
@@ -559,7 +566,7 @@ export default function App() {
           Math.max(0, effectiveChapter.paragraphs.length - 1)
         ),
         selectedText: fallbackText,
-        userWish: edits.userWish,
+        userWish: mergeGenerationPreference(edits.userWish, readerSettings.manualGenPreference),
         preset,
         scheme,
         endpoint: ep,
@@ -600,7 +607,9 @@ export default function App() {
       contextSnippet: ill.recipe.contextSnippet,
       promptMode: ill.recipe.promptMode,
       presetName: ill.recipe.presetName,
-      ...(edits.userWish ? { userWish: edits.userWish } : {}),
+      ...(mergeGenerationPreference(edits.userWish, readerSettings.manualGenPreference)
+        ? { userWish: mergeGenerationPreference(edits.userWish, readerSettings.manualGenPreference) }
+        : {}),
     });
     showNotice('已加入队列原词重绘');
   };
@@ -860,7 +869,7 @@ export default function App() {
               chapter,
               paragraphIndex,
               selectedText,
-              userWish,
+              userWish: mergeGenerationPreference(userWish, readerSettings.manualGenPreference),
               storyboardFramePolicy,
               preset,
               scheme,
@@ -871,7 +880,8 @@ export default function App() {
             });
           }}
           onEnqueueImage={(payload) => {
-            imageQueue.enqueue(payload);
+            const userWish = mergeGenerationPreference(payload.userWish, readerSettings.manualGenPreference);
+            imageQueue.enqueue({ ...payload, ...(userWish ? { userWish } : {}) });
           }}
           onOpenLightbox={(ill) => setLightboxIll(ill)}
           onDeleteIllustration={(id) => void handleDeleteIllustration(id)}
