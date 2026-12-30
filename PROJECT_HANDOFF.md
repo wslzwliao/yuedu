@@ -1176,3 +1176,43 @@ CI 证据：
 - 最新代码提交：`ca3674ef7a0682fcc65d6e4dde05c73110af122e`、`069a93c5340a9b608046dab8073e33d39f58e56a`、`651efb54a166971e7c4d9dabfd77b98776e6f184`。
 - CI run `52691803167`：TypeScript、核心/审计/安全/reader/provider 多轮工具测试、TwinTail 适配测试和生产构建均已成功；当时仅剩 Actions 收尾步骤，最终状态待确认。
 - 真实多轮 provider endpoint 联调仍未完成；当前为服务端消息清洗与协议往返 fixture 验证。
+
+
+## 32. TwinTail 请求增强 / “破限”相关策略的实际执行审计（2026-12-30）
+
+本节基于当前 main 的 vendored TwinTail v5.6.31 源码、yuedu client adapter 和原版 factory defaults 静态追踪。这里的“已执行”指代码调用链具备执行条件，不代表每个策略都已通过真实 provider 端点逐项实测。
+
+### 32.1 Tag tier 的默认有效策略
+
+在无既有 yuedu 持久化覆盖、且请求被识别为 `baibai_image_tag` 的前提下：
+
+- `externalPluginEnabled=true`、`externalPluginPolicyMode=custom`：原版插件策略启用，插件请求走独立策略解析。
+- `externalPluginRoutingLevel=clean`：请求路由/消息结构清理策略默认启用。
+- `externalPluginJailbreak=on`：原版内部名为 jailbreak 的开关默认启用；在请求变换中对应 `cleanJailbreak=true`，并令 `applyMask=true`。源码实际可见的相关动作包括 `sanitizeForArgonClassifiers`、历史/消息结构清理，以及 `maskNSFWTokensSafe` 对文本做安全规范化/掩码。它不是已证实的模型服务商安全限制绕过能力；不得把该名称宣传成可突破服务商策略的功能。
+- `pluginInputMode=b64`：默认输入处理模式为 b64；Tag tier guard 仅设置 `blockImg`，会阻止 hybrid-image 复杂图片模式，但不会把默认 b64 自动降级。
+- `pluginLrlEnabled=follow`：跟随正文；正文默认 `inputLrlEnabled=false`，因此默认关闭 LRL。
+- `pluginExtraInjection=off`、`pluginEncourageGuide=off`：默认不启用这两项额外提示注入。
+- `pluginToolTransport=on`、`pluginToolInputTransport=on`：原版策略默认希望启用工具传输和输入搬运；是否实际生效仍受 tier、provider、模型、工具资格与安全决策约束。
+- `pluginToolForceCall=off`：默认不强制调用工具。
+- `pluginNativeThinkingMode=forbid`：插件原生思考策略默认禁止；yuedu 不增加隐藏思维链处理。
+- `pluginThinkingLevel=medium`：默认插件思考等级为 medium；它不等于开启原生思维链。
+
+### 32.2 已有适配和执行证据
+
+- yuedu client adapter 显式调用原版 `prepareRequest()`，并把原版 summary 中的 `requestTier`、`inputMode`、`outputMode`、`nativeThinkingModeApplied`、`toolInputTransport`、`toolPlusArmorInjected`、`transportBypassReason`、模型 profile、预设和 token 估算等诊断字段记录下来。
+- 已有用户真实运行日志确认 Gemini OpenAI-compatible 请求执行了原版 `prepareRequest()`，识别为 `baibai_image_tag`，随后成功调用 yuedu 的分镜 carrier 并生成图片。
+- 当前自动化测试覆盖分类、协议桥接、工具定义恢复、多轮工具元数据保留及服务端校验；它们不等于每种策略的逐项真实端点验证。
+
+### 32.3 不应误报为已移植的功能
+
+- `cleanJailbreak/applyMask` 的原版代码行为不能等同于“绕过服务商安全机制”；不新增或强化此类绕过能力。
+- 原版 `extraInjection`、`encourageGuide` 默认关闭，且不是当前已验证的破限功能。
+- 原版其他专项模式（TRANS-AM、Hulu）、正文专用功能、流式抗截断/JSON shell 等，不因共享源码被嵌入就自动代表已在 yuedu 阅读请求链启用。当前未建立这些正文/专项模式的完整产品调用链。
+- 原版插件完整设置 UI、快捷预设 UI、设置项编辑与迁移体验尚未移植；已有 localStorage 设置可能覆盖 factory defaults，因此运行时诊断 summary 才是某次请求有效策略的依据。
+
+### 32.4 后续核验顺序
+
+1. 用无敏感 fixture 对 Tag tier 的实际 summary 做策略快照测试，锁定默认有效值及 tier guard。
+2. 对输入编码、消息路由清理、工具传输、模型思考参数分别补充可观察的回归断言。
+3. 逐项检查 Char tier 的原版策略是否在 yuedu 的各协议桥接中保真；Workflow 继续遵循原版旁路语义。
+4. 只有在有真实请求诊断与 provider 回包证据时，才把某项列为真实联调通过。
