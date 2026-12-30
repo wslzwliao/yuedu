@@ -4,6 +4,7 @@ import {
   stripCustomXmlTags,
 } from '../src/lib/textEngine.ts';
 import {
+  AGE_CONSISTENCY_INSTRUCTION,
   detectInvalidPrompt,
   extractCharCaptionsFromRaw,
   isV4PlusModel,
@@ -29,6 +30,8 @@ assert.equal(
 // --- promptBuilder tests ---
 assert.equal(isV4PlusModel('nai-diffusion-4-5-full'), true);
 assert.equal(isV4PlusModel('nai-diffusion-3'), false);
+assert.match(AGE_CONSISTENCY_INSTRUCTION, /Never age up a child/);
+assert.match(AGE_CONSISTENCY_INSTRUCTION, /never be sexualized/);
 
 const captions = extractCharCaptionsFromRaw([
   { name: '艾琳', caption: '1girl, silver hair', negative: 'bad hands', center: { x: 1.5, y: -0.2 } },
