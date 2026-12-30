@@ -46,6 +46,7 @@ export function ShushanMemoryPanel({ books, activeBookId }: Props) {
   const [mindAge, setMindAge] = useState('');
   const [mindGrade, setMindGrade] = useState('');
   const [editingName, setEditingName] = useState('');
+  const [editingLocked, setEditingLocked] = useState(false);
 
   useEffect(() => {
     if (!books.some((book) => book.id === bookId)) setBookId(activeBookId || books[0]?.id || '');
@@ -87,6 +88,7 @@ export function ShushanMemoryPanel({ books, activeBookId }: Props) {
     const result = api.upsertShushanNpcMemoManual?.({
       name: name.trim(),
       ...(editingName ? { oldName: editingName } : {}),
+      locked: editingName ? editingLocked : false,
       aliases: aliases.split(/[、,，/]/).map((item) => item.trim()).filter(Boolean),
       gender,
       stature: stature.trim(),
@@ -105,13 +107,14 @@ export function ShushanMemoryPanel({ books, activeBookId }: Props) {
       setMessage(reasons[result?.reason || ''] || '原版档案保存失败');
       return;
     }
-    setName(''); setAliases(''); setStature(''); setExperience(''); setPersona(''); setMindNote(''); setMindAge(''); setMindGrade(''); setEditingName('');
+    setName(''); setAliases(''); setStature(''); setExperience(''); setPersona(''); setMindNote(''); setMindAge(''); setMindGrade(''); setEditingName(''); setEditingLocked(false);
     setMessage('已通过 TwinTail 原版档案接口保存');
     refresh();
   };
 
   const edit = (record: TwinTailNpcMemo) => {
     setEditingName(record.name);
+    setEditingLocked(record.locked);
     setName(record.name);
     setGender(record.gender || 'neutral');
     setAliases(record.aliases?.join('、') || '');
@@ -151,7 +154,7 @@ export function ShushanMemoryPanel({ books, activeBookId }: Props) {
     const previous = record.revisions?.[record.revisions.length - 1];
     if (!api || !previous) return;
     const result = api.upsertShushanNpcMemoManual?.({
-      name: record.name, aliases: record.aliases, gender: previous.gender || '',
+      name: record.name, oldName: record.name, locked: record.locked, aliases: record.aliases, gender: previous.gender || '',
       stature: previous.stature || '', experience: previous.experience || '', persona: previous.persona || '',
       mind: previous.mind || { tierCode: '', age: null, grade: '', note: '' },
     }, sessionKey(bookId));
@@ -191,7 +194,7 @@ export function ShushanMemoryPanel({ books, activeBookId }: Props) {
         <textarea value={mindNote} onChange={(event) => setMindNote(event.target.value)} placeholder="心智补充" rows={2} className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 text-xs" />
         <div className="flex flex-wrap gap-2">
           <button type="button" disabled={!name.trim() || !bookId} onClick={save} className="rounded-lg bg-[var(--accent)] px-3 py-2 text-xs text-white disabled:opacity-40">{editingName ? '保存修改' : '保存到原版档案'}</button>
-          {editingName && <button type="button" onClick={() => { setEditingName(''); setName(''); setAliases(''); setStature(''); setExperience(''); setPersona(''); setMindNote(''); setMindAge(''); setMindGrade(''); }} className="rounded-lg border border-[var(--border-hairline)] px-3 py-2 text-xs">取消编辑</button>}
+          {editingName && <button type="button" onClick={() => { setEditingName(''); setName(''); setAliases(''); setStature(''); setExperience(''); setPersona(''); setMindNote(''); setMindAge(''); setMindGrade(''); setEditingLocked(false); }} className="rounded-lg border border-[var(--border-hairline)] px-3 py-2 text-xs">取消编辑</button>}
         </div>
       </div>
       {loading ? <p className="text-xs text-[var(--text-muted)]">正在读取档案…</p> : records.length === 0 ? (
