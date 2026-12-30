@@ -10,15 +10,13 @@ import type {
   PromptMode,
   PromptPreset,
   QueueTask,
-  ReplaceRule,
 } from '../types';
 import {
   buildCharacterSyncInstruction,
   parseCharacterUpdatesFromRaw,
   type ExtractedCharacterDraft,
 } from './characterExtractor';
-import { saveIllustration, appendSavedIllustrationToChapterMemory, loadCharacterMemory, saveCharacterMemory, loadKV } from './db';
-import { localAiPlugin, type LocalAiSettings } from './localAiPlugin';
+import { saveIllustration, appendSavedIllustrationToChapterMemory, loadCharacterMemory, saveCharacterMemory } from './db';
 import {
   formatChapterCastHint,
   recallCharacterMemories,
@@ -47,10 +45,6 @@ import { isTwinTailExternalPluginEnabled } from './twintailEmbeddedHost';
 
 type Listener = (tasks: QueueTask[], newIllustration?: Illustration) => void;
 
-function isLegacyLocalAiRuntimeEnabled(): boolean {
-  return false;
-}
-
 export interface BackgroundExtractInput {
   book: Book;
   chapter: Chapter;
@@ -61,7 +55,7 @@ export interface BackgroundExtractInput {
   scheme?: ImageScheme;
   endpoint?: ImageEndpoint;
   characters: CharacterCard[];
-  replaceRules: ReplaceRule[];
+
   fallbackContextSnippet?: string;
   previewOnly?: boolean;
   /** Controls TwinTail frame count for this extraction entry point. */
@@ -225,7 +219,7 @@ class ImageQueueManager {
       return;
     }
 
-    const { book, chapter, paragraphIndex, preset, scheme, characters, replaceRules } = input;
+    const { book, chapter, paragraphIndex, preset, scheme, characters } = input
     const storyboardFramePolicy = input.storyboardFramePolicy ?? 'single';
     const endpoints = this.endpointsProvider();
     const endpoint =
@@ -237,11 +231,8 @@ class ImageQueueManager {
 
     const openaiConfig = this.openAiConfigProvider();
     const cloudConfig = openaiConfig ?? DEFAULT_OPENAI_CONFIG;
-    // Keep old settings stored, but do not activate the local model runtime.
-    const localAiSettings = await loadKV<LocalAiSettings>('localAiSettings');
-    const localAiEnabled = isLegacyLocalAiRuntimeEnabled();
     const missingLlm = !openaiConfig || !openaiConfig.baseUrl.trim() || !openaiConfig.model.trim();
-    if (!localAiEnabled && (missingLlm || !preset)) {
+    if (missingLlm || !preset) {
       const fallbackText = (input.selectedText || task.rawSelection || '').trim();
       if (fallbackText && scheme && endpoint) {
         const latestCharacters = this.charactersProvider();
@@ -345,8 +336,8 @@ class ImageQueueManager {
     let extractionRunId: string | undefined;
     const runStart = createRunRecord(loadRunHistory(), {
       kind: 'illustration-prompt', bookId: book.id, chapterId: chapter.id,
-      model: localAiEnabled ? (localAiSettings?.model || 'local-model') : (openaiConfig?.model || ''),
-      endpoint: localAiEnabled ? (localAiSettings?.baseUrl || '') : (openaiConfig?.baseUrl || ''),
+      model: openaiConfig?.model || '',
+      endpoint: openaiConfig?.baseUrl || '',
       inputPreview: rawSelection,
     });
     extractionRunId = runStart.record.id;
@@ -414,80 +405,7 @@ class ImageQueueManager {
       let parsed = parseLlmPromptOutput('', stripTags);
       let firstErrMessage = '';
 
-      if (localAiEnabled && localAiSettings) {
-        const localPresetMessages = preset
-          ? [
-              ...ensureSelectionInMessages(
-                compilePresetMessages({
-                  preset,
-                  promptMode,
-                  selection: cleanedSelection,
-                  context: cleanedContext,
-                  matchedCharacters: matchedChars,
-                  contextCandidates,
-                  chapterCastHint,
-                  scheme,
-                }),
-                cleanedSelection,
-                {
-                  contextSnippet: cleanedContext,
-                  userWish: userWishText,
-                  matchedCharacters: matchedChars,
-                  contextCandidates,
-                  chapterCastHint,
-                }
-              ),
-              ...(memoryContext.trim()
-                ? [{
-                    role: 'system' as const,
-                    content: `【本书角色连续性记忆】\n${memoryContext}\n请保持角色外观、经历和当前状态连续；如正文明确更新，以正文为准。`,
-                  }]
-                : []),
-              {
-                role: 'system' as const,
-                content: [
-                  STRICT_SCENE_BOUNDARY_INSTRUCTION,
-                  ...(userWishText ? [`用户个人喜好与额外要求（请优先遵循）：${userWishText}`] : []),
-                  storyboardFramePolicy === 'single'
-                    ? '若本次识别为 TwinTail 柏宝绘分镜任务，当前入口是用户手动选中段生图：images/pages 只能包含 1 个分镜；保留原预设 JSON schema 与 changes 字段。'
-                    : '若本次识别为 TwinTail 柏宝绘分镜任务，当前入口属于自动/批量生图：严格遵循原预设对 images/pages 的分镜数量要求（最多 4 帧），保留完整 JSON schema 与 changes 字段，不要擅自压缩为单帧。',
-                  '请直接输出有效的英文绘图提示词或符合要求的 JSON，不要输出拒绝语或多余解释。',
-                ].join('\n'),
-              },
-            ]
-          : undefined;
-        twinTailStoryboardEnabled = Boolean(isTwinTailExternalPluginEnabled() && localPresetMessages && isTwinTailBaiBaiImageRequest(localPresetMessages, localAiSettings.model));
-        const preparedLocalMessages = localPresetMessages && twinTailStoryboardEnabled
-          ? prepareTwinTailIllustrationMessages(localPresetMessages, localAiSettings.model)
-          : localPresetMessages;
-        const localCharLines = [
-          ...(matchedChars.length > 0
-            ? [
-                '【本段直接出场角色】',
-                ...matchedChars.map((c) => (c.note?.trim() ? `${c.name}（${c.note.trim()}）: ${c.appearanceTags}` : `${c.name}: ${c.appearanceTags}`)),
-              ]
-            : []),
-          ...(contextCandidates.length > 0
-            ? [
-                '【前后文候选角色（仅用于确认代词/称呼，未在本段出场禁止画入）】',
-                ...contextCandidates.map((c) => (c.note?.trim() ? `${c.name}（${c.note.trim()}）: ${c.appearanceTags}` : `${c.name}: ${c.appearanceTags}`)),
-              ]
-            : []),
-        ].join('\n');
-        const localResult = await localAiPlugin.generatePrompt(localAiSettings, {
-          selection: cleanedSelection,
-          context: [cleanedContext, memoryContext ? `【角色连续性记忆】\n${memoryContext}` : ''].filter(Boolean).join('\n'),
-          characters: localCharLines,
-          style: scheme.name,
-          userWish: userWishText,
-          promptMode,
-          ...(preparedLocalMessages && preparedLocalMessages.length > 1 ? { messages: preparedLocalMessages } : {}),
-        });
-        rawOutput = localResult.text;
-        parsed = parseLlmPromptOutput(rawOutput, stripTags, promptMode === 'natural');
-        if (parsed.rejectedReason) throw new Error(parsed.rejectedReason);
-        if (!parsed.positive && !(twinTailStoryboardEnabled && parseTwinTailStoryboardOutput(rawOutput, promptMode === 'natural'))) throw new Error('本地模型没有生成有效的英文绘图提示词');
-      } else {
+      {
         if (!preset) throw new Error('请先在配置中设置提示词预设');
         const compiledBase = compilePresetMessages({
           preset,
@@ -851,9 +769,7 @@ class ImageQueueManager {
       task.seed = scheme.seed;
       task.contextSnippet = contextSnippet;
       task.promptMode = promptMode;
-      task.presetName = localAiEnabled
-        ? `本地模型 · ${localAiSettings?.model || '提示词生成'}`
-        : preset?.name || '云端提示词生成';
+      task.presetName = preset?.name || '云端提示词生成';
       task.fallbackReason = undefined;
       task.error = undefined;
       task.status = 'queued';
@@ -940,7 +856,7 @@ class ImageQueueManager {
           action: 'chat',
           outcome: 'empty',
           source: '后台兜底',
-          model: localAiEnabled ? localAiSettings?.model : openaiConfig?.model,
+          model: openaiConfig?.model,
           summary: `提炼失败/空回，已自动改用选中段原文生图`,
           detail: reason,
         });
