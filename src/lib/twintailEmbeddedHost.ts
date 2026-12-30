@@ -34,6 +34,27 @@ declare global {
         requestMeta?: Record<string, unknown> | null,
       ) => Record<string, unknown>;
       dispose?: (reason?: string) => void;
+      getSettings?: () => unknown;
+      getShushanNpcMemosForSession?: (sessionKey?: string) => unknown[];
+      upsertShushanNpcMemoManual?: (record: Record<string, unknown>, sessionKey?: string) => { ok: boolean; reason?: string; record?: unknown; updated?: boolean };
+      setShushanNpcMemoLocked?: (name: string, locked: boolean, sessionKey?: string) => boolean;
+      deleteShushanNpcMemo?: (name: string, sessionKey?: string) => boolean;
+      setShushanSpecEnabled?: (value: boolean) => unknown;
+      setShushanSpecMode?: (value: string) => unknown;
+      setShushanAutoStatureAnchor?: (value: boolean) => unknown;
+      setShushanStatureAnchorEnabled?: (value: boolean) => unknown;
+      setShushanExperienceAnchorEnabled?: (value: boolean) => unknown;
+      setShushanMindAnchorEnabled?: (value: boolean) => unknown;
+      setShushanAnchorForceEnabled?: (value: boolean) => unknown;
+      setShushanAnchorForcePersist?: (value: boolean) => unknown;
+      setShushanMindAnchorEscapeEnabled?: (value: boolean) => unknown;
+      setShushanMindAnchorTemplate?: (value: string) => unknown;
+      setShushanPersonaAnchorEnabled?: (value: boolean) => unknown;
+      setShushanPersonaAllAgesEnabled?: (value: boolean) => unknown;
+      setShushanPersonaForceEnabled?: (value: boolean) => unknown;
+      setShushanPersonaForcePersist?: (value: boolean) => unknown;
+      setShushanNpcMemoEnabled?: (value: boolean) => unknown;
+      setShushanNpcMemoAutoCreateEnabled?: (value: boolean) => unknown;
     };
   }
 }
