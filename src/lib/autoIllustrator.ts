@@ -119,6 +119,7 @@ export function generateAutoParagraphPayload(params: {
   stripTags?: string;
   customFocus?: string;
   recentTexts?: string[];
+  maxSearchChars?: number;
 }): AutoEnqueuePayload | null {
   const {
     book,
@@ -134,6 +135,7 @@ export function generateAutoParagraphPayload(params: {
     stripTags = DEFAULT_STRIP_TAGS,
     customFocus,
     recentTexts = [],
+    maxSearchChars = 12000,
   } = params;
 
   const cleanPara = (idx: number) =>
@@ -160,7 +162,16 @@ export function generateAutoParagraphPayload(params: {
     }
   }
 
-  const eligibleForPick = resolvedWindow.filter((item) => !excludedIndices?.has(item.index));
+  const boundedChars = Math.max(1000, Math.min(100000, Math.round(maxSearchChars || 12000)));
+  let consumedChars = 0;
+  const allowedIndices = new Set<number>();
+  for (const item of resolvedWindow) {
+    const originalLength = (chapter.paragraphs[item.index] || '').length;
+    if (consumedChars >= boundedChars) break;
+    allowedIndices.add(item.index);
+    consumedChars += originalLength;
+  }
+  const eligibleForPick = resolvedWindow.filter((item) => allowedIndices.has(item.index) && !excludedIndices?.has(item.index));
   if (eligibleForPick.length === 0) return null;
 
   const picked = pickBestFemaleScene({
@@ -217,6 +228,7 @@ export function generateAutoChapterPayloads(params: {
   defaultPromptMode: PromptMode;
   stripTags?: string;
   customFocus?: string;
+  maxSearchChars?: number;
 }): AutoEnqueuePayload[] {
   const {
     book,
@@ -230,15 +242,20 @@ export function generateAutoChapterPayloads(params: {
     defaultPromptMode,
     stripTags = DEFAULT_STRIP_TAGS,
     customFocus,
+    maxSearchChars = 12000,
   } = params;
 
   const targetCount = Math.max(1, Math.min(6, Math.round(count)));
-  const cleanedParas = chapter.paragraphs.map((p) =>
-    stripCustomXmlTags(
+  const boundedChars = Math.max(1000, Math.min(100000, Math.round(maxSearchChars || 12000)));
+  let scannedChars = 0;
+  const cleanedParas = chapter.paragraphs.map((p) => {
+    if (scannedChars >= boundedChars) return '';
+    scannedChars += p.length;
+    return stripCustomXmlTags(
       transformNovelText(p, replaceRules, book.conversionMode, book.id, true),
       stripTags
-    ).trim()
-  );
+    ).trim();
+  });
 
   const allCandidates: Array<{ index: number; text: string }> = [];
   for (let i = 0; i < cleanedParas.length; i += 1) {
