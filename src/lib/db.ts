@@ -223,6 +223,7 @@ export async function hydrateDatabase(): Promise<HydratedState> {
 
   const sortedBooks = [...books].sort((a, b) => b.lastReadAt - a.lastReadAt);
   const sortedIllustrations = [...illustrations].sort((a, b) => b.createdAt - a.createdAt);
+  let resolvedActivePresetId = typeof activePresetId === 'string' ? activePresetId : DEFAULT_PRESETS[0].id;
 
   // Merge OpenAI config with localStorage backup if IndexedDB lost a saved key
   const idbOpenAi = (openaiConfig as Partial<OpenAiConfig>) || {};
@@ -398,6 +399,7 @@ export async function hydrateDatabase(): Promise<HydratedState> {
           ? activePresetId
           : 'preset-yuedu-independent');
     if (nextActivePresetId !== activePresetId) await db.put('kv', nextActivePresetId, 'activePresetId');
+    resolvedActivePresetId = nextActivePresetId;
 
     for (const book of sortedBooks) {
       if (book.defaultPresetId && removedBuiltInIds.has(book.defaultPresetId)) {
@@ -445,7 +447,9 @@ export async function hydrateDatabase(): Promise<HydratedState> {
         : 5;
       return merged;
     })(),
-    activePresetId: (activePresetId as string) || DEFAULT_PRESETS[0].id,
+    activePresetId: mergedPresets.some((preset) => preset.id === resolvedActivePresetId)
+      ? resolvedActivePresetId
+      : DEFAULT_PRESETS[0].id,
     activeSchemeId: (activeSchemeId as string) || DEFAULT_SCHEMES[0].id,
     activeEndpointId: (activeEndpointId as string) || DEFAULT_ENDPOINTS[0].id,
   };
