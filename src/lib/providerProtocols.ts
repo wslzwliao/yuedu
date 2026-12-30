@@ -212,10 +212,25 @@ export function buildProviderRequest(input:ProviderRequestInput):ProviderRequest
   }
   const system=messages.filter(m=>m.role==='system'||m.role==='developer').map(m=>textOf(m.content)).filter(Boolean).join('\n\n');
   const contents: Array<Record<string,unknown>> = [];
-  for (const message of messages) {
+  for (let index = 0; index < messages.length; index++) {
+    const message = messages[index];
     if (message.role === 'system' || message.role === 'developer') continue;
     if (message.role === 'tool' || message.role === 'function') {
-      contents.push({role:'user',parts:[{functionResponse:{name:message.name || 'tool',response:{result:textOf(message.content)}}}]});
+      // Gemini correlates function responses by function name, not the OpenAI call ID.
+      // Consecutive tool results belong in one user turn with multiple functionResponse parts.
+      const responseParts: Record<string,unknown>[] = [];
+      while (index < messages.length && (messages[index].role === 'tool' || messages[index].role === 'function')) {
+        const result = messages[index];
+        responseParts.push({
+          functionResponse:{
+            name:result.name || 'tool',
+            response:{result:textOf(result.content)},
+          },
+        });
+        index++;
+      }
+      index--;
+      if (responseParts.length) contents.push({role:'user',parts:responseParts});
       continue;
     }
     const parts = geminiParts(message.content);
@@ -226,7 +241,9 @@ export function buildProviderRequest(input:ProviderRequestInput):ProviderRequest
         if (typeof fn?.name === 'string') {
           let args: unknown = {};
           try { args = typeof fn.arguments === 'string' ? JSON.parse(fn.arguments) : {}; } catch { args = {}; }
-          parts.push({functionCall:{name:fn.name,args}});
+          const functionCall: Record<string,unknown> = {name:fn.name,args};
+          if (typeof call.thoughtSignature === 'string') functionCall.thoughtSignature = call.thoughtSignature;
+          parts.push({functionCall,...(typeof call.thoughtSignature === 'string' ? {thoughtSignature:call.thoughtSignature} : {})});
         }
       }
     }
