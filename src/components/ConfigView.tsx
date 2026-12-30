@@ -1179,7 +1179,16 @@ export function ConfigView(props: ConfigViewProps) {
                         <span className="text-[11px] text-[var(--text-muted)] block mb-1">接口协议</span>
                         <select
                           value={endpoint.protocol}
-                          onChange={(e) => updateAiEndpoint({ protocol: e.target.value as AiProtocol })}
+                          onChange={(e) => {
+                            const nextProtocol = e.target.value as AiProtocol;
+                            const officialBaseUrl = nextProtocol === 'openai'
+                              ? 'https://api.openai.com/v1'
+                              : OFFICIAL_AI_BASE_URLS[nextProtocol];
+                            updateAiEndpoint({
+                              protocol: nextProtocol,
+                              ...(endpoint.baseUrl.trim() ? {} : { baseUrl: officialBaseUrl }),
+                            });
+                          }}
                           className="w-full h-9 px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs"
                         >
                           <option value="openai">OpenAI Chat Completions</option>
