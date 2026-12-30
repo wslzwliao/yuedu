@@ -710,6 +710,7 @@ export async function deleteBookAndData(bookId: string): Promise<void> {
   for (const k of memoryKeys) await tx.objectStore('chapterMemories').delete(k);
   await tx.done;
   await deleteCharacterMemoriesForBook(bookId);
+  await deleteShushanMemoriesForBook(bookId);
 }
 
 export async function getChapterMemoriesByBook(bookId: string): Promise<ChapterMemory[]> {
@@ -875,6 +876,14 @@ export async function loadShushanMemory() {
 
 export async function saveShushanMemory(value: unknown): Promise<void> {
   await saveKV(SHUSHAN_MEMORY_KEY, value);
+}
+
+export async function deleteShushanMemoriesForBook(bookId: string): Promise<void> {
+  const current = await loadShushanMemory();
+  await saveShushanMemory({
+    version: 1,
+    records: current.records.filter((record: { bookId: string }) => record.bookId !== bookId),
+  });
 }
 
 const CHARACTER_MEMORY_KEY = 'characterMemory:v1';
