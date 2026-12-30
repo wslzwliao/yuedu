@@ -209,3 +209,14 @@
 - 响应继续由 `parseCharacterUpdatesFromRaw()` 校验，再通过既有 `setCharacterUpdatesHandler()` / `mergeCharacterDrafts()` 写回角色卡；不增加新的持久化结构。
 - 该模块仅适用于普通 AI 提炼提示词路径；本地直发不调用 LLM，TwinTail 柏宝绘分镜继续保留原生 `changes` 协议并走原有审核流程，预览任务不自动同步角色卡。
 - 本次代码提交：`8ee1916e031b3b33e1bedff8a12e4c6fd8e018fc`。GitHub Actions 验证启动时为 queued，需后续确认最终结果；尚未进行用户真实模型 API 端到端测试。
+
+## 角色卡同步分阶段诊断日志（2026-12-31）
+
+- 普通 AI 提炼任务使用队列任务 ID 作为 requestId，在浏览器控制台以 `[yuedu:character-sync]` 前缀串联各阶段；不记录小说正文、完整提示词、模型思维链或完整角色标签。
+- `queueManager.runExtraction()` 记录解析阶段：是否检测到根字段 `characters[]`、有效候选数量、任务来源，以及预览/TwinTail 分镜是否跳过普通同步。
+- 固定视觉文字候选单独记录数量及是否进入待审核队列；不把待审核误报为角色卡已保存。
+- `setCharacterUpdatesHandler()` 增加可选 requestId 参数，队列将任务 ID 传给主程序；主程序记录候选数、锁定过滤数、新增/更新数及合并结果。
+- IndexedDB 的 `saveKV('characters', ...)` 现在记录异步保存成功或失败；没有实际变化时记录 `not-needed`。只有 `persist: saved` 才代表角色卡持久化成功。
+- 诊断只使用 console.info / console.error，不改变同步开关、过滤策略、角色匹配或持久化数据结构。保存失败会记录错误摘要，但不输出角色正文和密钥。
+- 当前日志覆盖候选解析、合并、保存三阶段；章节角色记忆另行保存，不应与角色卡持久化状态混为一谈。
+
