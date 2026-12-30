@@ -944,7 +944,9 @@ class ImageQueueManager {
 
   private getCompatibleEndpoints(task: QueueTask, endpoints: ImageEndpoint[]): ImageEndpoint[] {
     const enabled = endpoints.filter((ep) => ep.enabled && ep.url.trim());
-    const requested = enabled.find((ep) => ep.id === task.endpointId) || enabled[0];
+    const requested = task.previewOnly
+      ? enabled.find((ep) => ep.id === task.endpointId)
+      : enabled.find((ep) => ep.id === task.endpointId) || enabled[0];
     if (!requested) return [];
     const supportsModel = (ep: ImageEndpoint) => {
       const supported = ep.supportedModels?.map((m) => m.trim()).filter(Boolean) || [];
