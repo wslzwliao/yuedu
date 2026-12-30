@@ -146,10 +146,10 @@
 - IndexedDB 通过新的 `builtInSchemesV3Seeded` 一次性迁移：移除此前七套内置方案中不再保留的五套，刷新保留的两套提示词；保留用户自建画风方案。当前选择若是保留的两套之一则继续选中，否则切换到「日系漫画彩页」。
 - 迁移不修改接口密钥、模型端点、角色卡或用户自建画风内容。
 
-## 两套画风的画师质量词与成人剧情备用标签
+## 两套画风替换提示词
 
-- 「半写实动漫厚涂」和「日系漫画彩页」的前置质量/画师描述词已加强，包括 official art、polished illustration、intricate details、beautiful detailed eyes、professional artwork 等通用质量描述；不使用具体在世画师姓名作为风格标签。
-- `ImageScheme.adultPromptTags` 是独立的成人剧情备用标签字段，默认两套都提供 NSFW/mature/adult、sensual/erotic、服装与身体细节、姿态和氛围类标签。
-- 该字段只在画风方案设置界面展示和编辑，不参与 `joinPromptParts`、图片队列或常规提示词编译；不会使普通剧情自动变成 NSFW。用户需要时手动复制到明确成年角色的成人剧情提示词中。
-- IndexedDB 通过 `builtInSchemesV4Seeded` 一次性刷新两套内置方案，确保已完成 V3 迁移的老用户也能拿到新质量词与备用标签；保留自建方案和当前选中项。
-- 不把 child/underage 加入两套通用负面词，避免正常剧情角色被排除；成人标签的适用范围限于明确成年角色。
+- 「半写实动漫厚涂」和「日系漫画彩页」的内置前后置提示词已直接整合画师方向、质量词和成人向视觉标签，不再另设成人标签字段或设置框。
+- 半写实方案强调 painterly digital painting、layered brushwork、luminous skin shading、subsurface scattering、rich tonal rendering；漫画彩页强调 Japanese manga color illustration、expressive ink contours、screentone-inspired shadows、vivid color blocking、polished manga cover。
+- 两套 suffix 均包含 NSFW/mature/adult、sensual/erotic atmosphere、表情、身体细节、服装、姿态和光影标签。使用成人剧情时应确保画面角色明确成年；项目通用年龄一致性规则仍然生效。
+- 不把 child/underage 加入通用负面词，以免正常故事角色被一概排除；不使用具体在世画师姓名作为风格标签。
+- IndexedDB 通过 `builtInSchemesV5Seeded` 一次性刷新两套内置方案，保留用户自建方案和当前选中项。
