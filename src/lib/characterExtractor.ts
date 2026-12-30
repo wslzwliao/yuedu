@@ -330,26 +330,6 @@ export function rankCharactersForSync(
     .slice(0, limit);
 }
 
-export function buildCharacterSyncInstruction(
-  existingCharacters: CharacterCard[],
-  promptMode: PromptMode,
-  options?: CharacterSyncRankOptions
-): string {
-  const formatHint =
-    promptMode === 'natural'
-      ? '英文 Danbooru 标签（逗号分隔）为主，可附带简短英文自然语言细节（外貌、发型发色、瞳色、年龄感与常服）'
-      : '英文 Danbooru 标签（逗号分隔，如 1girl, silver hair, blue eyes, navy cape）';
-  const ranked = rankCharactersForSync(existingCharacters, options);
-  const summary =
-    ranked.length > 0
-      ? ranked
-          .map(
-            (c) =>
-              `- ${c.name}${c.aliases.length > 0 ? `（别名：${c.aliases.join('/')}）` : ''}：${c.appearanceTags}`
-          )
-          .join('\n')
-      : '（当前暂无已录入角色）';
-
 /**
  * Keep ordinary appearance-tag synchronization isolated from prompt compilation.
  * The model returns only the final tag set; its private reasoning is not part of the schema.
