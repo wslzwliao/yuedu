@@ -206,6 +206,7 @@ export function prepareTwinTailIllustrationMessages(
 
 export const twinTailIllustrationRequestHook: ReaderRequestHook = {
   beforeRequest(messages, context: ReaderRequestContext) {
+    if (!isTwinTailExternalPluginEnabled()) return messages;
     if (context.taskKind !== 'illustration-prompt') return messages;
     if (!isTwinTailBaiBaiImageRequest(messages, context.model)) return messages;
 
