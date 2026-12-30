@@ -44,6 +44,7 @@ import { buildDirectRawPrompt } from './directRawPrompt';
 import { translateRawTextForPrompt } from './translator';
 import { isTwinTailBaiBaiImageRequest, parseTwinTailStoryboardOutput, prepareTwinTailIllustrationMessages, validateTwinTailStoryboard } from './twintailIllustrationAdapter';
 import { prepareTwinTailClientBody } from './twintailClientRequest';
+import { isTwinTailExternalPluginEnabled } from './twintailEmbeddedHost';
 
 type Listener = (tasks: QueueTask[], newIllustration?: Illustration) => void;
 
@@ -446,7 +447,7 @@ class ImageQueueManager {
               },
             ]
           : undefined;
-        twinTailStoryboardEnabled = Boolean(localPresetMessages && isTwinTailBaiBaiImageRequest(localPresetMessages, localAiSettings.model));
+        twinTailStoryboardEnabled = Boolean(isTwinTailExternalPluginEnabled() && localPresetMessages && isTwinTailBaiBaiImageRequest(localPresetMessages, localAiSettings.model));
         const preparedLocalMessages = localPresetMessages && twinTailStoryboardEnabled
           ? prepareTwinTailIllustrationMessages(localPresetMessages, localAiSettings.model)
           : localPresetMessages;
@@ -502,7 +503,7 @@ class ImageQueueManager {
           chapterCastHint,
         });
 
-        twinTailStoryboardEnabled = isTwinTailBaiBaiImageRequest(compiledMessages, cloudConfig.model);
+        twinTailStoryboardEnabled = isTwinTailExternalPluginEnabled() && isTwinTailBaiBaiImageRequest(compiledMessages, cloudConfig.model);
 
         if (memoryContext.trim()) {
           compiledMessages.push({
@@ -588,7 +589,7 @@ class ImageQueueManager {
                 twinTailPreparedBody: twinTailPrepared?.body,
                 twinTailRequestId: twinTailPrepared.requestId,
                 twinTailToolTransportEnabled: twinTailStoryboardEnabled && cloudConfig.twinTailToolTransportEnabled === true,
-                twinTailStoryboardRequest: isTwinTailBaiBaiImageRequest(msgs, cloudConfig.model),
+                twinTailStoryboardRequest: twinTailStoryboardEnabled,
               }),
             });
             const data = (await res.json()) as { content?: string; error?: string };
