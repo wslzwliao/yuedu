@@ -213,7 +213,7 @@ export function parseVisualTextChangesFromRaw(
   bookId: string
 ): VisualTextChangeDraft[] {
   const stripped = raw.trim().replace(/<thinking>[\s\S]*?<\/thinking>/gi, '').trim();
-  const fenceMatch = stripped.match(/```(?:json)?\\s*([\\s\\S]*?)\\s*```/i);
+  const fenceMatch = stripped.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
   let candidate = fenceMatch ? fenceMatch[1].trim() : stripped;
   const recoveredJson = closeTruncatedJson(candidate);
   if (recoveredJson.changed) candidate = recoveredJson.text;
