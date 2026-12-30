@@ -9,6 +9,7 @@ const BACKENDS: Array<{ value: TranslatorBackend; label: string }> = [
   { value: 'offline-dict', label: '纯离线词典翻译（零联网、零模型）' },
   { value: 'libretranslate', label: '独立翻译服务（LibreTranslate / Argos 兼容）' },
   { value: 'cloud', label: '云端 AI 翻译（复用主配置云端接口）' },
+  { value: 'custom', label: '自定义翻译 API（独立配置接口）' },
 ];
 
 export function TranslatorSettingsPanel() {
@@ -91,6 +92,50 @@ export function TranslatorSettingsPanel() {
                 onChange={(event) => update({ libreTranslateApiKey: event.target.value })}
                 placeholder="无密码可留空" autoComplete="off"
                 className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular" />
+            </label>
+          </div>
+        )}
+        {(settings.backend === 'custom' || settings.backend === 'auto') && (
+          <div className="rounded-xl border border-[var(--border-hairline)] p-4 space-y-3">
+            <div>
+              <h3 className="text-sm font-semibold">独立自定义翻译 API</h3>
+              <p className="text-xs text-[var(--text-secondary)] mt-1">
+                兼容 OpenAI Chat Completions 的接口。仅用于翻译，不会修改提示词生成配置；自动模式下也会作为后备引擎。
+              </p>
+            </div>
+            <label className="block space-y-1">
+              <span className="text-xs text-[var(--text-secondary)]">Base URL</span>
+              <input value={settings.customBaseUrl}
+                onChange={(event) => update({ customBaseUrl: event.target.value })}
+                placeholder="https://api.example.com/v1"
+                className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular" />
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block space-y-1">
+                <span className="text-xs text-[var(--text-secondary)]">API Key</span>
+                <input type="password" value={settings.customApiKey}
+                  onChange={(event) => update({ customApiKey: event.target.value })}
+                  placeholder="可留空（若服务不需要密钥）" autoComplete="off"
+                  className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular" />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-xs text-[var(--text-secondary)]">模型名称</span>
+                <input value={settings.customModel}
+                  onChange={(event) => update({ customModel: event.target.value })}
+                  placeholder="例如 gpt-4o-mini"
+                  className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular" />
+              </label>
+            </div>
+            <label className="block space-y-1">
+              <span className="text-xs text-[var(--text-secondary)]">接口协议</span>
+              <select value={settings.customProtocol}
+                onChange={(event) => update({ customProtocol: event.target.value as TranslatorSettings['customProtocol'] })}
+                className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm">
+                <option value="openai">OpenAI Chat Completions</option>
+                <option value="responses">OpenAI Responses</option>
+                <option value="gemini">Gemini</option>
+                <option value="anthropic">Anthropic</option>
+              </select>
             </label>
           </div>
         )}
