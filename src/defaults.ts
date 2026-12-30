@@ -8,7 +8,6 @@ import type {
   OpenAiConfig,
   PromptPreset,
   ReaderSettings,
-  ReplaceRule,
 } from './types';
 
 export const DEFAULT_READER_SETTINGS: ReaderSettings = {
@@ -321,27 +320,6 @@ export const DEFAULT_CHARACTERS: CharacterCard[] = [
     appearanceTags: '1boy, messy dark hair, dark eyes, charcoal jacket, grey hoodie, clear umbrella, calm expression',
     bookId: 'sample-tram',
     note: '雨夜归乡的青年',
-  },
-];
-
-export const DEFAULT_RULES: ReplaceRule[] = [
-  {
-    id: 'rule-sample-bracket',
-    name: '清理括号内校对注记（示例）',
-    pattern: '【(?:校对|广告|推荐)[^】]*】',
-    replacement: '',
-    isRegex: true,
-    enabled: true,
-    applyToPrompt: true,
-  },
-  {
-    id: 'rule-sample-typo',
-    name: '修正示例错字（地/的）',
-    pattern: '静静地站著',
-    replacement: '静静地站着',
-    isRegex: false,
-    enabled: false,
-    applyToPrompt: true,
   },
 ];
 
