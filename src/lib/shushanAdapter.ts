@@ -68,9 +68,9 @@ const traits = [
 
 function normalizeGender(value: unknown): ShushanGender | '' {
   const text = clean(value, 12).toLowerCase();
-  if (['女','女性','female','f'].includes(text)) return 'female';
-  if (['男','男性','male','m'].includes(text)) return 'male';
-  if (['中性','未知','neutral','other'].includes(text)) return 'neutral';
+  if (new Set<string>(['女','女性','female','f']).has(text)) return 'female';
+  if (new Set<string>(['男','男性','male','m']).has(text)) return 'male';
+  if (new Set<string>(['中性','未知','neutral','other']).has(text)) return 'neutral';
   return '';
 }
 function normalizeMind(value: unknown): ShushanMindMeta {
