@@ -307,14 +307,46 @@ export function prepareTwinTailClientBody(
           const rawCurrentTools = Array.isArray(body.tools) ? body.tools : [];
           // Keep the post-TwinTail tool list homogeneous: each provider has a
           // different top-level schema and mixed OpenAI/native entries are invalid.
-          const currentTools = rawCurrentTools.filter((rawTool) => {
-            if (!rawTool || typeof rawTool !== 'object') return false;
+          const currentTools = rawCurrentTools.flatMap((rawTool): Record<string, unknown>[] => {
+            if (!rawTool || typeof rawTool !== 'object') return [];
             const tool = rawTool as Record<string, unknown>;
-            if (input.protocol === 'gemini') return Array.isArray(tool.functionDeclarations);
-            if (input.protocol === 'responses') return tool.type === 'function' && typeof tool.name === 'string';
-            if (input.protocol === 'anthropic') return typeof tool.name === 'string' && 'input_schema' in tool;
-            if (input.protocol === 'openai') return tool.type === 'function' && Boolean(tool.function);
-            return true;
+            const fn = tool.function as Record<string, unknown> | undefined;
+            if (input.protocol === 'gemini') {
+              if (Array.isArray(tool.functionDeclarations)) return [tool];
+              if (tool.type === 'function' && typeof fn?.name === 'string') {
+                return [{
+                  functionDeclarations: [{
+                    name: fn.name,
+                    ...(typeof fn.description === 'string' ? { description: fn.description } : {}),
+                    parameters: fn.parameters && typeof fn.parameters === 'object'
+                      ? fn.parameters
+                      : { type: 'object', properties: {} },
+                  }],
+                }];
+              }
+              return [];
+            }
+            if (input.protocol === 'responses') {
+              if (tool.type === 'function' && typeof tool.name === 'string') return [tool];
+              if (tool.type === 'function' && typeof fn?.name === 'string') {
+                return [{
+                  type: 'function',
+                  name: fn.name,
+                  ...(typeof fn.description === 'string' ? { description: fn.description } : {}),
+                  parameters: fn.parameters && typeof fn.parameters === 'object'
+                    ? fn.parameters
+                    : { type: 'object', properties: {} },
+                }];
+              }
+              return [];
+            }
+            if (input.protocol === 'anthropic') {
+              return typeof tool.name === 'string' && 'input_schema' in tool ? [tool] : [];
+            }
+            if (input.protocol === 'openai') {
+              return tool.type === 'function' && Boolean(tool.function) ? [tool] : [];
+            }
+            return [tool];
           });
           for (const providerTool of provider.body.tools) {
             if (!providerTool || typeof providerTool !== 'object') continue;
