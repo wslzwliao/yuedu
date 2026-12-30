@@ -151,14 +151,14 @@ export function setShushanMemoLocked(input:ShushanMemoryStore,bookId:string,memo
 }
 export function parseShushanNpcMemoEntries(raw:string):Array<{name:string;aliases:string[];gender:ShushanGender | '';stature:string;experience:string;persona:string;mindNote:string}>{
   const text=String(raw||'').replace(/^\uFEFF/,'').trim();if(!text)return [];
-  const out:Array<{name:string;aliases:string[];gender:string;stature:string;experience:string;persona:string;mindNote:string}>=[];
+  const out:Array<{name:string;aliases:string[];gender:ShushanGender | '';stature:string;experience:string;persona:string;mindNote:string}>=[];
   const parseObject=(v:unknown)=>{if(!v||typeof v!=='object')return;const r=v as Record<string,unknown>;const name=clean(r.name??r.姓名??r.角色名,120);if(!name)return;const rawAliases=r.aliases??r.别名;out.push({name,aliases:Array.isArray(rawAliases)?rawAliases.map(String):(typeof rawAliases==='string'?rawAliases.split(/[、,，/]/).map(x=>x.trim()).filter(Boolean):[]),gender:normalizeGender(r.gender??r.性别),stature:clean(r.stature??r.体态??r.体型,500),experience:clean(r.experience??r.履历??r.阅历,500),persona:clean(r.persona??r.性格??r.阵营,300),mindNote:clean(r.mindNote??r.心智??r.心智补充,500)});};
   const tagBlocks=[...text.matchAll(/<xxs_npc_memo\b[^>]*>([\s\S]*?)<\/xxs_npc_memo\s*>/gi)];
   const unwrapped=tagBlocks.length?tagBlocks.map(match=>match[1]).join('\n\n'):text;
   try{const parsed=JSON.parse(unwrapped);if(Array.isArray(parsed))parsed.forEach(parseObject);else parseObject(parsed);if(out.length)return out;}catch{}
   const keys:Record<string,string>={姓名:'name',名称:'name',名字:'name',称呼:'name',角色名:'name',人物名:'name',name:'name',别名:'aliases',昵称:'aliases',简称:'aliases',外号:'aliases',又称:'aliases',aliases:'aliases',性别:'gender',gender:'gender',sex:'gender',体态要点:'stature',体型要点:'stature',体态:'stature',体型:'stature',外貌:'stature',身形:'stature',身高:'stature',stature:'stature',body:'stature',appearance:'stature',履历要点:'experience',阅历要点:'experience',履历:'experience',阅历:'experience',背景:'experience',身份:'experience',生活圈:'experience',experience:'experience',阵营与性格:'persona',性格特质:'persona',性格底色:'persona',性格:'persona',阵营:'persona',人设:'persona',persona:'persona',personality:'persona',mind:'mindNote',mindnote:'mindNote',mind_note:'mindNote',心智补充:'mindNote',心智特征:'mindNote',心智表现:'mindNote',心智要点:'mindNote',心智:'mindNote'};
   for(const chunk of unwrapped.split(/\r?\n\s*\r?\n/)){
-    const item:{name:string;aliases:string[];gender:string;stature:string;experience:string;persona:string;mindNote:string}={name:'',aliases:[],gender:'',stature:'',experience:'',persona:'',mindNote:''};
+    const item:{name:string;aliases:string[];gender:ShushanGender | '';stature:string;experience:string;persona:string;mindNote:string}={name:'',aliases:[],gender:'',stature:'',experience:'',persona:'',mindNote:''};
     const parts=chunk.split(/[|｜;；,，\r\n]+/);
     for(const part of parts){const m=part.match(/^\s*([^=:：]+)\s*[=:：]\s*(.*?)\s*$/);if(!m)continue;const key=keys[m[1].trim().toLowerCase()]||keys[m[1].trim()];if(!key)continue;if(key==='aliases')item.aliases=m[2].split(/[、/]/).map(x=>x.trim()).filter(Boolean);else if(key==='gender')item.gender=normalizeGender(m[2]);else (item as unknown as Record<string,unknown>)[key]=m[2];}
     if(item.name)out.push(item);
@@ -168,7 +168,7 @@ export function parseShushanNpcMemoEntries(raw:string):Array<{name:string;aliase
       const parts=line.split(/[|｜]/).map(part=>part.trim());
       if(parts.length<3)continue;
       const name=clean(parts[0],120);if(!name)continue;
-      let gender='',stature='',experience='',persona='';
+      let gender:ShushanGender | ''='',stature='',experience='',persona='';
       if(parts.length>=5){gender=normalizeGender(parts[1]);stature=parts[2];experience=parts[3];persona=parts.slice(4).join(' / ');}
       else if(parts.length===4){const normalized=normalizeGender(parts[1]);if(normalized){gender=normalized;stature=parts[2];persona=parts[3];}else{stature=parts[1];experience=parts[2];persona=parts[3];}}
       else {stature=parts[1];persona=parts[2];}
