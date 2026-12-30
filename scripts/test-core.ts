@@ -120,14 +120,14 @@ assert.equal(parseVisualTextChangesFromRaw(JSON.stringify({
     action: 'remove',
     reason: '这一段没有提到纹身。',
   }],
-}), [{ ...visualCharacter, visualTextDetails: '左锁骨：勿忘纹身' }], 'book-1').length, 1);
+}), [{ ...visualCharacter, visualTextDetails: '左锁骨：勿忘纹身' }], 'book-1').length, 0);
 assert.equal(parseVisualTextChangesFromRaw(JSON.stringify({
   visualTextChanges: [{
     name: '铃',
     action: 'remove',
     reason: '她穿上衣服遮住了纹身。',
   }],
-}), [{ ...visualCharacter, visualTextDetails: '左锁骨：勿忘纹身' }], 'book-1').length, 1);
+}), [{ ...visualCharacter, visualTextDetails: '左锁骨：勿忘纹身' }], 'book-1').length, 0);
 assert.equal(parseVisualTextChangesFromRaw(JSON.stringify({
   visualTextChanges: [{
     name: '铃',
