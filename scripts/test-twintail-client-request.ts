@@ -9,6 +9,7 @@ const previousWindow = (globalThis as { window?: unknown }).window;
 const runtimeSettings: Record<string, unknown> = { externalPluginEnabled: true };
 let prepareRequestCalls = 0;
 let modelProfileOverride = 'auto';
+let nextPrepareKind: 'prepared' | 'passthrough-clean' | 'bypass' | 'lrl-skip' = 'prepared';
 const host = {
   mode: 'embedded' as const,
   storage: { getItem: () => null, setItem: () => undefined },
@@ -67,8 +68,24 @@ Object.defineProperty(globalThis, 'window', {
             },
           }];
         }
+        if (nextPrepareKind === 'bypass' || nextPrepareKind === 'lrl-skip') {
+          const kind = nextPrepareKind;
+          nextPrepareKind = 'prepared';
+          return { kind, reason: 'fixture-explicit-bypass' };
+        }
+        const kind = nextPrepareKind;
+        nextPrepareKind = 'prepared';
+        if (kind === 'passthrough-clean') {
+          preparedBody.fixtureCleaned = true;
+          return {
+            kind,
+            body: JSON.stringify(preparedBody),
+            changed: true,
+            reason: 'fixture-cleaned-payload',
+          };
+        }
         return {
-          kind: 'prepared',
+          kind,
           body: JSON.stringify(preparedBody),
         };
       },
@@ -534,6 +551,32 @@ try {
   );
   assert.ok(restoredGeminiDeclarations.some((tool) => tool.name === 'submit_story_output'), 'Gemini native functionDeclarations include storyboard carrier');
   assert.ok(geminiRestoredBody?.toolConfig && typeof geminiRestoredBody.toolConfig === 'object', 'Gemini toolConfig remains configured');
+  // passthrough-clean carries a valid, intentionally cleaned body and must
+  // be forwarded; only true bypass/lrl-skip results should fall back untouched.
+  nextPrepareKind = 'passthrough-clean';
+  const passthroughClean = prepareTwinTailClientBody({
+    protocol: 'openai',
+    baseUrl: 'https://openai-compatible.example/v1',
+    apiKey: 'test-key',
+    model: 'passthrough-clean-fixture',
+    messages: openAiGeminiTagMessages,
+  });
+  assert.equal(passthroughClean.body?.fixtureCleaned, true, 'passthrough-clean body is forwarded to the provider');
+  assert.equal(diagnostics.at(-1)?.outcome, 'passthrough-clean', 'passthrough-clean is diagnosed distinctly');
+
+  for (const bypassKind of ['bypass', 'lrl-skip'] as const) {
+    nextPrepareKind = bypassKind;
+    const bypassed = prepareTwinTailClientBody({
+      protocol: 'openai',
+      baseUrl: 'https://openai-compatible.example/v1',
+      apiKey: 'test-key',
+      model: `\u0024{bypassKind}-fixture`,
+      messages: openAiGeminiTagMessages,
+    });
+    assert.equal(bypassed.body, undefined, `\u0024{bypassKind} does not forward a TwinTail-mutated body`);
+    assert.equal(diagnostics.at(-1)?.outcome, bypassKind, `\u0024{bypassKind} remains a true bypass`);
+  }
+
   console.log('TwinTail browser request protocol fixtures passed');
 } finally {
   if (previousWindow === undefined) delete (globalThis as { window?: unknown }).window;
