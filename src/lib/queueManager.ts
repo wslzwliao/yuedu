@@ -28,6 +28,7 @@ import {
 } from './characterMemory';
 import { createRunRecord, finishRunRecord, loadRunHistory, saveRunHistory } from './runHistory';
 import { compressImageDataUrl } from './imageCompress';
+import { resolveSchemeEndpoint } from './schemeEndpoint';
 import {
   buildCharCaptionsInstruction,
   combineFullPrompt,
@@ -236,12 +237,14 @@ class ImageQueueManager {
     const { book, chapter, paragraphIndex, preset, scheme, characters } = input;
     const storyboardFramePolicy = input.storyboardFramePolicy ?? 'single';
     const endpoints = this.endpointsProvider();
-    const endpoint =
-      (input.endpoint && endpoints.find((e) => e.id === input.endpoint!.id && e.enabled)) ||
-      (scheme?.endpointId && endpoints.find((e) => e.id === scheme.endpointId && e.enabled)) ||
-      endpoints.find((e) => e.enabled) ||
-      input.endpoint ||
-      endpoints[0];
+    const endpoint = resolveSchemeEndpoint(scheme, endpoints, input.endpoint?.id);
+
+    if (scheme?.endpointId && !endpoint) {
+      task.status = 'error';
+      task.error = `画风方案“${scheme.name}”绑定的生图接口不可用，请启用该接口或重新绑定方案`;
+      this.emit();
+      return;
+    }
 
     const openaiConfig = this.openAiConfigProvider();
     const cloudConfig = openaiConfig ?? DEFAULT_OPENAI_CONFIG;
@@ -947,6 +950,9 @@ class ImageQueueManager {
       const supported = ep.supportedModels?.map((m) => m.trim()).filter(Boolean) || [];
       return supported.length === 0 || supported.includes(task.model);
     };
+    // A style preview is an endpoint diagnostic: never silently route it to
+    // another compatible provider, even when rotation/failover is enabled.
+    if (task.previewOnly) return supportsModel(requested) ? [requested] : [];
     const preferred = supportsModel(requested)
       ? requested
       : enabled.find((ep) => ep.payloadFormat === requested.payloadFormat && supportsModel(ep));
