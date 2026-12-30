@@ -1095,3 +1095,12 @@ CI 证据：
 - 原生思维链不是适配目标；保留 TwinTail 原版默认的 pluginNativeThinkingMode=forbid，不额外开发隐藏思维链传递。
 - Responses 与 Gemini 原生现在已有桥接实现和 fixture，但仍需要真实 provider endpoint 验证。
 - Gemini 原生桥接刻意只提供分类标记，不复制整段原生 contents 到 messages，避免重复计入 token 和误触发 OpenAI-compatible 请求分支。
+
+
+### 27.1 Responses / Gemini 原生协议补充审计与修复
+- Responses 桥接新增 Gemini Story token 策略映射：TwinTail 若按原版规则设置 max_tokens，适配器会映射到 Responses 的 max_output_tokens 并删除 max_tokens，避免原生 Responses 请求忽略 token 下限或携带 OpenAI 专用字段。
+- TwinTail 返回的 OpenAI-style helper tools 不再一律丢弃：Responses 转为 type:function/name/parameters；Gemini 原生转为 functionDeclarations；再与 yuedu carrier 合并，避免原版辅助工具能力因协议过滤而丢失。
+- Gemini 原生 bridge 标记还同步应用到 TwinTail 的 transformOutgoingRequestBody() 与插件白名单协议识别，确保不仅 prepareRequest() 识别 Google native，后续真正改写 contents 时也仍走原生分支。
+- 最新相关提交：ad05946a4440b7857e92b611d6fb5013cb9aa97f、adc72861d6d7d1396e2983223f27668cf3334500、954d04b9f936d2141cc906550a674dc43568ee81、41afb56b22ec560905557e6a813353bf33414860、94cfa048b4f7c179d0fd04cf9cb3009023c073e5、dbe262eee9eef7505d158dcc3584ff949bd28d09、867aa8ced499ba4ce5dd50cb69a74bf7924ba923。
+- CI run 52687388360 success，覆盖上述工具格式、token 映射、Gemini 原生 bridge、TwinTail 嵌入源码组装与 production build。
+- 注意：测试仍是 mock/adapter contract + vendored source assembly integrity；尚未由真实 Gemini 原生或 Responses 服务商端点完成现场联调。
