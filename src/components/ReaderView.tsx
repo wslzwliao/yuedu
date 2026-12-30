@@ -62,6 +62,7 @@ function compareIllustrationOrder(a: Illustration, b: Illustration): number {
 }
 
 interface ReaderViewProps {
+  chapterMemoryPending?: boolean;
   book: Book | null;
   chapters: Chapter[];
   bookAssets: BookAsset[];
@@ -320,6 +321,7 @@ function NumericStepper({
 }
 
 export function ReaderView({
+  chapterMemoryPending = false,
   book,
   chapters,
   bookAssets,
@@ -365,6 +367,7 @@ export function ReaderView({
   const [confirmDeleteIllId, setConfirmDeleteIllId] = useState<string | null>(null);
   const [previewAsset, setPreviewAsset] = useState<{ src: string; alt: string } | null>(null);
   const [chapterMemories, setChapterMemories] = useState<ChapterMemory[]>([]);
+  const [chapterMemoryLoadedKey, setChapterMemoryLoadedKey] = useState<string | null>(null);
   const [editingMemoryId, setEditingMemoryId] = useState<string | null>(null);
   const [editingMemorySummary, setEditingMemorySummary] = useState('');
   const [memoryBusyId, setMemoryBusyId] = useState<string | null>(null);
@@ -724,13 +727,26 @@ export function ReaderView({
     let cancelled = false;
     if (!book) {
       setChapterMemories([]);
+      setChapterMemoryLoadedKey(null);
       return;
     }
+    const loadKey = `${book.id}:${chapter?.id || ''}`;
+    setChapterMemoryLoadedKey(null);
     void getChapterMemoriesByBook(book.id)
-      .then((items) => { if (!cancelled) setChapterMemories(items.sort((a, b) => a.chapterIndex - b.chapterIndex)); })
-      .catch(() => { if (!cancelled) setChapterMemories([]); });
+      .then((items) => {
+        if (!cancelled) {
+          setChapterMemories(items.sort((a, b) => a.chapterIndex - b.chapterIndex));
+          setChapterMemoryLoadedKey(loadKey);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setChapterMemories([]);
+          setChapterMemoryLoadedKey(loadKey);
+        }
+      });
     return () => { cancelled = true; };
-  }, [book?.id, chapter?.id, readerSettings.chapterMemoryEnabled]);
+  }, [book?.id, chapter?.id, readerSettings.chapterMemoryEnabled, chapterMemoryPending]);
 
   const handleRebuildChapterMemory = useCallback(async (target: Chapter) => {
     const previous = chapters.find((item) => item.index === target.index - 1);
@@ -881,6 +897,8 @@ export function ReaderView({
     if (!readerSettings.autoGenEnabled || !readerSettings.autoGenChapter) return;
     const chKey = `ch:${chapter.id}`;
     if (autoTriggeredKeysRef.current.has(chKey)) return;
+    const usesChapterMemory = readerSettings.chapterMemoryEnabled && (readerSettings.autoGenSelectionMode === 'ai' || readerSettings.autoGenSelectionMode === 'hybrid');
+    if (usesChapterMemory && (chapterMemoryPending || chapterMemoryLoadedKey !== `${book.id}:${chapter.id}`)) return;
 
     // Wait for the persistent record lookup for this exact chapter; never use
     // the previous chapter's result during a chapter transition.
