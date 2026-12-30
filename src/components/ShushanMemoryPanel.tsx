@@ -3,6 +3,7 @@ import { loadShushanMemory, saveShushanMemory } from '../lib/db';
 import {
   generateShushanPersona,
   normalizeShushanMemory,
+  parseShushanNpcMemoEntries,
   setShushanMemoLocked,
   undoShushanNpcMemoRevision,
   upsertShushanNpcMemo,
@@ -23,6 +24,7 @@ export function ShushanMemoryPanel({ books, activeBookId }: Props) {
   const [newStature, setNewStature] = useState('');
   const [newExperience, setNewExperience] = useState('');
   const [newPersona, setNewPersona] = useState('');
+  const [memoImportText, setMemoImportText] = useState('');
 
   useEffect(() => {
     if (!books.some((book) => book.id === bookId)) setBookId(activeBookId || books[0]?.id || '');
@@ -85,6 +87,31 @@ export function ShushanMemoryPanel({ books, activeBookId }: Props) {
             setNewName(''); setNewStature(''); setNewExperience(''); setNewPersona('');
           }} className="rounded-lg bg-[var(--accent)] px-3 py-2 text-xs text-white disabled:opacity-40">保存人物档案</button>
         </div>
+      </div>
+      <div className="rounded-xl border border-[var(--border-hairline)] p-3 space-y-2">
+        <p className="text-xs font-medium">导入 TwinTail 原版人物便笺</p>
+        <p className="text-[10px] text-[var(--text-muted)]">支持粘贴 &lt;xxs_npc_memo&gt; 标签、JSON 或姓名/体态/履历/性格键值对。</p>
+        <textarea value={memoImportText} onChange={(event) => setMemoImportText(event.target.value)} rows={3} placeholder="粘贴原版人物便笺内容…" className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 text-xs" />
+        <button type="button" disabled={!memoImportText.trim() || !bookId} onClick={() => {
+          const entries = parseShushanNpcMemoEntries(memoImportText);
+          if (!entries.length) { setMessage('没有识别到有效人物便笺'); return; }
+          let next = store;
+          for (const entry of entries) {
+            next = upsertShushanNpcMemo(next, {
+              bookId, name: entry.name, aliases: entry.aliases, gender: entry.gender, source: 'import',
+              changes: {
+                gender: entry.gender,
+                stature: entry.stature,
+                experience: entry.experience,
+                persona: entry.persona,
+                mind: { tierCode: '', age: null, grade: '', note: entry.mindNote },
+              },
+            });
+          }
+          void persist(next);
+          setMemoImportText('');
+          setMessage(`已导入 ${entries.length} 条人物便笺`);
+        }} className="rounded-lg border border-[var(--border-hairline)] px-3 py-2 text-xs disabled:opacity-40">解析并导入便笺</button>
       </div>
       {loading ? <p className="text-xs text-[var(--text-muted)]">正在读取档案…</p> : records.length === 0 ? (
         <p className="text-xs text-[var(--text-muted)]">这本书还没有人物档案。可先手动建档；自动便笺捕获链路仍在适配中。</p>
