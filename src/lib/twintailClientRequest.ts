@@ -199,7 +199,13 @@ export function prepareTwinTailClientBody(
       && classifyTwinTailBaiBaiTask(requestMessages) === 'baibai_image_tag'
       && isTwinTailBaiBaiImageRequest(requestMessages, input.model);
     const twinTailRequestBody = input.protocol === 'responses'
-      ? { ...provider.body, messages: requestMessages }
+      ? (() => {
+          const body = { ...provider.body, messages: requestMessages };
+          // The temporary messages view is authoritative during TwinTail
+          // processing; keeping the original input would double-count tokens.
+          delete body.input;
+          return body;
+        })()
       : nativeGeminiTagBridge
         ? {
             ...provider.body,
