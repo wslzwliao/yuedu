@@ -361,7 +361,7 @@ export function generateAutoChapterPayloadsWithMemory(params: {
     .filter((item) => allowed.has(item.paragraphIndex) && !params.excludedIndices.has(item.paragraphIndex))
     .filter((item) => (params.chapter.paragraphs[item.paragraphIndex] || '').trim().length >= 16)
     .filter((item) => !params.chapter.paragraphs[item.paragraphIndex].match(/^第[一二三四五六七八九十百千万零\\d]+[章节卷回]/))
-    .sort((a, b) => a.paragraphIndex - b.paragraphIndex);
+;
   if (moments.length === 0) return generateAutoChapterPayloads(params);
   const buildMemoryPayload = (moment: typeof moments[number]): AutoEnqueuePayload => {
     const index = moment.paragraphIndex;
@@ -422,10 +422,16 @@ export function generateAutoParagraphPayloadWithMemory(params: {
   }
   const visual = generateAutoParagraphPayload(params);
   if (mode === 'hybrid') {
-    // The legacy visual selector is the eligibility gate; AI memory is used as the final preference signal.
-    if (!visual) return null;
-    const remembered = memory.visualMoments.some((item) => item.paragraphIndex === visual.paragraphIndex);
-    return visual || (remembered ? visual : null);
+    // AI ranks the remembered moments; the legacy visual scorer validates each candidate.
+    const window = new Set(params.windowIndices || []);
+    const candidates = memory.visualMoments
+      .filter((item) => window.size === 0 || window.has(item.paragraphIndex))
+      .filter((item) => !params.excludedIndices?.has(item.paragraphIndex));
+    for (const item of candidates) {
+      const candidate = generateAutoParagraphPayload({ ...params, windowIndices: [item.paragraphIndex] });
+      if (candidate) return candidate;
+    }
+    return visual;
   }
   const window = new Set(params.windowIndices || []);
   const maxChars = Math.max(1000, Math.min(100000, Math.round(params.maxSearchChars || 12000)));
