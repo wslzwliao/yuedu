@@ -354,6 +354,12 @@ try {
     maxTokens: 4096,
     twinTailToolTransport: true,
   }).body;
+  assert.ok(Array.isArray(capturedBody.contents), 'Gemini native contents remain present while TwinTail classifies the request');
+  assert.deepEqual(capturedBody.messages, [{ role: 'system', content: '[COMPANION ILLUSTRATION METADATA MODE v1]' }], 'Gemini native bridge supplies only a classifier marker');
+  assert.equal(capturedBody.__yueduGoogleNativeBridge, true, 'Gemini native branch marker is passed to TwinTail');
+  assert.equal(geminiRestoredBody?.messages, undefined, 'classifier-only messages are not sent to Gemini');
+  assert.equal(geminiRestoredBody?.__yueduGoogleNativeBridge, undefined, 'internal Gemini bridge marker is not sent to provider');
+  assert.equal((geminiRestoredBody?.generationConfig as Record<string, unknown>)?.maxOutputTokens, 4096, 'native Gemini generationConfig remains intact');
   const restoredGeminiTools = geminiRestoredBody?.tools as Array<Record<string, unknown>>;
   assert.ok(restoredGeminiTools?.length, 'Gemini native carrier tool is restored after TwinTail removes it');
   assert.equal(restoredGeminiTools.some((tool) => tool.type === 'function' || tool.function), false, 'Gemini tools contain no OpenAI tool wrappers');
