@@ -24,7 +24,7 @@ Object.defineProperty(globalThis, 'window', {
         capturedUrl = url;
         capturedBody = JSON.parse(raw);
         capturedChat = host.getChatMessages();
-        const preparedBody = { ...capturedBody, twinTailFixture: true };
+        const preparedBody: Record<string, unknown> = { ...capturedBody, twinTailFixture: true };
         // Model the audited TwinTail Gemini 4 policy: remove conflicting native
         // thinking/temperature fields while retaining the OpenAI-compatible envelope.
         if (preparedBody.model === 'gemini-4-hydrogen') {
