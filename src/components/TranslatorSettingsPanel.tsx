@@ -46,7 +46,7 @@ export function TranslatorSettingsPanel() {
     setFetchingModels(true);
     setNotice('');
     try {
-      const response = await fetch('/api/proxy/models', {
+      const response = await fetch('/api/proxy/openai-models', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
