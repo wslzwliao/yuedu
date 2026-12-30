@@ -191,6 +191,92 @@ export function buildTwinTailCharacterChangeReview(
   });
 }
 
+export interface VisualTextChangeDraft {
+  id: string;
+  name: string;
+  action: 'add' | 'update' | 'remove';
+  details?: string;
+  reason: string;
+  currentDetails: string;
+  matchStatus: 'matched' | 'ambiguous' | 'unmatched';
+  matchedExistingId?: string;
+  matchCandidates: Array<{ id: string; name: string }>;
+}
+
+/**
+ * Parse review-only fixed-mark changes from the same AI extraction response.
+ * This never mutates a character card; the caller must ask the user to confirm.
+ */
+export function parseVisualTextChangesFromRaw(
+  raw: string,
+  existingCharacters: CharacterCard[],
+  bookId: string
+): VisualTextChangeDraft[] {
+  const stripped = raw.trim().replace(/<thinking>[\\s\\S]*?<\\/thinking>/gi, '').trim();
+  const fenceMatch = stripped.match(/```(?:json)?\\s*([\\s\\S]*?)\\s*```/i);
+  let candidate = fenceMatch ? fenceMatch[1].trim() : stripped;
+  const recoveredJson = closeTruncatedJson(candidate);
+  if (recoveredJson.changed) candidate = recoveredJson.text;
+  const start = candidate.indexOf('{');
+  const end = candidate.lastIndexOf('}');
+  if (start < 0 || end <= start) return [];
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(candidate.slice(start, end + 1));
+  } catch {
+    return [];
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return [];
+  const root = parsed as Record<string, unknown>;
+  const rawChanges = root.visualTextChanges ?? root.visual_text_changes;
+  if (!Array.isArray(rawChanges)) return [];
+
+  const scoped = existingCharacters.filter((character) => !character.bookId || character.bookId === bookId);
+  const clean = (value: unknown, maxLength: number) =>
+    typeof value === 'string' ? value.trim().slice(0, maxLength) : '';
+  const normalize = (value: string) => value.trim().toLocaleLowerCase();
+
+  return rawChanges.flatMap((entry, index): VisualTextChangeDraft[] => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return [];
+    const record = entry as Record<string, unknown>;
+    const name = clean(record.name, 200);
+    const actionRaw = clean(record.action, 20).toLowerCase();
+    const action = actionRaw === 'add' || actionRaw === 'update' || actionRaw === 'remove'
+      ? actionRaw
+      : null;
+    const details = clean(record.details ?? record.visualTextDetails, 2000);
+    const reason = clean(record.reason, 600);
+    if (!name || !action || !reason) return [];
+    if ((action === 'add' || action === 'update') && !details) return [];
+
+    const names = new Set([name].map(normalize));
+    const matches = scoped.filter((character) =>
+      [character.name, ...character.aliases].some((known) => names.has(normalize(known)))
+    );
+    const matchStatus = matches.length === 1 ? 'matched' : matches.length > 1 ? 'ambiguous' : 'unmatched';
+    const matched = matches.length === 1 ? matches[0] : undefined;
+    const currentDetails = matched?.visualTextDetails?.trim() || '';
+
+    // Ignore stale or contradictory model suggestions; absence of a record means no change.
+    if (action === 'add' && currentDetails) return [];
+    if (action === 'update' && (!currentDetails || currentDetails === details)) return [];
+    if (action === 'remove' && !currentDetails) return [];
+
+    return [{
+      id: `visual-text-${Date.now().toString(36)}-${index}-${Math.random().toString(36).slice(2, 6)}`,
+      name,
+      action,
+      ...(details && action !== 'remove' ? { details } : {}),
+      reason,
+      currentDetails,
+      matchStatus,
+      ...(matched ? { matchedExistingId: matched.id } : {}),
+      matchCandidates: matches.map((character) => ({ id: character.id, name: character.name })),
+    }];
+  });
+}
+
 export interface CharacterSyncRankOptions {
   priorityIds?: Iterable<string>;
   memoryRecords?: CharacterMemoryRecord[];
@@ -263,6 +349,11 @@ export function buildCharacterSyncInstruction(
 
   return [
     '【角色卡自动同步（附加可选字段）】',
+    '固定视觉文字/纹身/符文/印记必须另行写入根字段 visualTextChanges，不得混入 characters 自动同步，也不得直接修改已有角色卡。',
+    '仅当本次目标正文明确提到某角色新增、改变或明确消失的永久纹身、文字、符文、烙印/印记时才返回候选；正文未提及、衣物遮挡、暂时看不见均不构成变化。',
+    '新增用 action="add"，改变既有内容用 action="update" 并提供完整的新 details，只有正文明确说已洗去/解除/抹除/永久消失才用 action="remove"。不要把普通伤口、污渍、临时魔法效果当成固定印记。',
+    '每项格式：{"name":"角色名或角色卡别名","action":"add|update|remove","details":"完整原文/图案/颜色/位置/样式（remove 可省略）","reason":"正文中明确依据的简短说明"}。没有候选时省略 visualTextChanges 或返回 []。',
+    '必须准确匹配已有角色卡的姓名或别名；不确定归属、文字内容或位置时不要猜测，不要把其他人物的印记记到当前角色。此字段只提供待审核建议，绝不表示已保存。',
     '请在返回 JSON 对象时额外包含可选字段 "characters"（数组，若无新角色且已有角色外貌无变化则省略或返回 []）：',
     `1. 若正文出现尚未录入且有明确视觉描写的命名角色（忽略路人），新增一条；appearanceTags 使用${formatHint}。`,
     '2. 若已有角色在本次正文中出现新的外貌、发型、服饰等变化，请结合原特征输出**最新且完整**的 appearanceTags（保留未变的发色/瞳色等固有特征，以最新描写替换已变化部分）。',
