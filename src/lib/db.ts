@@ -616,26 +616,35 @@ export async function hydrateDatabase(): Promise<HydratedState> {
     await db.put('kv', true, 'builtInPresetsV7Seeded');
   }
 
-  // Replace the previous near-duplicate built-in style schemes while preserving user-created schemes.
-  const builtInSchemesV2Seeded = await db.get('kv', 'builtInSchemesV2Seeded');
-  const previousBuiltInSchemeIds = new Set([
+  // Keep only the two selected built-in illustration styles; preserve user-created schemes.
+  // Re-seed the built-ins once so existing libraries receive the refreshed prompts and retired styles disappear.
+  const builtInSchemesV3Seeded = await db.get('kv', 'builtInSchemesV3Seeded');
+  const retiredBuiltInSchemeIds = new Set([
     'scheme-ln-portrait',
     'scheme-nai5-natural',
     'scheme-cinema-wide',
     'scheme-nai5-fast',
-    ...DEFAULT_SCHEMES.map((scheme) => scheme.id),
+    'scheme-style-2d-cel',
+    'scheme-style-3d-anime',
+    'scheme-style-watercolor',
+    'scheme-style-chinese-ink',
+    'scheme-style-retro-90s',
   ]);
+  const refreshedBuiltInSchemeIds = new Set(DEFAULT_SCHEMES.map((scheme) => scheme.id));
   let mergedSchemes = (schemes as ImageScheme[])?.length ? [...(schemes as ImageScheme[])] : [...DEFAULT_SCHEMES];
   let resolvedActiveSchemeId = typeof activeSchemeId === 'string' ? activeSchemeId : DEFAULT_SCHEMES[0].id;
-  if (!builtInSchemesV2Seeded) {
-    const customSchemes = mergedSchemes.filter((scheme) => !previousBuiltInSchemeIds.has(scheme.id));
+  if (!builtInSchemesV3Seeded) {
+    const customSchemes = mergedSchemes.filter((scheme) =>
+      !retiredBuiltInSchemeIds.has(scheme.id) && !refreshedBuiltInSchemeIds.has(scheme.id)
+    );
+    const retainedActiveBuiltIn = DEFAULT_SCHEMES.find((scheme) => scheme.id === resolvedActiveSchemeId);
     mergedSchemes = [...customSchemes, ...DEFAULT_SCHEMES];
-    if (previousBuiltInSchemeIds.has(resolvedActiveSchemeId) || !resolvedActiveSchemeId) {
-      resolvedActiveSchemeId = DEFAULT_SCHEMES[0].id;
+    if (retiredBuiltInSchemeIds.has(resolvedActiveSchemeId) || !resolvedActiveSchemeId) {
+      resolvedActiveSchemeId = retainedActiveBuiltIn?.id || DEFAULT_SCHEMES[1].id;
     }
     await db.put('kv', mergedSchemes, 'schemes');
     await db.put('kv', resolvedActiveSchemeId, 'activeSchemeId');
-    await db.put('kv', true, 'builtInSchemesV2Seeded');
+    await db.put('kv', true, 'builtInSchemesV3Seeded');
   }
 
   reportHydrationStage('书库数据读取完成，正在显示书架…');
