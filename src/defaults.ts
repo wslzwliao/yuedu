@@ -31,7 +31,7 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   autoGenCustomFocus: '',
   autoGenUseAiPrompt: false,
   autoGenSelectionMode: 'visual',
-  chapterMemoryEnabled: true,
+  chapterMemoryEnabled: false,
   autoGenMaxSearchChars: 12000,
   bgImageDataUrl: '',
   bgImageOpacity: 0.72,
