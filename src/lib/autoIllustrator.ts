@@ -421,10 +421,21 @@ export function generateAutoParagraphPayloadWithMemory(params: {
     return generateAutoParagraphPayload(params);
   }
   if (mode === 'hybrid') {
-    // AI ranks the remembered moments; the legacy visual scorer validates each candidate.
+    // Rank only moments inside the active page window and its own character budget.
     const window = new Set(params.windowIndices || []);
+    const scanIndices = window.size > 0
+      ? Array.from(window).sort((a, b) => a - b)
+      : params.chapter.paragraphs.map((_, index) => index);
+    const maxChars = Math.max(1000, Math.min(100000, Math.round(params.maxSearchChars || 2200)));
+    let consumed = 0;
+    const allowed = new Set<number>();
+    for (const index of scanIndices) {
+      if (index < 0 || index >= params.chapter.paragraphs.length || consumed >= maxChars) continue;
+      allowed.add(index);
+      consumed += (params.chapter.paragraphs[index] || '').length;
+    }
     const candidates = memory.visualMoments
-      .filter((item) => window.size === 0 || window.has(item.paragraphIndex))
+      .filter((item) => allowed.has(item.paragraphIndex))
       .filter((item) => !params.excludedIndices?.has(item.paragraphIndex));
     for (const item of candidates) {
       const candidate = generateAutoParagraphPayload({ ...params, windowIndices: [item.paragraphIndex] });
