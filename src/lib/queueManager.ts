@@ -219,7 +219,7 @@ class ImageQueueManager {
       return;
     }
 
-    const { book, chapter, paragraphIndex, preset, scheme, characters } = input
+    const { book, chapter, paragraphIndex, preset, scheme, characters } = input;
     const storyboardFramePolicy = input.storyboardFramePolicy ?? 'single';
     const endpoints = this.endpointsProvider();
     const endpoint =
