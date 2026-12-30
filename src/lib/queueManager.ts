@@ -435,11 +435,12 @@ class ImageQueueManager {
 
         twinTailStoryboardEnabled = isTwinTailExternalPluginEnabled() && isTwinTailBaiBaiImageRequest(compiledMessages, cloudConfig.model);
 
-        if (input.readerSettings?.shushanEnabled && input.readerSettings.shushanRecallEnabled) {
+        if (input.readerSettings?.shushanNpcMemoEnabled) {
           try {
             const shushanStore = await loadShushanMemory();
             const shushanContext = buildShushanPromptContext(
-              recallShushanNpcMemos(shushanStore, book.id, chapter.index, 16)
+              recallShushanNpcMemos(shushanStore, book.id, chapter.index, 4),
+              { stature: input.readerSettings.shushanStatureAnchorEnabled, experience: input.readerSettings.shushanExperienceAnchorEnabled, persona: input.readerSettings.shushanPersonaAnchorEnabled, mind: input.readerSettings.shushanMindAnchorEnabled, mindTemplate: input.readerSettings.shushanMindAnchorTemplate }
             );
             if (shushanContext.trim()) {
               compiledMessages.push({
