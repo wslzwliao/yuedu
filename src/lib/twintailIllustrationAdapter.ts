@@ -1,5 +1,6 @@
 import type { PipelineMessage } from './requestPipeline.ts';
 import type { ReaderRequestContext, ReaderRequestHook } from './readerRequestAdapter.ts';
+import { isTwinTailExternalPluginEnabled } from './twintailEmbeddedHost.ts';
 
 const ADAPTER_MARKER = '[Yuedu × TwinTail illustration compatibility]';
 
