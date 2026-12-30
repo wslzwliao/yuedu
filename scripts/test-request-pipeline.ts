@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { extractProviderResponse } from '../src/lib/requestPipeline.ts';
+import { extractProviderResponse, sanitizeProviderToolCalls } from '../src/lib/requestPipeline.ts';
 import { anthropicMessagesFromPipeline, buildProviderRequest, responsesInputFromMessages } from '../src/lib/providerProtocols.ts';
 
 const gemini = extractProviderResponse({
@@ -73,3 +73,24 @@ assert.equal((responses.toolCalls[0] as Record<string, unknown>).id, 'call-resp-
 assert.equal((responses.toolCalls[0] as Record<string, unknown>).status, 'completed');
 
 console.log('Provider response round-trip metadata fixtures passed');
+
+const sanitizedCalls = sanitizeProviderToolCalls([
+  {
+    id: 'gemini-call-1',
+    type: 'function',
+    thoughtSignature: 'gemini-signature',
+    extra_content: { google: { thought_signature: 'google-signature', ignored: 'not forwarded' } },
+    provider: 'gemini',
+    function: { name: 'lookup', arguments: '{"q":"test"}' },
+  },
+  {
+    id: 'anthropic-call-1',
+    cache_control: { type: 'ephemeral', ignored: true },
+    provider: 'anthropic',
+    function: { name: 'lookup', arguments: '{}' },
+  },
+]);
+assert.equal((sanitizedCalls[0] as any).thoughtSignature, 'gemini-signature', 'Gemini thought signature survives server request sanitation');
+assert.deepEqual((sanitizedCalls[0] as any).extra_content, { google: { thought_signature: 'google-signature' } });
+assert.deepEqual((sanitizedCalls[1] as any).cache_control, { type: 'ephemeral' }, 'Anthropic cache metadata survives server request sanitation');
+assert.equal((sanitizedCalls[0] as any).extra_content.google.ignored, undefined, 'Unknown provider metadata is not forwarded');
