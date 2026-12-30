@@ -42,6 +42,9 @@ export const DEFAULT_STRIP_TAGS =
 
 export const DEFAULT_OPENAI_CONFIG: OpenAiConfig = {
   protocol: 'openai',
+  aiRoutingMode: 'priority',
+  aiPriority: 10,
+  aiFallbackEndpoints: [],
   baseUrl: 'https://api.openai.com/v1',
   apiKey: '',
   model: 'gpt-4o-mini',
