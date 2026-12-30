@@ -14,6 +14,8 @@ const messages = buildChapterMemoryMessages(chapter);
 assert.equal(messages.length, 2);
 assert.match(messages[0].content, /visualMoments/);
 assert.match(messages[1].content, /初遇/);
+assert.match(messages[1].content, /\\[段落 0\\]/);
+assert.match(messages[1].content, /\\[段落 1\\]/);
 
 const parsed = parseChapterMemoryResponse(JSON.stringify({
   summary: '少女在教室与同伴初次相遇。',
