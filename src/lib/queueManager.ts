@@ -41,7 +41,7 @@ import { buildDirectRawPrompt } from './directRawPrompt';
 import { translateRawTextForPrompt } from './translator';
 import { fetchAiWithRotation } from './aiEndpointRouter';
 import { isTwinTailBaiBaiImageRequest, parseTwinTailStoryboardOutput, prepareTwinTailIllustrationMessages, validateTwinTailStoryboard } from './twintailIllustrationAdapter';
-import { prepareTwinTailClientBody } from './twintailClientRequest';
+import { captureTwinTailShushanResponse, prepareTwinTailClientBody } from './twintailClientRequest';
 import { isTwinTailExternalPluginEnabled } from './twintailEmbeddedHost';
 
 type Listener = (tasks: QueueTask[], newIllustration?: Illustration) => void;
@@ -474,6 +474,7 @@ class ImageQueueManager {
           allowJsonMode = true,
           sourceLabel = '手动选区'
         ): Promise<string> => {
+          let twinTailRequestId = '';
           const filtered = msgs;
           try {
             const requestTokens = Math.max(cloudConfig.maxTokens || 1600, tokens);
@@ -502,6 +503,7 @@ class ImageQueueManager {
                   caller: sourceLabel,
                   twinTailToolTransport: twinTailToolTransportActive,
                 });
+                twinTailRequestId = twinTailPrepared.requestId;
                 return {
                   baseUrl: endpoint.baseUrl,
                   protocol: endpoint.protocol,
@@ -524,7 +526,9 @@ class ImageQueueManager {
             if (!res.ok) {
               throw new Error(data.error || `提炼提示词失败 (${res.status})`);
             }
-            return (data.content || '').trim();
+            const responseContent = (data.content || '').trim();
+            if (twinTailRequestId) captureTwinTailShushanResponse(twinTailRequestId, responseContent);
+            return responseContent;
           } catch (error) {
             throw error;
           }
