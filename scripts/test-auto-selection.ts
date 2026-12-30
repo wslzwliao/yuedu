@@ -60,7 +60,6 @@ const base = {
   scheme,
   endpoint,
   characters: [],
-  replaceRules: [],
   defaultPromptMode: 'tags' as const,
   maxSearchChars: 12000,
 };
@@ -127,7 +126,6 @@ const pageSelection = generateAutoParagraphPayloadWithMemory({
   scheme,
   endpoint,
   characters: [],
-  replaceRules: [],
   defaultPromptMode: 'tags',
   maxSearchChars: 1000,
 });
