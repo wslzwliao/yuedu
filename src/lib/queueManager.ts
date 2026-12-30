@@ -37,9 +37,7 @@ import {
   splitMatchedCharacters,
   STRICT_SCENE_BOUNDARY_INSTRUCTION,
 } from './promptBuilder';
-import { applyOutputReplaceRules, stripCustomXmlTags, transformNovelText } from './textEngine';
-import { cleanPromptTextCopy } from './textCleaner';
-import { prepareReaderPromptMessages } from './auditFilterReaderAdapter';
+import { applyConversion, stripCustomXmlTags } from './textEngine';
 import { buildDirectRawPrompt } from './directRawPrompt';
 import { translateRawTextForPrompt } from './translator';
 import { isTwinTailBaiBaiImageRequest, parseTwinTailStoryboardOutput, prepareTwinTailIllustrationMessages, validateTwinTailStoryboard } from './twintailIllustrationAdapter';
@@ -155,13 +153,7 @@ class ImageQueueManager {
     const stripTags = this.openAiConfigProvider()?.customStripTags ?? DEFAULT_STRIP_TAGS;
     const rawSelection = stripCustomXmlTags(
       selectedText.trim() ||
-        transformNovelText(
-          chapter.paragraphs[paragraphIndex] || '',
-          input.replaceRules,
-          book.conversionMode,
-          book.id,
-          true
-        ),
+        applyConversion(chapter.paragraphs[paragraphIndex] || '', book.conversionMode),
       stripTags
     ).trim();
 
@@ -234,8 +226,9 @@ class ImageQueueManager {
 
     const openaiConfig = this.openAiConfigProvider();
     const cloudConfig = openaiConfig ?? DEFAULT_OPENAI_CONFIG;
-    const localAiSettings = await loadKV<LocalAiSettings>('localAiSettings');
-    const localAiEnabled = Boolean(localAiSettings?.enabled);
+    // Local AI generation is disabled; use the configured cloud provider.
+    const localAiSettings: LocalAiSettings | undefined = undefined;
+    const localAiEnabled = false;
     const missingLlm = !openaiConfig || !openaiConfig.baseUrl.trim() || !openaiConfig.model.trim();
     if (!localAiEnabled && (missingLlm || !preset)) {
       const fallbackText = (input.selectedText || task.rawSelection || '').trim();
@@ -358,7 +351,7 @@ class ImageQueueManager {
       let usedBefore = 0;
       for (let i = paragraphIndex - 1; i >= Math.max(0, paragraphIndex - beforeLimit) && usedBefore < MAX_SIDE_CHARS; i -= 1) {
         const t = stripCustomXmlTags(
-          transformNovelText(chapter.paragraphs[i], replaceRules, book.conversionMode, book.id, true),
+          applyConversion(chapter.paragraphs[i], book.conversionMode),
           stripTags
         ).trim();
         if (!t || rawSelection.includes(t)) continue;
@@ -395,8 +388,9 @@ class ImageQueueManager {
       const bookMemoryRecords = memoryStore.records.filter((r) => r.bookId === book.id);
       const chapterCastHint = formatChapterCastHint(bookMemoryRecords, chapter.index);
       const protectedCharTerms = scopedCharacters.flatMap((c) => [c.name, ...(c.aliases || [])]);
-      const cleanedSelection = cleanPromptTextCopy(rawSelection, protectedCharTerms) || rawSelection;
-      const cleanedContext = cleanPromptTextCopy(contextSnippet, protectedCharTerms);
+      // Keep original text/context intact; the retired cleaning layer is no longer applied.
+      const cleanedSelection = rawSelection;
+      const cleanedContext = contextSnippet;
       const memoryContext = renderCharacterMemoryContext(
         recallCharacterMemories(memoryStore, book.id, chapter.index, 20)
       );
@@ -544,9 +538,8 @@ class ImageQueueManager {
           allowJsonMode = true,
           sourceLabel = '手动选区'
         ): Promise<string> => {
-          const filtered = prepareReaderPromptMessages(msgs);
+          const filtered = { messages: msgs };
           try {
-            if (filtered.stats.changedMessages > 0) console.info('[audit-filter]', filtered.summary);
             const requestProtocol = cloudConfig.protocol || 'openai';
             const requestTokens = Math.max(cloudConfig.maxTokens || 1600, tokens);
             // Run TwinTail preparation for storyboard requests too. The synthetic
@@ -740,16 +733,16 @@ class ImageQueueManager {
       if (storyboard && storyboard.frames.length > 0) {
         const batchId = `storyboard-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
         const frameTasks: QueueTask[] = storyboard.frames.map((frame, frameIndex) => {
-          const cleanedFramePositive = applyOutputReplaceRules(frame.positive, replaceRules, book.id);
+          const cleanedFramePositive = frame.positive;
           const frameParsed = parseLlmPromptOutput(JSON.stringify(frame.raw), stripTags, promptMode === 'natural');
           const rawFrameNegative = frame.negative || frameParsed.negative;
-          const cleanedFrameNegative = applyOutputReplaceRules(rawFrameNegative, replaceRules, book.id);
+          const cleanedFrameNegative = rawFrameNegative;
           const cleanedFrameCaptions = frameParsed.charCaptions
             ?.map((slot) => ({
               ...slot,
-              caption: applyOutputReplaceRules(slot.caption, replaceRules, book.id),
+              caption: slot.caption,
               ...(slot.negative
-                ? { negative: applyOutputReplaceRules(slot.negative, replaceRules, book.id) }
+                ? { negative: slot.negative }
                 : {}),
             }))
             .filter((slot) => slot.caption.trim().length > 0);
