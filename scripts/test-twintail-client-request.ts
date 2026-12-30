@@ -354,6 +354,19 @@ try {
   const bridgedResponsesTools = responsesBridgeBody?.tools as Array<Record<string, unknown>>;
   assert.ok(bridgedResponsesTools.some((tool) => tool.name === 'submit_story_output'), 'Responses storyboard carrier survives the native protocol bridge');
 
+  const responsesGeminiTokenBody = prepareTwinTailClientBody({
+    protocol: 'responses',
+    baseUrl: 'https://provider.example/v1',
+    apiKey: 'test-key',
+    model: 'gemini-4-hydrogen',
+    messages: openAiGeminiTagMessages,
+    temperature: 0.25,
+    maxTokens: 4096,
+    twinTailToolTransport: true,
+  }).body;
+  assert.equal(responsesGeminiTokenBody?.max_output_tokens, 65536, 'TwinTail Gemini Story token floor maps to Responses max_output_tokens');
+  assert.equal(responsesGeminiTokenBody?.max_tokens, undefined, 'OpenAI-only max_tokens is not leaked to Responses');
+
   const responsesMixedToolsBody = prepareTwinTailClientBody({
     protocol: 'responses',
     baseUrl: 'https://provider.example/v1',
