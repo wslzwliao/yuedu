@@ -241,23 +241,13 @@ export function scoreFemaleSceneParagraph(
   const directMaleOnlyCards = directChars.filter(isProbablyMaleOnlyCharacter);
   const maleMatches = scoringText.match(new RegExp(MALE_ONLY_PRONOUN_RE.source, 'g')) || [];
 
-  const hasFemaleSignal =
-    !hasEnabledFemaleGate ||
-    femaleGateHitCount > 0 ||
-    directFemaleCards.length > 0 ||
-    (contextFemaleCards.length > 0 && positiveNonGateTotalHits >= 2 && maleMatches.length === 0);
-
-  if (!hasFemaleSignal) {
-    return fail('未检测到女性角色主体词', negativeFromGroups, 0, negativeFromGroups);
-  }
-
-  if (
-    hasEnabledFemaleGate &&
-    directFemaleCards.length === 0 &&
-    femaleGateHitCount === 0 &&
-    (directMaleOnlyCards.length > 0 || maleMatches.length > 0)
-  ) {
-    return fail('偏向男性角色', negativeFromGroups, 0, negativeFromGroups);
+  // 目标片段本身必须出现女性线索，不能只依赖前后文中的女性角色卡。
+  const femaleSubjectCueMatches = scoringText.match(/她|女孩|少女|女人|女子|姑娘|女修|女弟子|女仆|妻子|母亲|姐姐|妹妹|夫人|公主|仙子|学姐|学妹|师姐|师妹/g) || [];
+  const hasFemaleSignal = femaleGateHitCount > 0 || directFemaleCards.length > 0 || femaleSubjectCueMatches.length > 0;
+  if (!hasFemaleSignal) return fail('片段中没有明确女性出场线索', negativeFromGroups, 0, negativeFromGroups);
+  if (directFemaleCards.length === 0 &&
+      (directMaleOnlyCards.length > 0 || maleMatches.length > femaleSubjectCueMatches.length + femaleGateHitCount + 1)) {
+    return fail('男性角色占主体，未达到女性主体要求', negativeFromGroups, 0, negativeFromGroups);
   }
 
   // Compute dialogue coverage accurately including unclosed/orphan/nested quotes
@@ -719,12 +709,15 @@ export function pickBestFemaleScene(params: {
 
       const femaleDirect = directChars.filter(isProbablyFemaleCharacter);
       const femaleNeighbors = neighborChars.filter(isProbablyFemaleCharacter);
-      const hasFemaleCue = /她|女孩|少女|女人|女子|姑娘|女修|女弟子|女仆|妻子|母亲/.test(text);
+      const hasFemaleCue = /她|女孩|少女|女人|女子|姑娘|女修|女弟子|女仆|妻子|母亲|姐姐|妹妹|夫人|公主|仙子|学姐|学妹|师姐|师妹/.test(text);
       const hasFemaleGate = activeLexicon.groups.some((group) => {
         const rule = getGroupRule(group, activeProfile);
         return group.isFemaleGate && rule.enabled && matchLexiconTerms(text, group.terms).length > 0;
       });
       if (femaleDirect.length === 0 && !hasFemaleCue && !hasFemaleGate) continue;
+      const maleCueCount = (text.match(new RegExp(MALE_ONLY_PRONOUN_RE.source, 'g')) || []).length;
+      const femaleCueCount = (text.match(/她|女孩|少女|女人|女子|姑娘|女修|女弟子|女仆|妻子|母亲|姐姐|妹妹|夫人|公主|仙子|学姐|学妹|师姐|师妹/g) || []).length;
+      if (femaleDirect.length === 0 && maleCueCount > 2 && maleCueCount > femaleCueCount + 1) continue;
 
       const attached = [...femaleDirect, ...(/她/.test(text) ? femaleNeighbors : [])];
       const deduped = Array.from(new Map(attached.map((c) => [c.id, c])).values());
