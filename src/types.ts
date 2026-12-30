@@ -241,8 +241,6 @@ export interface ImageScheme {
   height: number;
   prefixPrompt: string;
   suffixPrompt: string;
-  /** Optional adult-scene tag bank; kept separate and never auto-injected into ordinary images. */
-  adultPromptTags?: string;
   negativePrompt: string;
   endpointId?: string;
   preferredPromptMode?: PromptMode;
