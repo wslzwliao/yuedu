@@ -767,6 +767,7 @@ export function ReaderView({
       defaultPromptMode: openaiConfig.promptMode,
       stripTags: openaiConfig.customStripTags,
       customFocus: readerSettings.autoGenCustomFocus,
+      maxSearchChars: readerSettings.autoGenMaxSearchChars ?? 12000,
     });
 
     if (payloads.length === 0) {
@@ -799,6 +800,7 @@ export function ReaderView({
     bookImagesByChapter,
     queueTasks,
     readerSettings.autoGenChapterCount,
+    readerSettings.autoGenMaxSearchChars,
     readerSettings.autoGenCustomFocus,
     readerSettings.autoGenUseAiPrompt,
     characters,
@@ -888,6 +890,7 @@ export function ReaderView({
     readerSettings.autoGenEnabled,
     readerSettings.autoGenChapter,
     readerSettings.autoGenChapterCount,
+    readerSettings.autoGenMaxSearchChars,
     readerSettings.autoGenCustomFocus,
     readerSettings.autoGenUseAiPrompt,
     chapterImagesByPara,
@@ -1304,6 +1307,7 @@ export function ReaderView({
       stripTags: openaiConfig.customStripTags,
       customFocus: readerSettings.autoGenCustomFocus,
       recentTexts,
+      maxSearchChars: readerSettings.autoGenMaxSearchChars ?? 12000,
     });
     if (!payload) {
       showAutoToast(
@@ -1346,6 +1350,7 @@ export function ReaderView({
     readerSettings.autoGenEnabled,
     readerSettings.autoGenPageIntervalEnabled,
     readerSettings.autoGenPageLead,
+    readerSettings.autoGenMaxSearchChars,
     readerSettings.autoGenCustomFocus,
     readerSettings.autoGenUseAiPrompt,
     bookImagesByChapter,
@@ -3531,8 +3536,24 @@ export function ReaderView({
                           />
                         </div>
                         <p className="text-[11px] text-[var(--text-muted)]">
-                          可选 1–6 张，自动按区间均匀分布于整章正文
+                          可选 1–6 张，自动按区间均匀分布于搜索范围内
                         </p>
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <span className="text-xs font-medium block">每章最大搜索字数</span>
+                          <span className="text-[11px] text-[var(--text-muted)]">长章节只扫描开头范围，避免整章反复分析</span>
+                        </div>
+                        <NumericStepper
+                          label="最大搜索字数"
+                          value={readerSettings.autoGenMaxSearchChars ?? 12000}
+                          min={1000}
+                          max={100000}
+                          step={1000}
+                          unit="字"
+                          compact
+                          onChange={(next) => onUpdateReaderSettings({ autoGenMaxSearchChars: next })}
+                        />
+                      </div>
                       </div>
 
                       <div className="space-y-2.5 p-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)]/70">
