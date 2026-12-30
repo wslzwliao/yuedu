@@ -315,7 +315,7 @@ export function prepareTwinTailClientBody(
           replyFloorIndex: -1,
         }
       : undefined;
-    const outputArmor = rawSummary?.outputArmor === true;
+    const outputArmor = Boolean(result?.summary && typeof result.summary === 'object' && (result.summary as Record<string, unknown>).outputArmor === true);
     if (npcMemoCtx || outputArmor) {
       pendingTwinTailResponseContexts.set(requestId, { npcMemoCtx, outputArmor });
       while (pendingTwinTailResponseContexts.size > 32) {
