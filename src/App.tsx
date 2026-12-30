@@ -296,6 +296,11 @@ export default function App() {
       try {
         const existing = await getChapterMemory(chapter.id);
         if (existing?.status === 'ready' && existing.sourceContentHash === fingerprint) return;
+        // Never let an outdated ready memory drive AI/hybrid selection while a
+        // refresh is pending or when the AI endpoint is unavailable.
+        if (existing?.status === 'ready' && existing.sourceContentHash !== fingerprint) {
+          await saveChapterMemory({ ...existing, status: 'stale', updatedAt: Date.now() });
+        }
         const previousChapter = chapterIndex > 0 ? activeChapters[chapterIndex - 1] : undefined;
         const previousMemory = previousChapter ? await getChapterMemory(previousChapter.id) : undefined;
         const result = await generateChapterMemory(openaiConfig, chapter, previousMemory);
