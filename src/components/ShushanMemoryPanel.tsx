@@ -1,66 +1,121 @@
 import { useEffect, useState } from 'react';
-import { loadShushanMemory, saveShushanMemory } from '../lib/db';
-import {
-  deleteShushanNpcMemo,
-  generateShushanPersona,
-  normalizeShushanMemory,
-  parseShushanNpcMemoEntries,
-  setShushanMemoLocked,
-  undoShushanNpcMemoRevision,
-  upsertShushanNpcMemo,
-  type ShushanGender,
-  type ShushanMemoryStore,
-} from '../lib/shushanAdapter';
 import type { Book } from '../types';
 
 interface Props { books: Book[]; activeBookId: string | null; }
 
+interface TwinTailNpcMemo {
+  name: string;
+  aliases: string[];
+  gender: string;
+  stature: string;
+  experience: string;
+  persona: string;
+  mind: { tierCode?: string; age?: number | null; grade?: string; note?: string };
+  locked: boolean;
+  createdAt: number;
+  lastSeenAt: number;
+  revisions: Array<{ at?: number; source?: string }>;
+}
+
+function getMemoApi() {
+  const api = typeof window !== 'undefined' ? window.__twintailPlugin__ : undefined;
+  if (!api || typeof api.getShushanNpcMemosForSession !== 'function'
+    || typeof api.upsertShushanNpcMemoManual !== 'function'
+    || typeof api.setShushanNpcMemoLocked !== 'function'
+    || typeof api.deleteShushanNpcMemo !== 'function') return null;
+  return api;
+}
+
+function sessionKey(bookId: string) {
+  return `yuedu-book:${bookId}`;
+}
+
 export function ShushanMemoryPanel({ books, activeBookId }: Props) {
   const [bookId, setBookId] = useState(activeBookId || books[0]?.id || '');
-  const [store, setStore] = useState<ShushanMemoryStore>({ version: 1, records: [] });
+  const [records, setRecords] = useState<TwinTailNpcMemo[]>([]);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
-  const [newName, setNewName] = useState('');
-  const [newGender, setNewGender] = useState<ShushanGender>('neutral');
-  const [newStature, setNewStature] = useState('');
-  const [newExperience, setNewExperience] = useState('');
-  const [newPersona, setNewPersona] = useState('');
-  const [memoImportText, setMemoImportText] = useState('');
+  const [name, setName] = useState('');
+  const [gender, setGender] = useState('neutral');
+  const [aliases, setAliases] = useState('');
+  const [stature, setStature] = useState('');
+  const [experience, setExperience] = useState('');
+  const [persona, setPersona] = useState('');
+  const [mindNote, setMindNote] = useState('');
 
   useEffect(() => {
     if (!books.some((book) => book.id === bookId)) setBookId(activeBookId || books[0]?.id || '');
   }, [books, activeBookId, bookId]);
 
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    void loadShushanMemory().then((value) => {
-      if (active) setStore(normalizeShushanMemory(value));
-    }).catch(() => {
-      if (active) setMessage('读取蜀山档案失败');
-    }).finally(() => {
-      if (active) setLoading(false);
-    });
-    return () => { active = false; };
-  }, []);
-
-  const persist = async (next: ShushanMemoryStore) => {
-    setStore(next);
+  const refresh = () => {
+    if (!bookId) { setRecords([]); return; }
+    const api = getMemoApi();
+    if (!api) { setMessage('TwinTail 原版接口尚未就绪，请刷新页面后重试'); setRecords([]); return; }
     try {
-      await saveShushanMemory(next);
-      setMessage('档案已保存');
+      const rows = api.getShushanNpcMemosForSession?.(sessionKey(bookId));
+      setRecords(Array.isArray(rows) ? rows as TwinTailNpcMemo[] : []);
     } catch {
-      setMessage('保存失败，请稍后重试');
+      setMessage('读取 TwinTail 原版人物档案失败');
     }
   };
-  const records = store.records.filter((record) => record.bookId === bookId);
+
+  useEffect(() => {
+    setLoading(true);
+    const timer = window.setTimeout(() => {
+      refresh();
+      setLoading(false);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [bookId]);
+
+  const save = () => {
+    const api = getMemoApi();
+    if (!api || !bookId) { setMessage('TwinTail 原版接口尚未就绪'); return; }
+    const result = api.upsertShushanNpcMemoManual?.({
+      name: name.trim(),
+      aliases: aliases.split(/[、,，/]/).map((item) => item.trim()).filter(Boolean),
+      gender,
+      stature: stature.trim(),
+      experience: experience.trim(),
+      persona: persona.trim(),
+      mind: { tierCode: '', age: null, grade: '', note: mindNote.trim() },
+    }, sessionKey(bookId)) as { ok?: boolean; reason?: string } | undefined;
+    if (!result?.ok) {
+      const reasons: Record<string, string> = {
+        invalid_session: '当前书籍会话无效',
+        invalid_name: '人物姓名不符合原版规则',
+        empty_fields: '至少填写一项人物信息',
+        capacity_full: '已达到原版每会话 12 人上限',
+        duplicate_name: '人物姓名重复',
+      };
+      setMessage(reasons[result?.reason || ''] || '原版档案保存失败');
+      return;
+    }
+    setName(''); setAliases(''); setStature(''); setExperience(''); setPersona(''); setMindNote('');
+    setMessage('已通过 TwinTail 原版档案接口保存');
+    refresh();
+  };
+
+  const toggleLock = (record: TwinTailNpcMemo) => {
+    const api = getMemoApi();
+    if (!api) return;
+    api.setShushanNpcMemoLocked?.(record.name, !record.locked, sessionKey(bookId));
+    refresh();
+  };
+
+  const remove = (record: TwinTailNpcMemo) => {
+    const api = getMemoApi();
+    if (!api) return;
+    api.deleteShushanNpcMemo?.(record.name, sessionKey(bookId));
+    refresh();
+  };
 
   return (
-    <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <section className="rounded-xl border border-[var(--border-hairline)] p-3 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="text-sm font-semibold">蜀山人物档案</h3>
-          <p className="text-xs text-[var(--text-muted)] mt-1">独立存储，不会改写角色卡或原角色记忆。</p>
+          <p className="text-xs font-medium">TwinTail 原版人物存档</p>
+          <p className="text-[10px] text-[var(--text-muted)] mt-1">直接读写原版 shushan-npc-memos 存储；按书籍映射会话，不再维护第二套人物档案。</p>
         </div>
         {books.length > 0 && (
           <select value={bookId} onChange={(event) => setBookId(event.target.value)} className="max-w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-xs">
@@ -68,77 +123,41 @@ export function ShushanMemoryPanel({ books, activeBookId }: Props) {
           </select>
         )}
       </div>
-      <div className="rounded-xl border border-[var(--border-hairline)] p-3 space-y-3">
-        <p className="text-xs font-medium">手动新增 / 补充人物档案</p>
-        <input value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="人物姓名（必填）" className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-xs" />
-        <select value={newGender} onChange={(event) => setNewGender(event.target.value as ShushanGender)} className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-xs">
-          <option value="neutral">性别未指定 / 中性</option><option value="female">女性</option><option value="male">男性</option>
-        </select>
-        <textarea value={newStature} onChange={(event) => setNewStature(event.target.value)} placeholder="体态要点" rows={2} className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 text-xs" />
-        <textarea value={newExperience} onChange={(event) => setNewExperience(event.target.value)} placeholder="履历 / 生活圈要点" rows={2} className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 text-xs" />
-        <textarea value={newPersona} onChange={(event) => setNewPersona(event.target.value)} placeholder="DND 阵营与 ACG 性格标签（可手填或随机生成）" rows={2} className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 text-xs" />
-        <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={() => {
-            const seed = generateShushanPersona(newGender);
-            setNewPersona(`DND 阵营：${seed.alignment.label}（${seed.alignment.code}）——${seed.alignment.description}；ACG 性格：${seed.traits.join('、')}${seed.hasContrast ? '（含反差标签）' : ''}`);
-          }} className="rounded-lg border border-[var(--border-hairline)] px-3 py-2 text-xs">随机生成 DND / 性格</button>
-          <button type="button" disabled={!newName.trim() || !bookId} onClick={() => {
-            const next = upsertShushanNpcMemo(store, { bookId, name: newName.trim(), gender: newGender, source: 'manual', changes: { gender: newGender, stature: newStature.trim(), experience: newExperience.trim(), persona: newPersona.trim() } });
-            void persist(next);
-            setNewName(''); setNewStature(''); setNewExperience(''); setNewPersona('');
-          }} className="rounded-lg bg-[var(--accent)] px-3 py-2 text-xs text-white disabled:opacity-40">保存人物档案</button>
+      <div className="space-y-2">
+        <input value={name} onChange={(event) => setName(event.target.value)} placeholder="人物姓名（必填）" className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-xs" />
+        <div className="grid grid-cols-2 gap-2">
+          <select value={gender} onChange={(event) => setGender(event.target.value)} className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-xs">
+            <option value="neutral">性别未指定</option><option value="female">女性</option><option value="male">男性</option>
+          </select>
+          <input value={aliases} onChange={(event) => setAliases(event.target.value)} placeholder="别名（用顿号分隔）" className="w-full min-w-0 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-xs" />
         </div>
-      </div>
-      <div className="rounded-xl border border-[var(--border-hairline)] p-3 space-y-2">
-        <p className="text-xs font-medium">导入 TwinTail 原版人物便笺</p>
-        <p className="text-[10px] text-[var(--text-muted)]">支持粘贴 &lt;xxs_npc_memo&gt; 标签、JSON 或姓名/体态/履历/性格键值对。</p>
-        <textarea value={memoImportText} onChange={(event) => setMemoImportText(event.target.value)} rows={3} placeholder="粘贴原版人物便笺内容…" className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 text-xs" />
-        <button type="button" disabled={!memoImportText.trim() || !bookId} onClick={() => {
-          const entries = parseShushanNpcMemoEntries(memoImportText);
-          if (!entries.length) { setMessage('没有识别到有效人物便笺'); return; }
-          let next = store;
-          for (const entry of entries) {
-            next = upsertShushanNpcMemo(next, {
-              bookId, name: entry.name, aliases: entry.aliases, gender: entry.gender, source: 'import',
-              changes: {
-                gender: entry.gender,
-                stature: entry.stature,
-                experience: entry.experience,
-                persona: entry.persona,
-                mind: { tierCode: '', age: null, grade: '', note: entry.mindNote },
-              },
-            });
-          }
-          void persist(next);
-          setMemoImportText('');
-          setMessage(`已导入 ${entries.length} 条人物便笺`);
-        }} className="rounded-lg border border-[var(--border-hairline)] px-3 py-2 text-xs disabled:opacity-40">解析并导入便笺</button>
+        <textarea value={stature} onChange={(event) => setStature(event.target.value)} placeholder="体态 / 外貌要点" rows={2} className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 text-xs" />
+        <textarea value={experience} onChange={(event) => setExperience(event.target.value)} placeholder="履历 / 阅历要点" rows={2} className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 text-xs" />
+        <textarea value={persona} onChange={(event) => setPersona(event.target.value)} placeholder="阵营与性格（原版生成逻辑在模型请求中触发）" rows={2} className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 text-xs" />
+        <textarea value={mindNote} onChange={(event) => setMindNote(event.target.value)} placeholder="心智补充" rows={2} className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 text-xs" />
+        <button type="button" disabled={!name.trim() || !bookId} onClick={save} className="rounded-lg bg-[var(--accent)] px-3 py-2 text-xs text-white disabled:opacity-40">保存到原版档案</button>
       </div>
       {loading ? <p className="text-xs text-[var(--text-muted)]">正在读取档案…</p> : records.length === 0 ? (
-        <p className="text-xs text-[var(--text-muted)]">这本书还没有人物档案。可先手动建档；自动便笺捕获链路仍在适配中。</p>
+        <p className="text-xs text-[var(--text-muted)]">当前书籍暂无原版人物档案。</p>
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-2">
           {records.map((record) => (
-            <article key={record.id} className="rounded-xl border border-[var(--border-hairline)] p-3 space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            <article key={record.name} className="rounded-lg border border-[var(--border-hairline)] p-3 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <p className="text-sm font-medium">{record.name}</p>
-                  <p className="text-[11px] text-[var(--text-muted)]">{record.aliases.join('、') || '暂无别名'}{record.gender ? ' · ' + record.gender : ''}</p>
+                  <p className="text-xs font-medium">{record.name}</p>
+                  <p className="text-[10px] text-[var(--text-muted)]">{[record.gender, record.aliases?.join('、')].filter(Boolean).join(' · ')}</p>
                 </div>
-                <div className="flex items-center gap-2">
-                  <button type="button" onClick={() => void persist(setShushanMemoLocked(store, bookId, record.id, !record.locked))} className="text-xs text-[var(--accent)]">{record.locked ? '解除锁定' : '锁定'}</button>
-                  <button type="button" disabled={!record.revisions.length} onClick={() => {
-                    const result = undoShushanNpcMemoRevision(store, bookId, record.id);
-                    if (result.undone) void persist(result.store);
-                  }} className="text-xs text-[var(--text-secondary)] disabled:opacity-40">撤销上次修改</button>
-                  <button type="button" onClick={() => void persist(deleteShushanNpcMemo(store, bookId, record.id))} className="text-xs text-[var(--text-muted)]">删除</button>
+                <div className="flex shrink-0 gap-2">
+                  <button type="button" onClick={() => toggleLock(record)} className="text-xs text-[var(--accent)]">{record.locked ? '解除锁定' : '锁定'}</button>
+                  <button type="button" onClick={() => remove(record)} className="text-xs text-[var(--text-muted)]">删除</button>
                 </div>
               </div>
               {record.stature && <p className="text-xs text-[var(--text-secondary)]">体态：{record.stature}</p>}
               {record.experience && <p className="text-xs text-[var(--text-secondary)]">履历：{record.experience}</p>}
-              {record.persona && <p className="text-xs text-[var(--text-secondary)]">阵营与性格：{record.persona}</p>}
-              {(record.mind.note || record.mind.age || record.mind.grade) && <p className="text-xs text-[var(--text-secondary)]">心智：{[record.mind.note, record.mind.age ? '年龄 ' + record.mind.age : '', record.mind.grade ? '年级 ' + record.mind.grade : ''].filter(Boolean).join('；')}</p>}
-              <p className="text-[10px] text-[var(--text-muted)]">修改记录：{record.revisions.length} 条{record.lastSeenChapterIndex >= 0 ? ' · 最近出现章节序号：' + (record.lastSeenChapterIndex + 1) : ''}</p>
+              {record.persona && <p className="text-xs text-[var(--text-secondary)]">性格：{record.persona}</p>}
+              {record.mind?.note && <p className="text-xs text-[var(--text-secondary)]">心智：{record.mind.note}</p>}
+              <p className="text-[10px] text-[var(--text-muted)]">原版修改记录：{record.revisions?.length || 0} 条</p>
             </article>
           ))}
         </div>
