@@ -14,7 +14,7 @@ export function ShushanMemoryPanel({ books, activeBookId }: Props) {
   const [bookId, setBookId] = useState(activeBookId || books[0]?.id || '');
   const [store, setStore] = useState<ShushanMemoryStore>({ version: 1, records: [] });
   const [loading, setLoading] = useState(false);
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState('');\n  const [newName, setNewName] = useState('');\n  const [newGender, setNewGender] = useState<ShushanGender>('neutral');\n  const [newStature, setNewStature] = useState('');\n  const [newExperience, setNewExperience] = useState('');\n  const [newPersona, setNewPersona] = useState('');
 
   useEffect(() => {
     if (!books.some((book) => book.id === bookId)) setBookId(activeBookId || books[0]?.id || '');
@@ -56,6 +56,27 @@ export function ShushanMemoryPanel({ books, activeBookId }: Props) {
             {books.map((book) => <option key={book.id} value={book.id}>{book.title}</option>)}
           </select>
         )}
+      </div>
+      <div className="rounded-xl border border-[var(--border-hairline)] p-3 space-y-3">
+        <p className="text-xs font-medium">手动新增 / 补充人物档案</p>
+        <input value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="人物姓名（必填）" className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-xs" />
+        <select value={newGender} onChange={(event) => setNewGender(event.target.value as ShushanGender)} className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-xs">
+          <option value="neutral">性别未指定 / 中性</option><option value="female">女性</option><option value="male">男性</option>
+        </select>
+        <textarea value={newStature} onChange={(event) => setNewStature(event.target.value)} placeholder="体态要点" rows={2} className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 text-xs" />
+        <textarea value={newExperience} onChange={(event) => setNewExperience(event.target.value)} placeholder="履历 / 生活圈要点" rows={2} className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 text-xs" />
+        <textarea value={newPersona} onChange={(event) => setNewPersona(event.target.value)} placeholder="DND 阵营与 ACG 性格标签（可手填或随机生成）" rows={2} className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 text-xs" />
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => {
+            const seed = generateShushanPersona(newGender);
+            setNewPersona(`DND 阵营：${seed.alignment.label}（${seed.alignment.code}）——${seed.alignment.description}；ACG 性格：${seed.traits.join('、')}${seed.hasContrast ? '（含反差标签）' : ''}`);
+          }} className="rounded-lg border border-[var(--border-hairline)] px-3 py-2 text-xs">随机生成 DND / 性格</button>
+          <button type="button" disabled={!newName.trim() || !bookId} onClick={() => {
+            const next = upsertShushanNpcMemo(store, { bookId, name: newName.trim(), gender: newGender, source: 'manual', changes: { gender: newGender, stature: newStature.trim(), experience: newExperience.trim(), persona: newPersona.trim() } });
+            void persist(next);
+            setNewName(''); setNewStature(''); setNewExperience(''); setNewPersona('');
+          }} className="rounded-lg bg-[var(--accent)] px-3 py-2 text-xs text-white disabled:opacity-40">保存人物档案</button>
+        </div>
       </div>
       {loading ? <p className="text-xs text-[var(--text-muted)]">正在读取档案…</p> : records.length === 0 ? (
         <p className="text-xs text-[var(--text-muted)]">这本书还没有蜀山人物档案。档案捕获接口接通后，会在明确识别到人物资料时写入。</p>
