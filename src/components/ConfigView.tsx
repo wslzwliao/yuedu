@@ -35,6 +35,7 @@ import {
 import { getChaptersByBook, loadCharacterMemory, saveCharacterMemory } from '../lib/db';
 import { recallCharacterMemories, renderCharacterMemoryContext, upsertCharacterMemory } from '../lib/characterMemory';
 import { CharacterMemoryPanel } from './CharacterMemoryPanel';
+import { ShushanMemoryPanel } from './ShushanMemoryPanel';
 import { createRunRecord, finishRunRecord, loadRunHistory, saveRunHistory } from '../lib/runHistory';
 import {
   buildPresetFromSillyTavernSelection,
@@ -2944,11 +2945,12 @@ export function ConfigView(props: ConfigViewProps) {
               ['shushanAutoCreateNpc', '允许自动建立配角档案', '只在捕获到明确的人物身份时建档；同名或别名匹配存在歧义时不自动合并。'],
             ] as const).map(([key, label, description]) => (
               <label key={key} className="flex items-start gap-3">
-                <input type="checkbox" checked={readerSettings[key] === true} disabled={readerSettings.shushanEnabled !== true} onChange={(event) => onSetReaderSettings({ [key]: event.target.checked })} className="mt-1 accent-[var(--accent)] disabled:opacity-40" />
+                <input type="checkbox" checked={readerSettings[key] === true} disabled={readerSettings.shushanEnabled !== true} onChange={(event) => onSetReaderSettings({ [key]: event.target.checked } as Partial<ReaderSettings>)} className="mt-1 accent-[var(--accent)] disabled:opacity-40" />
                 <span><span className="block text-sm font-medium">{label}</span><span className="block text-xs text-[var(--text-muted)] mt-1">{description}</span></span>
               </label>
             ))}
           </section>
+          <ShushanMemoryPanel books={books} activeBookId={activeBookId} />
           <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-2">
             <h3 className="text-sm font-semibold">当前接入状态</h3>
             <p className="text-xs text-[var(--text-secondary)] leading-6">
