@@ -1045,3 +1045,9 @@ CI 证据：
 - 下一步：等待第二组 CI 完成；随后继续检查 Responses/Gemini/Anthropic 原生协议下 TwinTail 改写后的工具配置合并和思考参数，不把 OpenAI-compatible Gemini 与 Gemini 原生协议混为一谈。
 
 - Gemini OpenAI-compatible body fixture 的 Actions run `52684495761` 已完成并 success；TypeScript、核心/集成测试、prompt security、reader adapter、TwinTail/BaiBai fixture 和 production build 全部通过。
+
+### 24.1 Gemini 4 OpenAI-compatible 原生参数策略核对
+- 原版 TwinTail `vendor/twintail/source/part-01.txt` 的 `pluginNativeThinkingMode` factory default 为 `forbid`，`pluginToolTransport` 默认 `on`；这与正文 `nativeThinkingMode` 是不同设置域。
+- 原版 `vendor/twintail/source/part-03.txt` 对 Gemini family 的 OpenAI-compatible `messages` 请求，在非 `keepExisting` 思考策略下会清除 `reasoning_effort`；对 Gemini 4 modern 还会移除 `temperature` / `top_p`，并对 Story tier 设置较高的 `max_tokens` 下限。这些是 TwinTail 自身策略行为，不应由 yuedu 适配器擅自恢复。
+- 因此 Gemini 4 fixture 已调整为模拟 TwinTail 处理后的合法输出：确认原始 `temperature` / `reasoning_effort` 先进入 TwinTail，随后 TwinTail 可按其默认 plugin policy 清除；yuedu 后处理只恢复缺失的工具定义，不重新注入这些参数。
+- 此策略 fixture commit `02b7f3037a11f698bfa07fbf9aeadda2e66e043a` 的 CI 尚待确认。注意该 fixture 是 adapter contract test，不等同于在真实嵌入 runtime 中再次运行 TwinTail 原始 `prepareRequest()`。
