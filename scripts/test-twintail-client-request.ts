@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { prepareTwinTailClientBody } from '../src/lib/twintailClientRequest';
-import { classifyTwinTailBaiBaiTask, isTwinTailBaiBaiImageRequest, twinTailIllustrationRequestHook } from '../src/lib/twintailIllustrationAdapter';
+import { classifyTwinTailBaiBaiTask, extractTwinTailStoryboardToolOutput, isTwinTailBaiBaiImageRequest, parseTwinTailStoryboardOutput, twinTailIllustrationRequestHook } from '../src/lib/twintailIllustrationAdapter';
+import { extractProviderResponse } from '../src/lib/requestPipeline';
+import { parseLlmPromptOutput } from '../src/lib/promptBuilder';
 
 const previousWindow = (globalThis as { window?: unknown }).window;
 const host = {
@@ -146,6 +148,61 @@ for (const item of tierCases) {
     `storyboard tool transport eligibility: ${item.tier ?? 'none'}`,
   );
 }
+
+const storyboardPayload = JSON.stringify({
+  images: [{
+    position: 'P1',
+    tag: 'night, ruined military tent, wide shot',
+    negative: 'blurry',
+    size: 'landscape',
+    characters: [{ name: '小雪', tag: '1girl, long silver hair, red eyes, white dress' }],
+    extensionField: { source: 'bai-bai-image' },
+  }],
+  changes: [{ name: '小雪', field: 'new', fields: { hair: 'long silver hair', eyes: 'red eyes' }, position: 'P1' }],
+});
+const parsedStoryboard = parseTwinTailStoryboardOutput(storyboardPayload, false);
+assert.ok(parsedStoryboard, 'BaiBai images envelope parses');
+assert.equal(parsedStoryboard.frames.length, 1);
+assert.equal(parsedStoryboard.frames[0].positive, 'night, ruined military tent, wide shot');
+assert.equal(parsedStoryboard.frames[0].raw.extensionField && typeof parsedStoryboard.frames[0].raw.extensionField, 'object');
+assert.deepEqual(parsedStoryboard.changes, [{ name: '小雪', field: 'new', fields: { hair: 'long silver hair', eyes: 'red eyes' }, position: 'P1' }]);
+const framePrompt = parseLlmPromptOutput(JSON.stringify(parsedStoryboard.frames[0].raw), undefined, false);
+assert.equal(framePrompt.charCaptions?.[0]?.name, '小雪', 'NAI character prompt name survives frame mapping');
+assert.equal(framePrompt.charCaptions?.[0]?.caption, '1girl, long silver hair, red eyes, white dress', 'NAI character prompt tags survive frame mapping');
+
+const openAiToolCall = [{
+  id: 'call-1',
+  type: 'function',
+  function: { name: 'submit_story_output', arguments: JSON.stringify({ response: storyboardPayload }) },
+}];
+assert.equal(extractTwinTailStoryboardToolOutput(openAiToolCall), storyboardPayload, 'OpenAI tool carrier unwraps complete storyboard JSON');
+
+const geminiResponse = extractProviderResponse({
+  candidates: [{
+    finishReason: 'STOP',
+    content: { parts: [{ functionCall: { name: 'submit_story_output', args: { response: storyboardPayload } } }] },
+  }],
+});
+assert.equal(geminiResponse.outcome, 'tool-call', 'Gemini functionCall is normalized as a tool call');
+assert.equal(extractTwinTailStoryboardToolOutput(geminiResponse.toolCalls), storyboardPayload, 'Gemini tool arguments preserve the storyboard response');
+
+const responsesResponse = extractProviderResponse({
+  output: [{
+    type: 'function_call',
+    name: 'submit_story_output',
+    call_id: 'call-responses-1',
+    arguments: JSON.stringify({ response: storyboardPayload }),
+  }],
+});
+assert.equal(responsesResponse.outcome, 'tool-call', 'Responses function_call is normalized as a tool call');
+assert.equal(extractTwinTailStoryboardToolOutput(responsesResponse.toolCalls), storyboardPayload, 'Responses tool arguments preserve the storyboard response');
+
+const anthropicResponse = extractProviderResponse({
+  content: [{ type: 'tool_use', id: 'toolu-1', name: 'submit_story_output', input: { response: storyboardPayload } }],
+  stop_reason: 'tool_use',
+});
+assert.equal(anthropicResponse.outcome, 'tool-call', 'Anthropic tool_use is normalized as a tool call');
+assert.equal(extractTwinTailStoryboardToolOutput(anthropicResponse.toolCalls), storyboardPayload, 'Anthropic tool input preserves the storyboard response');
 
 try {
   for (const item of cases) {
