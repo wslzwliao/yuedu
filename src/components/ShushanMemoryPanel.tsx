@@ -65,10 +65,11 @@ export function ShushanMemoryPanel({ books, activeBookId }: Props) {
     setLoading(true);
     setMessage('');
     if (refresh()) { setLoading(false); return; }
+    let timeout = 0;
     const poll = window.setInterval(() => {
       if (refresh()) { setLoading(false); window.clearInterval(poll); window.clearTimeout(timeout); }
     }, 250);
-    const timeout = window.setTimeout(() => {
+    timeout = window.setTimeout(() => {
       window.clearInterval(poll);
       setLoading(false);
       setMessage('TwinTail 原版接口尚未就绪，请刷新页面后重试');
