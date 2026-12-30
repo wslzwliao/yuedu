@@ -20,23 +20,35 @@ registerReaderRequestHook(twinTailIllustrationRequestHook);
 
 let currentChatMessages: Record<string, unknown>[] = [];
 let currentBookSessionId = '';
-const pendingShushanMemoContexts = new Map<string, unknown>();
+interface PendingTwinTailResponseContext {
+  npcMemoCtx?: unknown;
+  outputArmor: boolean;
+}
 
-export function captureTwinTailShushanResponse(requestId: string, content: string): boolean {
-  const npcMemoCtx = pendingShushanMemoContexts.get(requestId);
-  pendingShushanMemoContexts.delete(requestId);
-  if (!npcMemoCtx || !content) return false;
+const pendingTwinTailResponseContexts = new Map<string, PendingTwinTailResponseContext>();
+
+/**
+ * Apply TwinTail's original output unmasker to the provider's completed text.
+ * The proxy already parses provider protocols, so this uses the original
+ * StreamingUnmasker on the extracted content rather than replaying SSE frames.
+ */
+export function processTwinTailResponse(requestId: string, content: string): string {
+  const responseContext = pendingTwinTailResponseContexts.get(requestId);
+  pendingTwinTailResponseContexts.delete(requestId);
+  if (!content || !responseContext) return content;
   const api = typeof window !== 'undefined' ? window.__twintailPlugin__ : undefined;
   const Decoder = api?._internals?.StreamingUnmasker;
-  if (typeof Decoder !== 'function') return false;
+  if (typeof Decoder !== 'function') return content;
   try {
-    const decoder = new Decoder(true, { captureNpcMemo: true, npcMemoCtx });
-    decoder.feed(content);
-    decoder.flush();
-    return true;
+    const decoder = new Decoder(responseContext.outputArmor, {
+      ...(responseContext.npcMemoCtx
+        ? { captureNpcMemo: true, npcMemoCtx: responseContext.npcMemoCtx }
+        : {}),
+    });
+    return decoder.feed(content) + decoder.flush();
   } catch (error) {
-    console.warn('[yuedu][TwinTail] 原版 NPC 便笺捕获失败', error);
-    return false;
+    console.warn('[yuedu][TwinTail] 原版响应解码失败', error);
+    return content;
   }
 }
 
@@ -293,19 +305,22 @@ export function prepareTwinTailClientBody(
       provider.endpoint,
       requestMeta,
     ) as Record<string, unknown> | undefined;
-    if (result?.npcMemoCtx && typeof result.npcMemoCtx === 'object') {
-      // Chat floor indices have no stable equivalent in yuedu; keep the original
-      // memo record book-scoped instead of letting TwinTail's swipe/delete-floor
-      // cleanup mistake a changing prompt-message count for deleted chat floors.
-      const bookScopedMemoContext = {
-        ...(result.npcMemoCtx as Record<string, unknown>),
-        userFloorIndex: -1,
-        replyFloorIndex: -1,
-      };
-      pendingShushanMemoContexts.set(requestId, bookScopedMemoContext);
-      while (pendingShushanMemoContexts.size > 32) {
-        const oldest = pendingShushanMemoContexts.keys().next().value;
-        if (oldest) pendingShushanMemoContexts.delete(oldest);
+    const npcMemoCtx = result?.npcMemoCtx && typeof result.npcMemoCtx === 'object'
+      ? {
+          ...(result.npcMemoCtx as Record<string, unknown>),
+          // Chat floor indices have no stable equivalent in yuedu; keep the original
+          // memo record book-scoped instead of letting swipe/delete-floor cleanup
+          // mistake a changing prompt-message count for deleted chat floors.
+          userFloorIndex: -1,
+          replyFloorIndex: -1,
+        }
+      : undefined;
+    const outputArmor = rawSummary?.outputArmor === true;
+    if (npcMemoCtx || outputArmor) {
+      pendingTwinTailResponseContexts.set(requestId, { npcMemoCtx, outputArmor });
+      while (pendingTwinTailResponseContexts.size > 32) {
+        const oldest = pendingTwinTailResponseContexts.keys().next().value;
+        if (oldest) pendingTwinTailResponseContexts.delete(oldest);
       }
     }
     const rawSummary = result?.summary && typeof result.summary === 'object'
