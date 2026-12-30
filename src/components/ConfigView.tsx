@@ -2832,9 +2832,11 @@ export function ConfigView(props: ConfigViewProps) {
           <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-2">
             <h3 className="text-sm font-semibold">当前适配范围</h3>
             <ul className="list-disc pl-5 space-y-1.5 text-sm text-[var(--text-secondary)]">
-              <li>仅适配双马尾 v5.6.31 的柏宝绘请求识别、工具返回提取和 images/pages 多分镜队列，不移植脚本中与本项目无关的其他功能。</li>
-              <li>不要求安装或修改第三方脚本；普通 JSON 输出仍然可用，工具传输是可选项。</li>
+              <li>已嵌入 TwinTail v5.6.31 原生请求增强运行时；设置页提供原版外部插件总开关及输入编码、路由、破甲、小语种转义、工具传输、额外注入、引导和思考策略等原生设置入口。</li>
+              <li>总开关直接控制原版 externalPluginEnabled；关闭后 yuedu 会跳过原版 prepareRequest 和柏宝绘专用适配。各项策略由 TwinTail 原生 setter 保存，不会在页面加载时重写原版默认值。</li>
               <li>分镜 changes.characters[] 会保留在图片详情中，必须经过逐条审核确认后才会写入角色卡和连续性记忆。</li>
+              <li>OpenAI-compatible、Responses、Anthropic 与 Gemini 请求桥接已实现不同程度的协议适配；Gemini 原生分支遵循原版不执行 OpenAI helper-tool transport 的语义。各协议真实端点验证状态以诊断记录为准。</li>
+              <li>原版 SillyTavern UI、fetch 拦截及依赖酒馆宿主的专项工作流尚未作为 yuedu 功能启用；源码存在不等于这些功能已在 yuedu 中验证。</li>
               <li>生图由 yuedu 配置的图像端点执行；不会自动读取或运行酒馆中的 ComfyUI 工作流。</li>
               <li>每帧的 char_captions 与 center 坐标需要 NovelAI 兼容端点和 NAI 4/4.5/5 模型；不支持的端点会明确报错，不会静默丢弃角色槽位。Latent 服务请使用其 NovelAI 兼容格式。</li>
             </ul>
