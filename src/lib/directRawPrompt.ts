@@ -755,7 +755,14 @@ export function buildDirectRawPrompt(params: {
   ).slice(0, 3);
 
   const charPart = selectedChars
-    .map((c) => c.appearanceTags.trim())
+    .map((c) => {
+      const appearance = c.appearanceTags.trim();
+      const visualText = c.visualTextDetails?.trim();
+      const visualTextPrompt = visualText
+        ? `fixed visible tattoo/mark lettering, preserve exact wording and placement, render only when the body area is actually visible (never through clothing): ${visualText}`
+        : '';
+      return [appearance, visualTextPrompt].filter(Boolean).join(', ');
+    })
     .filter(Boolean)
     .join(', ');
 
