@@ -2526,6 +2526,19 @@ export function ConfigView(props: ConfigViewProps) {
                         {translatingCharacterId === char.id ? '翻译中…' : '中文翻译为英文'}
                       </button>
                     </div>
+                    <label className="block">
+                      <span className="text-xs text-[var(--text-muted)] block mb-1">固定视觉文字 / 纹身 / 印记（中文或英文）</span>
+                      <textarea
+                        rows={2}
+                        value={char.visualTextDetails || ''}
+                        onChange={(e) => updateChar({ visualTextDetails: e.target.value || undefined })}
+                        placeholder={'例如：文字「勿忘」；左侧锁骨下方；黑色毛笔行书。也可填写符文、淫纹或其他固定印记。'}
+                        className="w-full p-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
+                      />
+                      <p className="mt-1 text-[10px] text-[var(--text-muted)]">
+                        保存后自动加入该角色提示词；只在对应部位实际露出时绘制，不强制穿透衣物。
+                      </p>
+                    </label>
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs text-[var(--text-muted)]">英文生图提示词（Danbooru 标签）</span>
