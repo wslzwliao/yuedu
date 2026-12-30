@@ -2785,6 +2785,72 @@ function splitTextForTranslation(text: string, maxLen = 420): string[] {
   return chunks;
 }
 
+app.post('/api/proxy/models', async (req: Request, res: Response) => {
+  const baseUrl = typeof req.body?.baseUrl === 'string' ? req.body.baseUrl.trim() : '';
+  const apiKey = typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
+  const protocol = typeof req.body?.protocol === 'string' ? req.body.protocol.trim() : 'openai';
+  if (!baseUrl) {
+    res.status(400).json({ error: '请先填写 Base URL' });
+    return;
+  }
+  if (!['openai', 'responses', 'gemini', 'anthropic'].includes(protocol)) {
+    res.status(400).json({ error: '不支持的接口协议' });
+    return;
+  }
+  try {
+    const base = await validateExternalUrl(baseUrl);
+    base.search = '';
+    base.hash = '';
+    base.pathname = base.pathname
+      .replace(/\/(chat\/completions|responses|models)\/?$/i, '')
+      .replace(/\/+$/, '');
+    if (protocol === 'gemini') {
+      base.pathname = base.pathname || '/v1beta';
+      base.pathname += '/models';
+      if (apiKey) base.searchParams.set('key', apiKey);
+    } else if (protocol === 'anthropic') {
+      base.pathname = (base.pathname || '') + '/v1/models';
+    } else {
+      base.pathname = (base.pathname || '') + '/models';
+    }
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (apiKey && protocol === 'anthropic') {
+      headers['x-api-key'] = apiKey;
+      headers['anthropic-version'] = '2023-06-01';
+    } else if (apiKey && protocol !== 'gemini') {
+      headers.Authorization = `Bearer ${apiKey.replace(/^Bearer\s+/i, '')}`;
+    }
+    const upstream = await safeFetch(base.toString(), { method: 'GET', headers }, 20000);
+    const raw = await upstream.text();
+    let payload: Record<string, unknown> = {};
+    try { payload = raw ? JSON.parse(raw) as Record<string, unknown> : {}; }
+    catch { throw new Error(`模型列表响应无法解析（HTTP ${upstream.status}）`); }
+    if (!upstream.ok) {
+      const error = payload.error;
+      const message = typeof error === 'string' ? error
+        : error && typeof error === 'object' && 'message' in error ? String((error as { message: unknown }).message)
+        : typeof payload.message === 'string' ? payload.message : `获取模型失败（HTTP ${upstream.status}）`;
+      res.status(upstream.status).json({ error: message });
+      return;
+    }
+    const source = protocol === 'gemini' ? payload.models : payload.data;
+    const models = Array.isArray(source) ? source.map((item) => {
+      if (!item || typeof item !== 'object') return '';
+      const row = item as Record<string, unknown>;
+      const id = typeof row.id === 'string' ? row.id
+        : typeof row.name === 'string' ? row.name.replace(/^models\//, '') : '';
+      return id.trim();
+    }).filter(Boolean) : [];
+    if (!models.length) {
+      res.status(502).json({ error: '接口已响应，但没有识别到模型列表；请确认服务提供商支持该协议的模型列表接口' });
+      return;
+    }
+    res.json({ models });
+  } catch (error) {
+    res.status(400).json({ error: error instanceof Error ? error.message : '获取模型列表失败' });
+  }
+});
+
 app.post('/api/proxy/translate', async (req: Request, res: Response) => {
   const mode = typeof req.body?.mode === 'string' ? req.body.mode.trim() : 'libretranslate';
   const endpointUrl = typeof req.body?.endpointUrl === 'string' ? req.body.endpointUrl.trim() : '';
