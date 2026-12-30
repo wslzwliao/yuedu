@@ -299,3 +299,26 @@ Tag 独立模式会自行构建世界书、角色卡、人设、精选剧情、�
 ### 实施建议
 
 先完善 Tag 的原版分类条件映射、上下文与策略回归；随后评估 yuedu 人物库功能是否需要 Char 转换入口；Workflow 保持未来 ComfyUI 适配项。任何 bypass/passthrough 都要原样保留，不要把“经过 prepareRequest”误当成“被增强改写”。
+
+
+## 9. Tag 分类与策略语义的精确性核对（2026-12-30）
+
+### 原版事实
+1. `prepareRequest()` 从最终 provider body 直接调用 `classifyBaiBaiBookRequest()`，并基于结果设置 tier。宿主传入的通用 `taskKind` 不会替代原版分类。
+2. 对无 `body.type` 的请求，Tag 识别支持：
+   - system/developer message 中的 `[COMPANION ILLUSTRATION METADATA MODE`；
+   - 全文 strict companion header + role prompt 或 readonly source/target 组合；
+   - 单条消息内同时具有 readonly story source、角色固定外貌库和目标正文的 execution bundle；
+   - 非正文 fallback 中的 role prompt，或同一条消息里的角色固定外貌库 + 目标正文。
+3. 原版在该识别之前会优先检查 vector/rerank 和非 Max Qwen 模型，后者被归为 passthrough。
+4. Tag guard 只将 hybrid-image 降级到 json_escape；Char guard 会关闭额外注入、引导、LRL，并把复杂输入模式降级。两者不能混成同一策略。
+5. Tag / Char 属于原版普通插件工具传输可用 tier；Workflow 不属于，且原版 Workflow 请求直接旁路。
+
+### yuedu 适配核对
+- Tag 识别现在镜像上述主要特征与顺序，且测试包含 companion header-only、role prompt、readonly bundle、Char、Workflow、普通文本及 prompt 字段讨论的负例。
+- 模型资格过滤防止在非 Max Qwen 或 vector/rerank 模型上提前加 `submit_story_output`。
+- yuedu 的 provider body 仍不添加 `type: normal`，让原版插件分类器按插件请求处理。
+- 运行时诊断映射已增加 `toolInputTransport`、`toolPlusArmorInjected`、`nativeThinkingModeApplied`、`inputModeDegradedFrom`、`transportBypassReason` 等操作字段，避免只看到“prepared”却无法判断输入与工具策略的实际结果。
+
+### 当前边界
+这次是分类与策略观测适配，不等于把 TwinTail UI 或所有插件策略设置面板移植进 yuedu。当前优先维持用户已验证的 Tag + Gemini + submit_story_output + yuedu 多分镜队列链路；不擅自把 Char / Workflow 纳入这条链路。
