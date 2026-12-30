@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
 import { loadShushanMemory, saveShushanMemory } from '../lib/db';
 import {
+  generateShushanPersona,
   normalizeShushanMemory,
   setShushanMemoLocked,
   undoShushanNpcMemoRevision,
+  upsertShushanNpcMemo,
+  type ShushanGender,
   type ShushanMemoryStore,
 } from '../lib/shushanAdapter';
 import type { Book } from '../types';
@@ -14,7 +17,12 @@ export function ShushanMemoryPanel({ books, activeBookId }: Props) {
   const [bookId, setBookId] = useState(activeBookId || books[0]?.id || '');
   const [store, setStore] = useState<ShushanMemoryStore>({ version: 1, records: [] });
   const [loading, setLoading] = useState(false);
-  const [message, setMessage] = useState('');\n  const [newName, setNewName] = useState('');\n  const [newGender, setNewGender] = useState<ShushanGender>('neutral');\n  const [newStature, setNewStature] = useState('');\n  const [newExperience, setNewExperience] = useState('');\n  const [newPersona, setNewPersona] = useState('');
+  const [message, setMessage] = useState('');
+  const [newName, setNewName] = useState('');
+  const [newGender, setNewGender] = useState<ShushanGender>('neutral');
+  const [newStature, setNewStature] = useState('');
+  const [newExperience, setNewExperience] = useState('');
+  const [newPersona, setNewPersona] = useState('');
 
   useEffect(() => {
     if (!books.some((book) => book.id === bookId)) setBookId(activeBookId || books[0]?.id || '');
@@ -79,7 +87,7 @@ export function ShushanMemoryPanel({ books, activeBookId }: Props) {
         </div>
       </div>
       {loading ? <p className="text-xs text-[var(--text-muted)]">正在读取档案…</p> : records.length === 0 ? (
-        <p className="text-xs text-[var(--text-muted)]">这本书还没有蜀山人物档案。档案捕获接口接通后，会在明确识别到人物资料时写入。</p>
+        <p className="text-xs text-[var(--text-muted)]">这本书还没有人物档案。可先手动建档；自动便笺捕获链路仍在适配中。</p>
       ) : (
         <div className="space-y-3">
           {records.map((record) => (
@@ -99,9 +107,8 @@ export function ShushanMemoryPanel({ books, activeBookId }: Props) {
               </div>
               {record.stature && <p className="text-xs text-[var(--text-secondary)]">体态：{record.stature}</p>}
               {record.experience && <p className="text-xs text-[var(--text-secondary)]">履历：{record.experience}</p>}
-              
-              {record.persona && <p className="text-xs text-[var(--text-secondary)]">阵营与性格：{record.persona}</p>}{(record.mind.note || record.mind.age || record.mind.grade) && <p className="text-xs text-[var(--text-secondary)]">心智：{[record.mind.note, record.mind.age ? '年龄 ' + record.mind.age : '', record.mind.grade ? '年级 ' + record.mind.grade : ''].filter(Boolean).join('；')}</p>}
-              
+              {record.persona && <p className="text-xs text-[var(--text-secondary)]">阵营与性格：{record.persona}</p>}
+              {(record.mind.note || record.mind.age || record.mind.grade) && <p className="text-xs text-[var(--text-secondary)]">心智：{[record.mind.note, record.mind.age ? '年龄 ' + record.mind.age : '', record.mind.grade ? '年级 ' + record.mind.grade : ''].filter(Boolean).join('；')}</p>}
               <p className="text-[10px] text-[var(--text-muted)]">修改记录：{record.revisions.length} 条{record.lastSeenChapterIndex >= 0 ? ' · 最近出现章节序号：' + (record.lastSeenChapterIndex + 1) : ''}</p>
             </article>
           ))}
