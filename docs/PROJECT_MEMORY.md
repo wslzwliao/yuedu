@@ -136,3 +136,11 @@
 - 画风预览图和预览任务 ID 必须按 `ImageScheme.id` 分别保存，不能使用全局单一图片/任务状态；否则每个画风卡片都会渲染最后一次生成的同一张图。
 - `QueueTask.previewSchemeId` 在 `enqueueFromSelection()` 的 `previewOnly` 任务中记录归属方案；队列完成后，`App.tsx` 按该 ID 写入对应预览图。TwinTail 分镜预览拆分成帧任务时也必须保留该归属 ID。
 - `ConfigView` 每张方案卡只读取 `schemePreviewImages[scheme.id]` 和 `schemePreviewTaskIds[scheme.id]`。重新生成某方案只清空该方案旧图，不影响其他方案。
+
+
+## 默认画风方案重整
+
+- 默认画风从原先偏向同类轻小说插画/横屏/草稿参数的近似方案，调整为七种明确区分的视觉方向：2D 日系赛璐璐、3D 动漫仿真、半写实动漫厚涂、梦幻水彩动漫、国风工笔水墨、90 年代复古动画、日系漫画彩页。
+- 每套方案有独立的正向风格描述和负向约束；默认仍使用现有 NovelAI 4.5 Full 模型与 Latent 接口绑定，风格差异主要由各自提示词实现。3D 风格是 stylized anime CGI 目标，不代表切换到真正的 3D 渲染引擎；实际表现受所选模型能力影响。
+- IndexedDB 已有用户升级时，通过 `builtInSchemesV2Seeded` 一次性迁移：删除旧内置方案 ID 并加入新七套；保留用户自建的其他画风方案。若当前选中的是旧内置方案，迁移后切换到新 2D 日系赛璐璐方案。
+- 迁移不改动用户已创建的自定义画风，不修改接口密钥、模型端点或角色数据。
