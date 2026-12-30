@@ -5822,6 +5822,15 @@
 
     // v4.6.6（吸收 v4.7.11 T3）：固定会话盐——缓存优先开启时按当前会话算出固定哈希，提升多号池反代前缀缓存命中
     function readHostChatSessionKey() {
+        // yuedu adapter: use the host-provided book identity; ordinary userscript behavior is unchanged.
+        const embedded = embeddedHost();
+        if (embedded) {
+            try {
+                const ctx = embedded.getContext?.();
+                const id = ctx?.chatId || ctx?.chat_metadata?.main_chat;
+                if (id && String(id).trim()) return String(id).trim();
+            } catch (_) {}
+        }
         for (const host of hostWindows()) {
             try {
                 const ctx = host?.SillyTavern?.getContext?.();
