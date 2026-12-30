@@ -1230,13 +1230,13 @@ CI 证据：
 
 ## 34. TwinTail 原版插件总开关与功能选择（2026-12-30）
 
-- 设置页新增 TwinTail 原版插件总开关，直接调用原版公开的 `setExternalPluginEnabled(enabled)`，读取 `getSettings().externalPluginEnabled`。默认值按原版 factory default `true` 显示。
-- 总开关关闭时：
+- 设置页新增 TwinTail 原版核心总开关，直接调用原版公开的 `setPluginEnabled(enabled)`，读取 `getSettings().pluginEnabled`。默认值按原版 factory default `true` 显示。另设独立的「对正文外插件生效」开关，调用 `setExternalPluginEnabled(enabled)`，对应 `externalPluginEnabled`，默认同样为 `true`。
+- 原版核心总开关 `pluginEnabled` 或外部插件开关 `externalPluginEnabled` 任一关闭时，yuedu 的 TwinTail 请求适配均旁路；其中：
   - yuedu reader hook 不再添加柏宝绘 Tag 专用兼容提示；
   - 不再注入 yuedu 的 `submit_story_output` carrier tool；
   - `prepareTwinTailClientBody` 返回正常 provider request body，并记录 `external-plugin-disabled`，不调用原版 `prepareRequest()`；
   - 柏宝绘分镜专用识别/提示与队列分镜处理不启用。
-- 总开关重新打开时只恢复原版请求处理资格；不会重置其他原版策略值。
+- 对应开关重新打开时只恢复原版请求处理资格；不会重置其他原版策略值。两个开关分别保留原版语义：`pluginEnabled` 是 TwinTail 核心总开关，`externalPluginEnabled` 是外部插件处理开关。
 - 设置页新增原版功能/策略入口，直接通过 TwinTail 原生 setter 修改并通过 `getSettings()` 回读：
   - 插件策略模式、请求路由、破甲、输入编码；
   - 小语种转义及目标语言/强度/范围；
@@ -1249,5 +1249,7 @@ CI 证据：
 - yuedu 自有 `submit_story_output` 分镜工具开关与原版 `pluginToolTransport` 分开显示，避免混淆两套传输机制。
 - 新增自动化 fixture：关闭总开关时，reader hook 不注入兼容提示、请求适配器不调用原版 `prepareRequest()`，但仍构建正常 provider body，并产生 bypass 诊断。
 - 代码提交：`6731ba9c`、`9bf6cbc2`、`223e05e7`、`bb1d24e8`、`d215c3c8`、`472df501`、`831a7fdb`、`d0ea0d3d`（中间提交按功能分层）。
-- 验证状态：GitHub Actions run `52695942272` 在记录时仍为 in_progress；尚不能宣称本轮 TypeScript、fixture 与 production build 全部通过。尚未完成真实浏览器 UI 切换/持久化实测。
+- 验证状态：早期 run `52695942272` 因 adapter import 漏加失败，随后修复；run `52696130834` 的 TypeScript、核心/审计/安全/reader/provider/TwinTail fixtures 与 production build 均成功。新增双总开关 fixture 后还需由最新提交触发并确认一轮 CI。尚未完成真实浏览器 UI 切换/持久化实测。
 - 协议边界：此面板覆盖当前审计出的 external plugin 策略设置，不代表 TwinTail 所有 SillyTavern 专属 UI、白名单管理界面、TRANS-AM/Hulu 专项模式、fetch 拦截或所有原版宿主功能已移植。
+
+- 补充语义核对：TwinTail 原版另有 `pluginEnabled`（核心总开关），与 `externalPluginEnabled`（外部插件策略总开关）不是同一项。yuedu 现已把两者分别呈现；请求适配器要求两者均未关闭才会执行原版增强。
