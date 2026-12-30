@@ -744,7 +744,7 @@ export function ReaderView({
   }, [book?.id, chapter?.id]);
 
   const persistChapterIllustrationMemory = useCallback(async (target: Chapter, payloads: AutoEnqueuePayload[]) => {
-    if (!readerSettings.chapterMemoryEnabled || !payloads.length) return;
+    if (!readerSettings.chapterMemoryEnabled || !readerSettings.autoGenChapter || !payloads.length) return;
     try {
       const previous = chapterMemories.find((item) => item.chapterId === target.id);
       const memory = buildChapterMemoryFromIllustrationSelections(
@@ -765,7 +765,7 @@ export function ReaderView({
     } catch {
       showAutoToast('章节生图记忆保存失败，但不会影响图片生成', true);
     }
-  }, [readerSettings.chapterMemoryEnabled, chapterMemories, characters, showAutoToast]);
+  }, [readerSettings.chapterMemoryEnabled, readerSettings.autoGenChapter, chapterMemories, characters, showAutoToast]);
 
   const handleSaveMemorySummary = useCallback(async (memory: ChapterMemory) => {
     const target = chapters.find((item) => item.id === memory.chapterId);
@@ -3642,11 +3642,11 @@ export function ReaderView({
                     className="w-full h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-sm"
                   >
                     <option value="visual">视觉词库评分（原有模式）</option>
-                    <option value="ai">AI 章节记忆选段</option>
-                    <option value="hybrid">混合模式（词库预筛 + AI 排序）</option>
+                    <option value="ai">章节记忆优先选段</option>
+                    <option value="hybrid">混合模式（词库预筛 + 章节记忆排序）</option>
                   </select>
                   <p className="text-[11px] text-[var(--text-muted)]">
-                    AI 与混合模式使用已生成的章节视觉记忆；记忆缺失或不可用时自动回退视觉词库，不额外中断生图。
+                    记忆与混合模式使用每章生图时整理的视觉记忆；尚无记忆时自动回退视觉词库，不额外调用 AI。
                   </p>
                 </div>
 
