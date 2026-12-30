@@ -588,7 +588,7 @@ class ImageQueueManager {
                 twinTailPreparedBody: twinTailPrepared?.body,
                 twinTailRequestId: twinTailPrepared.requestId,
                 twinTailToolTransportEnabled: twinTailStoryboardEnabled && cloudConfig.twinTailToolTransportEnabled === true,
-                twinTailStoryboardRequest: isTwinTailBaiBaiImageRequest(msgs),
+                twinTailStoryboardRequest: isTwinTailBaiBaiImageRequest(msgs, cloudConfig.model),
               }),
             });
             const data = (await res.json()) as { content?: string; error?: string };
