@@ -398,6 +398,29 @@ export function generateAutoChapterPayloadsWithMemory(params: {
   return ranked.slice(0, targetCount).map((item) => item.payload).sort((a, b) => a.paragraphIndex - b.paragraphIndex);
 }
 
+/**
+ * Enforce minimum paragraph distance across selected payloads and existing
+ * illustrated / queued paragraphs. A value of 0 preserves legacy behavior.
+ */
+export function filterAutoPayloadsByMinGap<T extends { paragraphIndex: number }>(
+  payloads: T[], excludedIndices: Set<number>, minGap = 0
+): T[] {
+  const gap = Math.max(0, Math.min(10000, Math.round(minGap || 0)));
+  if (gap <= 0) return [...payloads].sort((a, b) => a.paragraphIndex - b.paragraphIndex);
+  const occupied = new Set(excludedIndices);
+  const result: T[] = [];
+  for (const payload of [...payloads].sort((a, b) => a.paragraphIndex - b.paragraphIndex)) {
+    let tooClose = false;
+    for (let index = Math.max(0, payload.paragraphIndex - gap + 1); index < payload.paragraphIndex + gap; index += 1) {
+      if (occupied.has(index)) { tooClose = true; break; }
+    }
+    if (tooClose) continue;
+    result.push(payload);
+    occupied.add(payload.paragraphIndex);
+  }
+  return result;
+}
+
 export function generateAutoParagraphPayloadWithMemory(params: {
   mode: 'visual' | 'ai' | 'hybrid';
   memory?: ChapterMemory;
