@@ -217,6 +217,7 @@ const SECTION_TABS: Array<{ id: ConfigSection; label: string }> = [
   { id: 'visual-lexicon', label: '视觉词库' },
   { id: 'translation', label: '翻译设置' },
   { id: 'twintail', label: '双马尾接入' },
+  { id: 'shushan', label: '蜀山档案' },
   { id: 'system', label: '系统更新' },
 ];
 
@@ -2918,6 +2919,41 @@ export function ConfigView(props: ConfigViewProps) {
               <li>生图由 yuedu 配置的图像端点执行；不会自动读取或运行酒馆中的 ComfyUI 工作流。</li>
               <li>每帧的 char_captions 与 center 坐标需要 NovelAI 兼容端点和 NAI 4/4.5/5 模型；不支持的端点会明确报错，不会静默丢弃角色槽位。Latent 服务请使用其 NovelAI 兼容格式。</li>
             </ul>
+          </section>
+        </div>
+      )}
+
+      {section === 'shushan' && (
+        <div className="space-y-6 pt-6">
+          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3">
+            <h2 className="text-base font-semibold">蜀山人物档案适配</h2>
+            <p className="text-sm text-[var(--text-secondary)] leading-6">
+              这是独立于角色卡与 TwinTail 的连续性档案层。人物性格、履历、关系、状态、阵营和档案便笺单独保存，不会覆盖现有角色卡或原有角色记忆。功能默认关闭，启用后再逐项选择行为。
+            </p>
+            <label className="flex items-start gap-3 py-2">
+              <input type="checkbox" checked={readerSettings.shushanEnabled === true} onChange={(event) => onSetReaderSettings({ shushanEnabled: event.target.checked })} className="mt-1 accent-[var(--accent)]" />
+              <span><span className="block text-sm font-medium">启用蜀山档案适配</span><span className="block text-xs text-[var(--text-muted)] mt-1">总开关。关闭时不参与提示词请求，也不改变现有记忆逻辑。</span></span>
+            </label>
+          </section>
+          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
+            <h3 className="text-sm font-semibold">档案行为</h3>
+            {([
+              ['shushanCaptureEnabled', '捕获人物档案便笺', '允许后续适配从模型结构化输出中提取 NPC 的性格、履历、关系、状态等变化。'],
+              ['shushanRecallEnabled', '回注相关人物记忆', '生成提示词时按当前章节相关度检索档案；只作为连续性参考，不强制人物入场。'],
+              ['shushanPersonaEnabled', '启用随机人格 / DND 阵营', '为新人物生成可编辑的人格与阵营种子，不覆盖正文已经明确的设定。'],
+              ['shushanAutoCreateNpc', '允许自动建立配角档案', '只在捕获到明确的人物身份时建档；同名或别名匹配存在歧义时不自动合并。'],
+            ] as const).map(([key, label, description]) => (
+              <label key={key} className="flex items-start gap-3">
+                <input type="checkbox" checked={readerSettings[key] === true} disabled={readerSettings.shushanEnabled !== true} onChange={(event) => onSetReaderSettings({ [key]: event.target.checked })} className="mt-1 accent-[var(--accent)] disabled:opacity-40" />
+                <span><span className="block text-sm font-medium">{label}</span><span className="block text-xs text-[var(--text-muted)] mt-1">{description}</span></span>
+              </label>
+            ))}
+          </section>
+          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-2">
+            <h3 className="text-sm font-semibold">当前接入状态</h3>
+            <p className="text-xs text-[var(--text-secondary)] leading-6">
+              已建立独立档案数据结构、IndexedDB 持久化入口、人物档案新增/更新、章节相关度检索、锁定、版本回滚和人格种子生成接口。模型输出捕获、阅读请求回注、档案管理界面与原版蜀山协议的逐项对照仍待接通；这些选项目前只保存配置，不会假装已经生效。
+            </p>
           </section>
         </div>
       )}
