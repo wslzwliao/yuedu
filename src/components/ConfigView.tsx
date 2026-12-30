@@ -1264,7 +1264,7 @@ export function ConfigView(props: ConfigViewProps) {
                     concurrency: 1,
                     enabled: true,
                     rotationEnabled: true,
-                    priority: 100,
+                    priority: Math.max(0, ...endpoints.map((item, index) => item.priority ?? (index + 1) * 10)) + 10,
                   };
                   onSetEndpoints([...endpoints, created]);
                 }}
