@@ -49,6 +49,7 @@ import {
   updateBook,
 } from './lib/db';
 import { imageQueue } from './lib/queueManager';
+import { resolveSchemeEndpoint } from './lib/schemeEndpoint';
 import { applyTwinTailCharacterChanges, buildTwinTailCharacterChangeReview, undoTwinTailCharacterChanges, type TwinTailCharacterChangeSelection, type TwinTailCharacterChangeUndoToken } from './lib/twinTailCharacterChanges';
 import { loadRunHistory, saveRunHistory } from './lib/runHistory';
 import type {
@@ -454,11 +455,15 @@ export default function App() {
   };
 
   const handlePreviewScheme = (scheme: ImageScheme, previewText: string) => {
-    const endpoint =
-      endpoints.find((item) => item.id === scheme.endpointId && item.enabled) ||
-      endpoints.find((item) => item.id === activeEndpointId && item.enabled) ||
-      endpoints.find((item) => item.enabled);
-    if (!endpoint) { showNotice('没有可用的生图接入点，请先启用一个接入点'); return; }
+    const endpoint = resolveSchemeEndpoint(scheme, endpoints, activeEndpointId);
+    if (!endpoint) {
+      showNotice(
+        scheme.endpointId
+          ? `画风方案“${scheme.name}”绑定的生图接口不可用，请启用该接口或重新绑定`
+          : '没有可用的生图接入点，请先启用一个接入点'
+      );
+      return;
+    }
     const now = Date.now();
     const book: Book = activeBook || {
       id: 'scheme-preview-book', title: '画风方案预览', author: '', format: 'txt',
