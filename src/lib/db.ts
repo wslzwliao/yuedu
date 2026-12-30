@@ -23,6 +23,7 @@ import type {
   PromptPreset,
   ReaderSettings,
   ReplaceRule,
+  ChapterMemory,
 } from '../types';
 
 interface InkReaderDB extends DBSchema {
@@ -45,6 +46,11 @@ interface InkReaderDB extends DBSchema {
     value: Illustration;
     indexes: { 'by-book': string; 'by-chapter': string };
   };
+  chapterMemories: {
+    key: string;
+    value: ChapterMemory;
+    indexes: { 'by-book': string; 'by-chapter': string };
+  };
   kv: {
     key: string;
     value: unknown;
@@ -55,7 +61,7 @@ let dbPromise: Promise<IDBPDatabase<InkReaderDB>> | null = null;
 
 function getDb() {
   if (!dbPromise) {
-    dbPromise = openDB<InkReaderDB>('inkframe-reader-v1', 2, {
+    dbPromise = openDB<InkReaderDB>('inkframe-reader-v1', 3, {
       upgrade(db) {
         if (!db.objectStoreNames.contains('books')) {
           db.createObjectStore('books', { keyPath: 'id' });
@@ -72,6 +78,11 @@ function getDb() {
           const illStore = db.createObjectStore('illustrations', { keyPath: 'id' });
           illStore.createIndex('by-book', 'bookId');
           illStore.createIndex('by-chapter', 'chapterId');
+        }
+        if (!db.objectStoreNames.contains('chapterMemories')) {
+          const memoryStore = db.createObjectStore('chapterMemories', { keyPath: 'id' });
+          memoryStore.createIndex('by-book', 'bookId');
+          memoryStore.createIndex('by-chapter', 'chapterId', { unique: true });
         }
         if (!db.objectStoreNames.contains('kv')) {
           db.createObjectStore('kv');
@@ -502,7 +513,7 @@ export async function getBookAssets(bookId: string): Promise<BookAsset[]> {
 
 export async function deleteBookAndData(bookId: string): Promise<void> {
   const db = await getDb();
-  const tx = db.transaction(['books', 'chapters', 'bookAssets', 'illustrations', 'kv'], 'readwrite');
+  const tx = db.transaction(['books', 'chapters', 'bookAssets', 'illustrations', 'chapterMemories', 'kv'], 'readwrite');
   await tx.objectStore('books').delete(bookId);
   const chKeys = await tx.objectStore('chapters').index('by-book').getAllKeys(bookId);
   for (const k of chKeys) {
@@ -513,8 +524,31 @@ export async function deleteBookAndData(bookId: string): Promise<void> {
   for (const k of assetKeys) await tx.objectStore('bookAssets').delete(k);
   const illKeys = await tx.objectStore('illustrations').index('by-book').getAllKeys(bookId);
   for (const k of illKeys) await tx.objectStore('illustrations').delete(k);
+  const memoryKeys = await tx.objectStore('chapterMemories').index('by-book').getAllKeys(bookId);
+  for (const k of memoryKeys) await tx.objectStore('chapterMemories').delete(k);
   await tx.done;
   await deleteCharacterMemoriesForBook(bookId);
+}
+
+export async function getChapterMemoriesByBook(bookId: string): Promise<ChapterMemory[]> {
+  const db = await getDb();
+  return db.getAllFromIndex('chapterMemories', 'by-book', bookId);
+}
+
+export async function getChapterMemory(chapterId: string): Promise<ChapterMemory | undefined> {
+  const db = await getDb();
+  return db.getFromIndex('chapterMemories', 'by-chapter', chapterId);
+}
+
+export async function saveChapterMemory(memory: ChapterMemory): Promise<void> {
+  const db = await getDb();
+  await db.put('chapterMemories', memory);
+}
+
+export async function deleteChapterMemory(chapterId: string): Promise<void> {
+  const db = await getDb();
+  const existing = await db.getFromIndex('chapterMemories', 'by-chapter', chapterId);
+  if (existing) await db.delete('chapterMemories', existing.id);
 }
 
 const chapterIllustrationKey = (bookId: string, chapterId: string) =>
