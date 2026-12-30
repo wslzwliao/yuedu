@@ -340,7 +340,7 @@ try {
   assert.equal(responsesBridgeBody?.messages, undefined, 'temporary TwinTail messages are removed from the outgoing Responses body');
   const bridgedResponsesInput = responsesBridgeBody?.input as Array<Record<string, unknown>>;
   assert.ok(Array.isArray(bridgedResponsesInput), 'transformed messages are serialized back to Responses input');
-  assert.equal((bridgedResponsesInput.at(-1)?.content as Array<Record<string, unknown>>)?.[0]?.text, '【目标正文】夜幕降临。 [TwinTail transformed]', 'TwinTail message edits survive the Responses round trip');
+  assert.equal(bridgedResponsesInput.at(-1)?.content, '【目标正文】夜幕降临。 [TwinTail transformed]', 'TwinTail message edits survive the Responses round trip');
   const bridgedResponsesTools = responsesBridgeBody?.tools as Array<Record<string, unknown>>;
   assert.ok(bridgedResponsesTools.some((tool) => tool.name === 'submit_story_output'), 'Responses storyboard carrier survives the native protocol bridge');
 
