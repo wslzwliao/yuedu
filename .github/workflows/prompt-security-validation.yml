@@ -41,6 +41,9 @@ jobs:
 
       - name: Reader adapter tests
         run: npm run test:reader-adapter
+
+      - name: Provider response and multi-tool round-trip tests
+        run: npm run test:request-pipeline
       - name: TwinTail client request and BaiBai tier fixtures
         run: npm run test:twintail-client-request
 
