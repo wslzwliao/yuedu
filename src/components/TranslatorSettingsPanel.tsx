@@ -4,7 +4,8 @@ import { loadKV, saveKV } from '../lib/db';
 import { DEFAULT_TRANSLATOR_SETTINGS, TRANSLATOR_SETTINGS_KV_KEY, type TranslatorBackend, type TranslatorSettings } from '../lib/translator';
 
 const BACKENDS: Array<{ value: TranslatorBackend; label: string }> = [
-  { value: 'free-web', label: '免模型在线翻译（默认，失败回退离线词典）' },
+  { value: 'auto', label: '自动切换（免费在线优先，失败尝试已配置服务与 AI）' },
+  { value: 'free-web', label: '免费在线翻译（MyMemory / Google，失败自动切换）' },
   { value: 'offline-dict', label: '纯离线词典翻译（零联网、零模型）' },
   { value: 'libretranslate', label: '独立翻译服务（LibreTranslate / Argos 兼容）' },
   { value: 'cloud', label: '云端 AI 翻译（复用主配置云端接口）' },
@@ -57,7 +58,7 @@ export function TranslatorSettingsPanel() {
           <div>
             <h2 className="text-base font-semibold">自动翻译与提示词翻译</h2>
             <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">
-              仅在需要将中文原文填入英文绘图提示词时执行翻译；不会改写已经手动编辑过的提示词。
+              支持中译英、英译中。自动模式会在引擎失败时继续尝试下一项；离线词典只作为有限兜底，不保证完整语义。
             </p>
           </div>
         </div>
@@ -75,17 +76,17 @@ export function TranslatorSettingsPanel() {
             {BACKENDS.map((backend) => <option key={backend.value} value={backend.value}>{backend.label}</option>)}
           </select>
         </label>
-        {settings.backend === 'libretranslate' && (
+        {(settings.backend === 'libretranslate' || settings.backend === 'auto' || settings.backend === 'free-web' || settings.backend === 'cloud') && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="block space-y-1">
-              <span className="text-xs text-[var(--text-secondary)]">翻译服务地址（POST /translate）</span>
+              <span className="text-xs text-[var(--text-secondary)]">LibreTranslate 后备地址（可选，POST /translate）</span>
               <input value={settings.libreTranslateUrl}
                 onChange={(event) => update({ libreTranslateUrl: event.target.value })}
                 placeholder="http://127.0.0.1:5000/translate"
                 className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular" />
             </label>
             <label className="block space-y-1">
-              <span className="text-xs text-[var(--text-secondary)]">API Key（可选）</span>
+              <span className="text-xs text-[var(--text-secondary)]">后备服务 API Key（可选）</span>
               <input type="password" value={settings.libreTranslateApiKey}
                 onChange={(event) => update({ libreTranslateApiKey: event.target.value })}
                 placeholder="无密码可留空" autoComplete="off"
