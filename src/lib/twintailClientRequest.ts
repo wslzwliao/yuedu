@@ -225,7 +225,7 @@ export function prepareTwinTailClientBody(
               body.messages.unshift({
                 role: 'system',
                 name: anthropicSystemBridgeName,
-                content: '[COMPANION ILLUSTRATION METADATA MODE v1]' + (system ? '\\n\\n' + system : ''),
+                content: '[COMPANION ILLUSTRATION METADATA MODE v1]' + (system ? '\n\n' + system : ''),
               });
               return body;
             })()
@@ -298,7 +298,7 @@ export function prepareTwinTailClientBody(
             const bridgeContent = contentText(bridge.content);
             const marker = '[COMPANION ILLUSTRATION METADATA MODE v1]';
             body.system = bridgeContent.startsWith(marker)
-              ? bridgeContent.slice(marker.length).replace(/^\\s*\\n\\s*\\n/, '')
+              ? bridgeContent.slice(marker.length).replace(/^\s*\n\s*\n/, '')
               : bridgeContent;
           }
         }
