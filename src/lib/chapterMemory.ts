@@ -1,4 +1,4 @@
-import type { Chapter, ChapterMemory } from '../types';
+import type { Chapter, ChapterMemory, CharacterCard } from '../types';
 
 const MAX_SUMMARY = 2400;
 const MAX_ITEMS = 40;
@@ -65,6 +65,79 @@ export function createEmptyChapterMemory(chapter: Chapter): ChapterMemory {
     chapterIndex: chapter.index, chapterTitle: chapter.title, version: 1,
     status: 'empty', summary: '', keyEvents: [], characters: [], scenes: [],
     visualMoments: [], illustrationHistory: [], updatedAt: Date.now(),
+  };
+}
+
+/** Stable content fingerprint used to mark illustration-derived chapter memory as stale. */
+export function hashChapterContent(chapter: Chapter): string {
+  const source = chapter.title + '\n' + chapter.paragraphs.join('\n');
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < source.length; index += 1) {
+    hash ^= source.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+/**
+ * Build chapter memory from the paragraphs selected for a chapter illustration run.
+ * This is deliberately local-only: it never starts a separate AI request.
+ */
+export function buildChapterMemoryFromIllustrationSelections(
+  chapter: Chapter,
+  selections: Array<{ paragraphIndex: number; rawSelection: string; characterIds: string[] }>,
+  characters: CharacterCard[],
+  previous?: ChapterMemory
+): ChapterMemory {
+  const selected = selections
+    .filter((item) => Number.isInteger(item.paragraphIndex) && item.paragraphIndex >= 0 && item.paragraphIndex < chapter.paragraphs.length)
+    .filter((item) => cleanText(item.rawSelection, 400))
+    .filter((item, index, all) => all.findIndex((candidate) => candidate.paragraphIndex === item.paragraphIndex) === index)
+    .slice(0, MAX_ITEMS);
+  const moments = selected.map((item) => ({
+    paragraphIndex: item.paragraphIndex,
+    summary: cleanText(item.rawSelection, 400),
+    reason: '本章生图选段',
+  }));
+  const names = new Map(characters.map((item) => [item.id, item.name]));
+  const selectedCharacterIds = [...new Set(selected.flatMap((item) => item.characterIds))];
+  const selectedCharacters = selectedCharacterIds.flatMap((id) => {
+    const name = names.get(id);
+    return name ? [{ name }] : [];
+  });
+  const visualMoments = [
+    ...(previous?.visualMoments || []).filter((item) => !moments.some((next) => next.paragraphIndex === item.paragraphIndex)),
+    ...moments,
+  ].slice(-MAX_ITEMS);
+  const keyEvents = [...new Set([
+    ...(previous?.keyEvents || []),
+    ...moments.map((item) => item.summary),
+  ])].slice(-MAX_ITEMS);
+  const mergedCharacters = new Map((previous?.characters || []).map((item) => [item.name, item]));
+  selectedCharacters.forEach((item) => {
+    if (!mergedCharacters.has(item.name)) mergedCharacters.set(item.name, item);
+  });
+  const summary = previous?.summary?.trim()
+    ? previous.summary
+    : '本章生图记忆：' + moments.map((item) => item.summary).join('；').slice(0, MAX_SUMMARY - 8);
+  const now = Date.now();
+  return {
+    ...(previous || createEmptyChapterMemory(chapter)),
+    id: chapter.id,
+    bookId: chapter.bookId,
+    chapterId: chapter.id,
+    chapterIndex: chapter.index,
+    chapterTitle: chapter.title,
+    version: 1,
+    status: 'ready',
+    summary,
+    keyEvents,
+    characters: [...mergedCharacters.values()].slice(0, MAX_ITEMS),
+    visualMoments,
+    illustrationHistory: previous?.illustrationHistory || [],
+    sourceContentHash: hashChapterContent(chapter),
+    generatedAt: now,
+    updatedAt: now,
   };
 }
 
