@@ -76,6 +76,26 @@ export interface Chapter {
   blocks?: ChapterBlock[];
 }
 
+/** Compact, per-chapter narrative memory. Novel text remains in the chapters store. */
+export interface ChapterMemory {
+  id: string;
+  bookId: string;
+  chapterId: string;
+  chapterIndex: number;
+  chapterTitle: string;
+  version: 1;
+  status: 'ready' | 'stale' | 'empty';
+  summary: string;
+  keyEvents: string[];
+  characters: Array<{ name: string; aliases?: string[]; state?: string; relationship?: string }>;
+  scenes: Array<{ location: string; description?: string; mood?: string }>;
+  visualMoments: Array<{ paragraphIndex: number; summary: string; reason?: string; sceneKey?: string }>;
+  illustrationHistory: Array<{ illustrationId: string; paragraphIndex: number; summary: string; sceneKey?: string; createdAt: number }>;
+  sourceContentHash?: string;
+  generatedAt?: number;
+  updatedAt: number;
+}
+
 export interface CharCaptionItem {
   caption: string;
   negative?: string;
@@ -272,6 +292,12 @@ export interface ReaderSettings {
   autoGenPageLead: number;
   autoGenCustomFocus: string;
   autoGenUseAiPrompt?: boolean;
+  /** Automatic scene selection strategy; visual preserves the legacy lexicon selector. */
+  autoGenSelectionMode?: 'visual' | 'ai' | 'hybrid';
+  /** Whether compact per-chapter narrative memories may be read/updated. */
+  chapterMemoryEnabled?: boolean;
+  /** Long chapters are only scanned up to this many source characters in automatic mode. */
+  autoGenMaxSearchChars?: number;
   bgImageDataUrl?: string;
   bgImageOpacity?: number;
   bgImageTextTone?: 'auto' | 'dark' | 'light';
