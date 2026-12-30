@@ -1,5 +1,5 @@
 export type AppTab = 'shelf' | 'gallery' | 'logs' | 'config';
-export type ConfigSection = 'endpoints' | 'presets' | 'schemes' | 'characters' | 'visual-lexicon' | 'translation' | 'twintail' | 'system';
+export type ConfigSection = 'endpoints' | 'presets' | 'schemes' | 'characters' | 'visual-lexicon' | 'translation' | 'twintail' | 'shushan' | 'system';
 export type ReaderTheme =
   | 'paper'
   | 'parchment'
@@ -294,6 +294,12 @@ export interface ReaderSettings {
   bgImageTextTone?: 'auto' | 'dark' | 'light';
   manualGenPreference?: string;
   imageRoutingMode?: ImageRoutingMode;
+  /** Shushan NPC archive adapter; disabled by default to preserve legacy behavior. */
+  shushanEnabled?: boolean;
+  shushanCaptureEnabled?: boolean;
+  shushanRecallEnabled?: boolean;
+  shushanPersonaEnabled?: boolean;
+  shushanAutoCreateNpc?: boolean;
 }
 
 export interface QueueTask {
