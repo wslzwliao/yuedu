@@ -101,7 +101,8 @@ class ImageQueueManager {
   private characterUpdatesHandler: (
     bookId: string,
     drafts: ExtractedCharacterDraft[],
-    lockedCharacterIds?: string[]
+    lockedCharacterIds?: string[],
+    requestId?: string
   ) => string[] = () => [];
   private visualTextChangesHandler: (
     bookId: string,
@@ -126,7 +127,7 @@ class ImageQueueManager {
   }
 
   setCharacterUpdatesHandler(
-    handler: (bookId: string, drafts: ExtractedCharacterDraft[], lockedCharacterIds?: string[]) => string[]
+    handler: (bookId: string, drafts: ExtractedCharacterDraft[], lockedCharacterIds?: string[], requestId?: string) => string[]
   ) {
     this.characterUpdatesHandler = handler;
   }
@@ -633,6 +634,13 @@ class ImageQueueManager {
       const visualTextDrafts = input.previewOnly || twinTailStoryboardEnabled
         ? []
         : parseVisualTextChangesFromRaw(rawOutput, scopedCharacters, book.id);
+      console.info('[yuedu:character-sync]', {
+        stage: 'visual-text-review',
+        requestId: task.id,
+        bookId: book.id,
+        candidateCount: visualTextDrafts.length,
+        result: visualTextDrafts.length > 0 ? 'queued-for-review' : 'none',
+      });
       if (visualTextDrafts.length > 0) {
         this.visualTextChangesHandler(book.id, visualTextDrafts);
       }
@@ -666,7 +674,7 @@ class ImageQueueManager {
       let syncedCharIds: string[] = [];
       if (charDrafts.length > 0) {
         try {
-          syncedCharIds = this.characterUpdatesHandler(book.id, charDrafts, lockedCharacterIds);
+          syncedCharIds = this.characterUpdatesHandler(book.id, charDrafts, lockedCharacterIds, task.id);
           console.info('[yuedu:character-sync]', {
             stage: 'merge-result',
             requestId: task.id,
