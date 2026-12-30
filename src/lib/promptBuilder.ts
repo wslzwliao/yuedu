@@ -141,7 +141,7 @@ function formatCharacterLine(c: CharacterCard): string {
   return note ? `- ${c.name}（${note}）：${c.appearanceTags}` : `- ${c.name}：${c.appearanceTags}`;
 }
 
-export function matchCharactersInText(
+export export function matchCharactersInText(
   text: string,
   characters: CharacterCard[],
   bookId: string
