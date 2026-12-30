@@ -57,6 +57,21 @@ interface InkReaderDB extends DBSchema {
 }
 
 let dbPromise: Promise<IDBPDatabase<InkReaderDB>> | null = null;
+let idbOpenDiagnostics = '尚未收到数据库打开事件';
+
+async function inspectReaderDatabase(): Promise<string> {
+  try {
+    if (typeof indexedDB.databases !== 'function') {
+      return '目标数据库清单：当前浏览器不支持 indexedDB.databases()';
+    }
+    const databases = await indexedDB.databases();
+    const target = databases.find((item) => item.name === 'inkframe-reader-v1');
+    if (!target) return '目标数据库清单：未发现 inkframe-reader-v1';
+    return '目标数据库清单：已存在 inkframe-reader-v1，版本 ' + String(target.version ?? '未知');
+  } catch (error) {
+    return '目标数据库清单：读取失败（' + (error instanceof Error ? error.message : String(error)) + '）';
+  }
+}
 
 function reportHydrationStage(stage: string): void {
   if (typeof window !== 'undefined') {
@@ -108,6 +123,7 @@ function getDb() {
   if (!dbPromise) {
     dbPromise = openDB<InkReaderDB>('inkframe-reader-v1', 3, {
       blocked() {
+        idbOpenDiagnostics = '收到 blocked：数据库升级请求被其他连接阻塞';
         // Another tab may still hold an older connection and prevent an upgrade.
         if (typeof window !== 'undefined') {
           window.dispatchEvent(new Event('yuedu:idb-blocked'));
@@ -115,11 +131,13 @@ function getDb() {
         console.warn('[yuedu] IndexedDB upgrade is blocked by another open page.');
       },
       blocking() {
+        idbOpenDiagnostics = '收到 blocking：当前连接被要求关闭以允许其他页面升级';
         // Close this tab's connection when another tab needs to upgrade the schema.
         void dbPromise?.then((db) => db.close()).catch(() => undefined);
         dbPromise = null;
       },
-      upgrade(db) {
+      upgrade(db, oldVersion, newVersion) {
+        idbOpenDiagnostics = '收到 upgrade：oldVersion=' + oldVersion + '，newVersion=' + String(newVersion ?? 'null');
         if (!db.objectStoreNames.contains('books')) {
           db.createObjectStore('books', { keyPath: 'id' });
         }
@@ -250,7 +268,7 @@ export async function hydrateDatabase(): Promise<HydratedState> {
       opening,
       new Promise<never>((_, reject) => {
         openTimeout = window.setTimeout(() => {
-          void probeIndexedDbRuntime().then((probeResult) => {
+          void Promise.all([probeIndexedDbRuntime(), inspectReaderDatabase()]).then(([probeResult, databaseResult]) => {
             const browser = typeof navigator !== 'undefined' ? navigator.userAgent : 'unknown';
             const origin = typeof location !== 'undefined' ? location.origin : 'unknown';
             const secure = typeof window !== 'undefined' ? String(window.isSecureContext) : 'unknown';
@@ -258,6 +276,8 @@ export async function hydrateDatabase(): Promise<HydratedState> {
               [
                 '打开本地数据库超过 15 秒仍未完成（IndexedDB open pending）。',
                 probeResult,
+                databaseResult,
+                '目标数据库打开事件：' + idbOpenDiagnostics,
                 '当前连接：' + origin,
                 '安全上下文：' + secure,
                 '浏览器信息：' + browser,
