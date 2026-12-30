@@ -1161,3 +1161,5 @@ CI 证据：
 - 已把该测试加入 `.github/workflows/prompt-security-validation.yml`，确保后续 CI 会实际执行；此前的 CI run 52690863384 在该 workflow 步骤加入前已完成，因此不能算作这组新 fixture 的通过结果。
 - 当前实现提交：`72516d045e147316119c2ba01d926522834ffd9f`、`1e88235d71cc3d7136eaac5a661ad4c9fabf423e`、`3c8746c1dad328a3ad99d502b563ff7db7762167`、`31f57bc612332a21244e7f8843cb088151a1e90b`、`6ac3bc51335a3eed6b4ea766b68ec919f500a5c5`、`209c871ac5756fb375647e401629e005f5583358`；CI fixture 步骤加入提交 `9cf798743eb36f1aedc6ff589a69a20f3a37ee25`。
 - 真实 Gemini / Responses / Anthropic 服务商端点联调仍未完成；这些是协议适配与回归 fixture，不等同于真实服务端验证。
+
+- 补充修复：Anthropic 多个连续 tool/function 结果会合并到同一条 user message 的多个 `tool_result` blocks，避免生成连续分离的 user tool-result 消息；对应 fixture 断言多个 `tool_use_id` 都保留。该项在 run 52691027998 完成后追加，需由后续 CI 再验证。
