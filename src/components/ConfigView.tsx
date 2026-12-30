@@ -59,6 +59,7 @@ import { prepareReaderPromptMessages } from '../lib/auditFilterReaderAdapter';
 import { translatePromptText } from '../lib/translator';
 import { fetchAiWithRotation } from '../lib/aiEndpointRouter';
 import type {
+  AiFallbackEndpoint,
   AiProtocol,
   AspectPreset,
   AuthHeaderMode,
@@ -1069,6 +1070,175 @@ export function ConfigView(props: ConfigViewProps) {
                 </span>
               </label>
 
+            </div>
+
+            <div className="space-y-4 p-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)]">
+              <div>
+                <h3 className="text-sm font-semibold">AI 接口轮换与优先级</h3>
+                <p className="text-[11px] text-[var(--text-muted)] mt-1">
+                  上方是主接口；备用接口仅在启用且加入轮换池时参与。遇到鉴权、限流或服务不可用等明确 HTTP 错误时，自动按调度顺序切换；网络中断不盲目重发，避免重复计费。
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block">
+                  <span className="text-xs text-[var(--text-muted)] block mb-1">AI 调度策略</span>
+                  <select
+                    value={openaiConfig.aiRoutingMode || 'priority'}
+                    onChange={(e) => onSetOpenaiConfig({ ...openaiConfig, aiRoutingMode: e.target.value as OpenAiConfig['aiRoutingMode'] })}
+                    className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
+                  >
+                    <option value="priority">按优先级（失败自动切换）</option>
+                    <option value="round-robin">轮流使用（Round Robin）</option>
+                    <option value="random">随机使用</option>
+                    <option value="single">固定使用主接口</option>
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="text-xs text-[var(--text-muted)] block mb-1">主接口优先级（数字越小越优先）</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={999}
+                    value={openaiConfig.aiPriority ?? 10}
+                    onChange={(e) => onSetOpenaiConfig({ ...openaiConfig, aiPriority: Math.max(1, Number(e.target.value) || 10) })}
+                    className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono-tabular"
+                  />
+                </label>
+              </div>
+
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs font-medium">备用 AI 接口（{(openaiConfig.aiFallbackEndpoints || []).length}）</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const current = openaiConfig.aiFallbackEndpoints || [];
+                    const maxPriority = Math.max(openaiConfig.aiPriority ?? 10, ...current.map((ep) => ep.priority || 0));
+                    const created: AiFallbackEndpoint = {
+                      id: makeId('ai-ep'),
+                      name: '备用 AI 接口',
+                      protocol: openaiConfig.protocol || 'openai',
+                      baseUrl: '',
+                      apiKey: '',
+                      model: '',
+                      enabled: true,
+                      rotationEnabled: true,
+                      priority: maxPriority + 10,
+                    };
+                    onSetOpenaiConfig({ ...openaiConfig, aiFallbackEndpoints: [...current, created] });
+                  }}
+                  className="h-9 px-3 rounded-lg bg-[var(--accent)] text-white text-xs font-medium flex items-center gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  新增备用接口
+                </button>
+              </div>
+
+              {(openaiConfig.aiFallbackEndpoints || []).map((endpoint, index) => {
+                const updateAiEndpoint = (patch: Partial<AiFallbackEndpoint>) => {
+                  const current = openaiConfig.aiFallbackEndpoints || [];
+                  onSetOpenaiConfig({
+                    ...openaiConfig,
+                    aiFallbackEndpoints: current.map((item) => item.id === endpoint.id ? { ...item, ...patch } : item),
+                  });
+                };
+                return (
+                  <div key={endpoint.id} className="p-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] space-y-3">
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={endpoint.enabled}
+                        onChange={(e) => updateAiEndpoint({ enabled: e.target.checked })}
+                        className="w-4 h-4 accent-[var(--accent)]"
+                        aria-label="启用备用 AI 接口"
+                      />
+                      <input
+                        type="text"
+                        value={endpoint.name}
+                        onChange={(e) => updateAiEndpoint({ name: e.target.value })}
+                        className="flex-1 min-w-0 h-9 px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium"
+                        aria-label="备用接口名称"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => onSetOpenaiConfig({
+                          ...openaiConfig,
+                          aiFallbackEndpoints: (openaiConfig.aiFallbackEndpoints || []).filter((item) => item.id !== endpoint.id),
+                        })}
+                        className="w-9 h-9 flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--danger)]"
+                        aria-label="删除备用 AI 接口"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <label className="block">
+                        <span className="text-[11px] text-[var(--text-muted)] block mb-1">接口协议</span>
+                        <select
+                          value={endpoint.protocol}
+                          onChange={(e) => updateAiEndpoint({ protocol: e.target.value as AiProtocol })}
+                          className="w-full h-9 px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs"
+                        >
+                          <option value="openai">OpenAI Chat Completions</option>
+                          <option value="responses">OpenAI Responses</option>
+                          <option value="gemini">Gemini 原生</option>
+                          <option value="anthropic">Anthropic Messages</option>
+                        </select>
+                      </label>
+                      <label className="block">
+                        <span className="text-[11px] text-[var(--text-muted)] block mb-1">优先级（越小越优先）</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={999}
+                          value={endpoint.priority ?? (20 + index * 10)}
+                          onChange={(e) => updateAiEndpoint({ priority: Math.max(1, Number(e.target.value) || 20) })}
+                          className="w-full h-9 px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-mono-tabular"
+                        />
+                      </label>
+                      <label className="block sm:col-span-2">
+                        <span className="text-[11px] text-[var(--text-muted)] block mb-1">Base URL</span>
+                        <input
+                          type="url"
+                          value={endpoint.baseUrl}
+                          onChange={(e) => updateAiEndpoint({ baseUrl: e.target.value })}
+                          placeholder="https://api.example.com/v1"
+                          className="w-full h-9 px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-mono-tabular"
+                        />
+                      </label>
+                      <label className="block sm:col-span-2">
+                        <span className="text-[11px] text-[var(--text-muted)] block mb-1">API Key</span>
+                        <input
+                          type="password"
+                          value={endpoint.apiKey}
+                          onChange={(e) => updateAiEndpoint({ apiKey: e.target.value })}
+                          autoComplete="off"
+                          placeholder="备用接口的独立 API Key"
+                          className="w-full h-9 px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-mono-tabular"
+                        />
+                      </label>
+                      <label className="block sm:col-span-2">
+                        <span className="text-[11px] text-[var(--text-muted)] block mb-1">模型名称</span>
+                        <input
+                          type="text"
+                          value={endpoint.model}
+                          onChange={(e) => updateAiEndpoint({ model: e.target.value })}
+                          placeholder="gpt-4o-mini"
+                          className="w-full h-9 px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-mono-tabular"
+                        />
+                      </label>
+                    </div>
+                    <label className="flex items-center gap-2 text-[11px] text-[var(--text-secondary)]">
+                      <input
+                        type="checkbox"
+                        checked={endpoint.rotationEnabled !== false}
+                        onChange={(e) => updateAiEndpoint({ rotationEnabled: e.target.checked })}
+                        className="w-4 h-4 accent-[var(--accent)]"
+                      />
+                      加入自动轮换池
+                    </label>
+                  </div>
+                );
+              })}
             </div>
           </section>
 
