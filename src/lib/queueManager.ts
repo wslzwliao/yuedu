@@ -17,7 +17,7 @@ import {
   parseCharacterUpdatesFromRaw,
   type ExtractedCharacterDraft,
 } from './characterExtractor';
-import { saveIllustration, appendSavedIllustrationToChapterMemory, loadCharacterMemory, saveCharacterMemory, loadShushanMemory } from './db';
+import { saveIllustration, appendSavedIllustrationToChapterMemory, loadCharacterMemory, saveCharacterMemory, loadShushanMemory, saveShushanMemory } from './db';
 import {
   formatChapterCastHint,
   recallCharacterMemories,
@@ -25,7 +25,7 @@ import {
   upsertCharacterMemory,
 } from './characterMemory';
 import { createRunRecord, finishRunRecord, loadRunHistory, saveRunHistory } from './runHistory';
-import { buildShushanPromptContext, recallShushanNpcMemos } from './shushanAdapter';
+import { buildShushanPromptContext, parseShushanNpcMemoEntries, recallShushanNpcMemos, upsertShushanNpcMemo } from './shushanAdapter';
 import { compressImageDataUrl } from './imageCompress';
 import {
   buildCharCaptionsInstruction,
@@ -58,6 +58,7 @@ export interface BackgroundExtractInput {
   endpoint?: ImageEndpoint;
   characters: CharacterCard[];
   readerSettings?: ReaderSettings;
+  shushanMemoSource?: string;
 
   fallbackContextSnippet?: string;
   previewOnly?: boolean;
@@ -205,6 +206,7 @@ class ImageQueueManager {
     this.extractInputs.set(task.id, {
       ...input,
       selectedText: rawSelection,
+      shushanMemoSource: selectedText,
       userWish: input.userWish?.trim() || undefined,
     });
     this.tasks = [task, ...this.tasks];
@@ -223,6 +225,30 @@ class ImageQueueManager {
     }
 
     const { book, chapter, paragraphIndex, preset, scheme, characters } = input;
+    // Preserve the original TwinTail hidden memo tag before the XML stripping layer.
+    if (input.readerSettings?.shushanNpcMemoEnabled &&
+        input.readerSettings.shushanNpcMemoAutoCreateEnabled &&
+        /<xxs_npc_memo\\b/i.test(input.shushanMemoSource || '')) {
+      try {
+        const entries = parseShushanNpcMemoEntries(input.shushanMemoSource || '');
+        if (entries.length) {
+          let store = await loadShushanMemory();
+          for (const entry of entries) {
+            store = upsertShushanNpcMemo(store, {
+              bookId: book.id, name: entry.name, aliases: entry.aliases, gender: entry.gender,
+              chapterIndex: chapter.index, paragraphIndex, source: 'model',
+              changes: {
+                gender: entry.gender, stature: entry.stature, experience: entry.experience, persona: entry.persona,
+                mind: { tierCode: '', age: null, grade: '', note: entry.mindNote },
+              },
+            });
+          }
+          await saveShushanMemory(store);
+        }
+      } catch {
+        // Hidden memo capture is optional and must never block image extraction.
+      }
+    }
     const storyboardFramePolicy = input.storyboardFramePolicy ?? 'single';
     const endpoints = this.endpointsProvider();
     const endpoint =
