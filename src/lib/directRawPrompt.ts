@@ -343,7 +343,8 @@ export function extractPassingExcerptNearPronoun(
   directChars: CharacterCard[],
   contextChars: CharacterCard[] = [],
   lexicon?: VisualSceneLexicon,
-  profileOverride?: ScoringProfileId
+  profileOverride?: ScoringProfileId,
+  audience: 'male' | 'female' = 'male'
 ): { text: string; score: number } {
   const clean = cleanExcerptForImage(text);
   const activeLexicon = lexicon || loadVisualSceneLexicon();
@@ -354,14 +355,14 @@ export function extractPassingExcerptNearPronoun(
     return { text: clean, score: fullScore.score };
   }
 
-  const femaleCardNames = directChars
-    .filter(isProbablyFemaleCharacter)
+  const targetCardNames = directChars
+    .filter((card) => audience === 'male' ? isProbablyFemaleCharacter(card) : isProbablyMaleOnlyCharacter(card))
     .flatMap((c) => [c.name, ...c.aliases])
     .map((n) => n.trim())
     .filter(Boolean);
-  const femaleGateGroups = activeLexicon.groups.filter((g) => {
+  const targetGateGroups = activeLexicon.groups.filter((g) => {
     const rule = getGroupRule(g, profile);
-    return g.isFemaleGate && rule.enabled && g.terms.length > 0;
+    return (audience === 'male' ? g.isFemaleGate : !g.isFemaleGate) && rule.enabled && g.terms.length > 0;
   });
   const posGroups = activeLexicon.groups.filter((g) => {
     const rule = getGroupRule(g, profile);
@@ -378,15 +379,16 @@ export function extractPassingExcerptNearPronoun(
   };
 
   // Priority 1: sentence containing matched female character name/alias
-  if (femaleCardNames.length > 0) {
+  if (targetCardNames.length > 0) {
     sentences.forEach((sent, idx) => {
-      if (femaleCardNames.some((n) => sent.includes(n))) pushAnchor(idx);
+      if (targetCardNames.some((n) => sent.includes(n))) pushAnchor(idx);
     });
   }
-  // Priority 2: sentence containing female pronoun ("她") or female gate term (non-simile)
+  // Priority 2: sentence containing the preferred character pronoun or matching scene terms.
+  const targetPronoun = audience === 'male' ? /她|女孩|少女|女人|女子|姑娘/ : /他|男孩|少年|男人|男子|青年/;
   sentences.forEach((sent, idx) => {
     const scoringSent = stripNonVisualClausesForScoring(sent);
-    if (/她/.test(scoringSent) || femaleGateGroups.some((g) => matchLexiconTerms(scoringSent, g.terms).length > 0)) {
+    if (targetPronoun.test(scoringSent) || targetGateGroups.some((g) => matchLexiconTerms(scoringSent, g.terms).length > 0)) {
       pushAnchor(idx);
     }
   });
@@ -648,7 +650,8 @@ export function pickBestFemaleScene(params: {
       directChars,
       neighborChars,
       activeLexicon,
-      activeProfile
+      activeProfile,
+      audience
     );
     if (recentTexts.some((prev) => computeTextSimilarity(prev, extracted.text) >= 0.45)) continue;
 
