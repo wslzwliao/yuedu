@@ -832,3 +832,84 @@ CI 证据：
 - 没有连接真实模型服务商进行端到端联调。
 - 当前 `prepareTwinTailClientBody()` 实际调用仍位于云端插图提示词生成路径；通用章节续写模型请求链尚未接入。
 - 下一步应补充浏览器 smoke harness，并确认真实运行时日志中能看到 `TwinTail runtime ready` 和 `prepared/bypass` 诊断，再验证 provider 传输。
+
+
+---
+
+## 18. 当前权威目标与移植范围（2026-12-30，优先级高于本文旧范围描述）
+
+> 本节是当前项目目标的最新决策。若与第 1、4、5、6、11 节中“完整插件宿主 / 仅 BaiBai-Image / 正文接入阶段”等历史描述冲突，以本节为准。历史记录保留作审计轨迹，不代表当前待办。
+
+### 18.1 当前目标
+
+当前需要的是 **TwinTail 对绘画提示词生成任务的请求增强能力**，以柏宝绘（ST-BaiBai-Image）为首要适配对象。
+
+不是移植 TwinTail 所有 UI、所有独立插件、记忆摘要、查询重写、三红/呼噜等无关模块；也不是只写一个固定的柏宝绘 prompt wrapper。
+
+必须保留 TwinTail 原版与绘画任务有关的：
+- 请求分类与任务 tier；
+- 对应 tier 的策略解析和策略护栏；
+- 共享请求变换能力（只保留绘画任务实际依赖的部分）；
+- 请求上下文、模型/provider 识别和协议兼容；
+- 绘画任务实际使用的输入整理、工具传输及结果协议；
+- yuedu 自己的分镜解析、生图队列和生图 API。
+
+正文请求改写与绘画请求是否共用同一底层处理路径，应以原版调用链为准：**共享的底层分类/策略/请求处理代码不能因暂时不做正文产品功能而删掉；但当前不单独建设完整正文请求增强产品路径，除非审计证明它是绘画路径的必要依赖，或用户之后明确扩大范围。** 不把正文策略错误套到柏宝绘请求。
+
+### 18.2 TwinTail 原版对柏宝绘的实际分类（已从 v5.6.31 原始 JS 静态核对）
+
+原版至少区分以下三个 tier，不能合并为一个“柏宝绘请求”：
+
+| 原版 tier | 原版任务含义 | 原版处理语义 |
+|---|---|---|
+| `baibai_image_tag` | 自动 tag、漫画分镜、单槽提示词重写 | 进入绘画提示词策略；原版 tier guard 会限制 hybrid-image 输入模式 |
+| `baibai_image_char` | 中文人物外貌批量转换为结构化 Danbooru 字段 JSON | 使用独立 tier 策略；关闭额外注入/引导/小语种转义，并限制复杂输入模式 |
+| `baibai_image_workflow` | ComfyUI API 工作流动态参数/节点定位 | 原版注释明确为纯技术 JSON 任务，早期原样放行，不进入普通请求增强/工具传输路径 |
+
+原版工具传输普通插件 tier 集合包含 `baibai_image_tag` 与 `baibai_image_char`，不包含 `baibai_image_workflow`。不得为了“统一接口”给 workflow 强行增加 tool transport。
+
+原版请求分类还会先处理某些特殊插件识别，再检查正文 `type`；柏宝绘使用当前/指定酒馆预设模式时，原版通过其任务提示特征识别为 `baibai_image_tag`，不应仅因请求带有 `type: normal` 就将它误归类为正文。yuedu 不是 SillyTavern 主聊天，不得伪造正文 type 来改变原版语义。
+
+原版外部插件策略提供“跟随正文 / 单独设置”等配置语义。当前移植只需要保留绘画任务真正使用的策略解析与必要配置能力，不需要复制整套 TwinTail 通用插件白名单管理 UI。
+
+### 18.3 柏宝绘自身请求结构（社区源码已初步核对）
+
+- Tag 主链在 `src/autoTag/runner.ts` 中通过 `buildAutoTagMessages()` 组装消息，然后按配置选择 `requestViaPreset()`、`requestCompletion()` 或 `requestViaMainApi()`。
+- 独立模式由柏宝绘自身组装世界书、角色卡描述、人设、精选剧情上下文和目标正文；current/named preset 模式则交给 TavernHelper / SillyTavern 预设管线，避免重复注入这些上下文。
+- 柏宝绘的副 API 思考强度、模型、输出格式及 preset 模式是其自身渠道配置；TwinTail 应处理实际送出的 provider 请求，不应把正文 API 参数覆盖到柏宝绘副 API。
+- 当前优先审计 Tag 之外的角色外貌转换与 ComfyUI workflow 请求构造和调用点，明确它们实际是否由同一 runner/API client 发送，以及 yuedu 是否需要承接。
+
+### 18.4 yuedu 当前代码状态（main，静态核对）
+
+仓库 main 当时 HEAD：`3b9c19a432c220400a2a888dad79c764ec0220f4`。
+
+已具备：
+- 原版 TwinTail v5.6.31 embedded runtime、host shim 与显式 `prepareRequest()` 调用；不安装 TwinTail 全局 fetch 拦截。
+- 云端绘画提示词请求会在 `queueManager.ts` 调用 `prepareTwinTailClientBody()`。
+- 柏宝绘 Tag/分镜路径已在用户本机真实联调：TwinTail 诊断 `prepared`、tier `baibai_image_tag`、OpenAI-compatible Gemini 请求、B64 输入、`submit_story_output` 工具传输；模型返回多个分镜，yuedu 解包后成功调用 NAI 生成多张图。
+- yuedu 保留 provider request builder、工具调用协议适配、分镜结果解析与图片队列。
+
+尚未具备或未验证：
+- `requestPipeline.ts` 目前只有通用 `illustration-prompt`、`character-extraction` 等粗粒度 task kind，没有完整映射 TwinTail 三个 BaiBai tier。
+- `twintailIllustrationAdapter.ts` 当前主要用一个布尔识别器 `isTwinTailBaiBaiImageRequest()` 识别 Tag/分镜 prompt，并注入通用插图兼容消息；尚无独立的 Char / Workflow tier adapter。
+- `twinTailToolTransport` 当前针对 Tag/分镜链路启用；不能据此认为 Char 已验证，更不能认为 Workflow 应启用工具传输。
+- 柏宝绘人物外貌转换请求、ComfyUI workflow 请求在 yuedu 中均未完成真实联调。
+- 正文请求增强不是当前第一交付目标；只有共享引擎依赖需要时才保留相关底层代码，不因此扩大到完整正文功能移植。
+
+### 18.5 当前实施顺序
+
+1. 继续从柏宝绘源码追踪 Tag / Char / Workflow 三类请求的真实构造函数、API 调用点、协议和返回解析；重点确认 Char 与 Workflow 是否会从柏宝绘 UI/流程实际触发。
+2. 对照 TwinTail 原版分类器与 `resolvePolicyForRequest()`，建立“原版 tier → 原版策略 → provider 请求形状 → yuedu 适配点”的映射表。
+3. 将 yuedu 任务识别从单一布尔值升级为明确的 BaiBai task kind/tier；保留原版识别条件优先级，避免普通正文/历史消息误判。
+4. 先完成并测试 Tag 的回归，不破坏已成功的多分镜工具传输；再分别适配 Char；Workflow 按原版 passthrough 语义处理，不擅自注入工具或绘画提示词改写。
+5. 盘点绘画 tier 共享的策略与宿主依赖，只实现其必要的 yuedu adapter；不移植无关插件页面、通用记忆/查询重写和宿主 UI。
+6. 每个 tier 都提供正例、反例、协议 fixture；最后进行用户本地真实请求联调。
+7. 每轮更新本文件的“当前状态”、证据和下一步；不要把静态审计或 mock fixture 说成真实 provider 联调。
+
+### 18.6 边界与保护
+
+- 保持原版请求分类与合法的任务策略语义，不把所有绘画请求都硬编码成 Tag。
+- 保留绘画任务依赖的共享请求处理代码；不为减少工作量而提前删除依赖。
+- 不把柏宝绘独立副 API 与正文模型混用。
+- 不把 ComfyUI workflow 原版旁路任务强制改造成普通生图任务。
+- 只移植上下文组织、请求协议兼容、格式与结构处理、合法创作辅助等能力；不实现规避或禁用模型服务商安全防护的功能。
