@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { prepareTwinTailClientBody } from '../src/lib/twintailClientRequest';
+import { prepareTwinTailClientBody, processTwinTailResponse } from '../src/lib/twintailClientRequest';
 import { classifyTwinTailBaiBaiTask, extractTwinTailStoryboardToolOutput, isTwinTailBaiBaiImageRequest, parseTwinTailStoryboardOutput, twinTailIllustrationRequestHook } from '../src/lib/twintailIllustrationAdapter';
 import { extractProviderResponse } from '../src/lib/requestPipeline';
 import { anthropicMessagesFromPipeline } from '../src/lib/providerProtocols';
@@ -10,6 +10,7 @@ const runtimeSettings: Record<string, unknown> = { externalPluginEnabled: true }
 let prepareRequestCalls = 0;
 let modelProfileOverride = 'auto';
 let nextPrepareKind: 'prepared' | 'passthrough-clean' | 'bypass' | 'lrl-skip' = 'prepared';
+let decoderOptions: Record<string, unknown> = {};
 const host = {
   mode: 'embedded' as const,
   storage: { getItem: () => null, setItem: () => undefined },
@@ -30,6 +31,21 @@ Object.defineProperty(globalThis, 'window', {
     },
     __twintailPlugin__: {
       getSettings() { return { ...runtimeSettings }; },
+      _internals: {
+        StreamingUnmasker: class {
+          private enabled: boolean;
+          constructor(enabled = true, options?: Record<string, unknown>) {
+            this.enabled = enabled;
+            decoderOptions = options || {};
+          }
+          feed(value: string) {
+            return this.enabled ? value.replace('MASKED_TOKEN', 'decoded-token') : value;
+          }
+          flush() {
+            return this.enabled ? '[decoder-tail]' : '';
+          }
+        },
+      },
       setExternalPluginEnabled(enabled: boolean) { runtimeSettings.externalPluginEnabled = enabled; },
       prepareRequest(raw: string, url: string) {
         prepareRequestCalls += 1;
@@ -87,6 +103,9 @@ Object.defineProperty(globalThis, 'window', {
         return {
           kind,
           body: JSON.stringify(preparedBody),
+          ...(preparedBody.model === 'response-unmask-fixture'
+            ? { npcMemoCtx: { sessionId: 'fixture-book' }, summary: { outputArmor: true } }
+            : {}),
         };
       },
     },
@@ -551,6 +570,23 @@ try {
   );
   assert.ok(restoredGeminiDeclarations.some((tool) => tool.name === 'submit_story_output'), 'Gemini native functionDeclarations include storyboard carrier');
   assert.ok(geminiRestoredBody?.toolConfig && typeof geminiRestoredBody.toolConfig === 'object', 'Gemini toolConfig remains configured');
+  const responseFixture = prepareTwinTailClientBody({
+    protocol: 'openai',
+    baseUrl: 'https://openai-compatible.example/v1',
+    apiKey: 'test-key',
+    model: 'response-unmask-fixture',
+    messages: openAiGeminiTagMessages,
+    temperature: 0.4,
+    maxTokens: 800,
+  });
+  assert.equal(
+    processTwinTailResponse(responseFixture.requestId, 'prefix MASKED_TOKEN'),
+    'prefix decoded-token[decoder-tail]',
+    'TwinTail original response unmasker output and flush tail are returned to the prompt pipeline',
+  );
+  assert.equal(decoderOptions.captureNpcMemo, true, 'NPC memo capture remains enabled when original context is present');
+  assert.deepEqual(decoderOptions.npcMemoCtx, { sessionId: 'fixture-book', userFloorIndex: -1, replyFloorIndex: -1 }, 'NPC memo context remains book-scoped');
+
   // passthrough-clean carries a valid, intentionally cleaned body and must
   // be forwarded; only true bypass/lrl-skip results should fall back untouched.
   nextPrepareKind = 'passthrough-clean';
