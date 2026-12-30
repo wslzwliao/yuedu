@@ -46,6 +46,10 @@ import { isTwinTailExternalPluginEnabled } from './twintailEmbeddedHost';
 
 type Listener = (tasks: QueueTask[], newIllustration?: Illustration) => void;
 
+function isLegacyLocalAiRuntimeEnabled(): boolean {
+  return false;
+}
+
 export interface BackgroundExtractInput {
   book: Book;
   chapter: Chapter;
@@ -226,9 +230,9 @@ class ImageQueueManager {
 
     const openaiConfig = this.openAiConfigProvider();
     const cloudConfig = openaiConfig ?? DEFAULT_OPENAI_CONFIG;
-    // Local AI generation is disabled; use the configured cloud provider.
-    const localAiSettings: LocalAiSettings | undefined = undefined;
-    const localAiEnabled = false;
+    // Keep old settings stored, but do not activate the local model runtime.
+    const localAiSettings = await loadKV<LocalAiSettings>('localAiSettings');
+    const localAiEnabled = isLegacyLocalAiRuntimeEnabled();
     const missingLlm = !openaiConfig || !openaiConfig.baseUrl.trim() || !openaiConfig.model.trim();
     if (!localAiEnabled && (missingLlm || !preset)) {
       const fallbackText = (input.selectedText || task.rawSelection || '').trim();
