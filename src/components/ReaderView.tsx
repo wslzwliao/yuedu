@@ -15,7 +15,6 @@ import {
   Loader2,
   Minus,
   Plus,
-  Replace,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
@@ -34,7 +33,7 @@ import {
 import { compressBackgroundImageFile } from '../lib/imageCompress';
 import { deleteChapterMemory, getChapterMemoriesByBook, hasChapterGeneratedImage, saveChapterMemory } from '../lib/db';
 import { generateChapterMemory } from '../lib/chapterMemoryAI';
-import { CONVERSION_LABELS, transformNovelText } from '../lib/textEngine';
+import { applyConversion, CONVERSION_LABELS } from '../lib/textEngine';
 import type {
   Book,
   BookAsset,
@@ -52,7 +51,6 @@ import type {
   ReaderSettings,
   ReaderTheme,
   ChapterMemory,
-  ReplaceRule,
 } from '../types';
 
 function compareIllustrationOrder(a: Illustration, b: Illustration): number {
@@ -68,7 +66,6 @@ interface ReaderViewProps {
   chapters: Chapter[];
   bookAssets: BookAsset[];
   illustrations: Illustration[];
-  replaceRules: ReplaceRule[];
   readerSettings: ReaderSettings;
   endpoints: ImageEndpoint[];
   openaiConfig: OpenAiConfig;
@@ -94,7 +91,6 @@ interface ReaderViewProps {
   onEnqueueImage: (payload: AutoEnqueuePayload) => void;
   onOpenLightbox: (ill: Illustration) => void;
   onDeleteIllustration: (id: string) => void;
-  onQuickAddReplaceRule: (pattern: string, bookId: string) => void;
   onOpenBookGallery: (bookId: string) => void;
   onRetryTask: (taskId: string) => void;
   onGoToShelf: () => void;
@@ -327,7 +323,6 @@ export function ReaderView({
   chapters,
   bookAssets,
   illustrations,
-  replaceRules,
   readerSettings,
   endpoints,
   openaiConfig,
@@ -347,7 +342,6 @@ export function ReaderView({
   onEnqueueImage,
   onOpenLightbox,
   onDeleteIllustration,
-  onQuickAddReplaceRule,
   onOpenBookGallery,
   onRetryTask,
   onGoToShelf,
@@ -876,7 +870,7 @@ export function ReaderView({
       scheme: resolved.scheme,
       endpoint: resolved.endpoint,
       characters,
-      replaceRules,
+
       defaultPromptMode: openaiConfig.promptMode,
       stripTags: openaiConfig.customStripTags,
       customFocus: readerSettings.autoGenCustomFocus,
@@ -923,7 +917,7 @@ export function ReaderView({
     readerSettings.autoGenCustomFocus,
     readerSettings.autoGenUseAiPrompt,
     characters,
-    replaceRules,
+
     openaiConfig.promptMode,
     openaiConfig.customStripTags,
     onEnqueueFromSelection,
@@ -981,7 +975,7 @@ export function ReaderView({
       scheme: resolved.scheme,
       endpoint: resolved.endpoint,
       characters,
-      replaceRules,
+
       defaultPromptMode: openaiConfig.promptMode,
       stripTags: openaiConfig.customStripTags,
       customFocus: readerSettings.autoGenCustomFocus,
@@ -1029,7 +1023,7 @@ export function ReaderView({
     openaiConfig.promptMode,
     openaiConfig.customStripTags,
     characters,
-    replaceRules,
+
     onEnqueueImage,
     onEnqueueFromSelection,
     showAutoToast,
@@ -1334,13 +1328,7 @@ export function ReaderView({
       const validWindow = candidateIndices.filter((i) => i >= 0 && i < targetCh.paragraphs.length);
       for (const i of validWindow) {
         if (excluded.has(i)) continue;
-        const cleaned = transformNovelText(
-          targetCh.paragraphs[i],
-          replaceRules,
-          book.conversionMode,
-          book.id,
-          true
-        ).trim();
+        const cleaned = applyConversion(targetCh.paragraphs[i], book.conversionMode).trim();
         if (cleaned.length >= 18) {
           return { window: validWindow, anchor: i, excluded };
         }
@@ -1436,7 +1424,7 @@ export function ReaderView({
       scheme: resolved.scheme,
       endpoint: resolved.endpoint,
       characters,
-      replaceRules,
+
       defaultPromptMode: openaiConfig.promptMode,
       stripTags: openaiConfig.customStripTags,
       customFocus: readerSettings.autoGenCustomFocus,
@@ -1493,7 +1481,7 @@ export function ReaderView({
     readerSettings.autoGenUseAiPrompt,
     bookImagesByChapter,
     queueTasks,
-    replaceRules,
+
     resolveAutoConfig,
     openaiConfig.promptMode,
     openaiConfig.customStripTags,
@@ -1826,13 +1814,7 @@ export function ReaderView({
     );
   }
 
-  const displayTitle = transformNovelText(
-    chapter.title,
-    replaceRules,
-    book.conversionMode,
-    book.id,
-    false
-  );
+  const displayTitle = applyConversion(chapter.title, book.conversionMode);
 
   const getVisibleParagraphIndices = (anchorIdx?: number): number[] => {
     const indices: number[] = [];
@@ -1948,13 +1930,7 @@ export function ReaderView({
     const units: SelectionUnit[] = [];
     for (const pIdx of expanded) {
       const raw = chapter.paragraphs[pIdx] || '';
-      const displayText = transformNovelText(
-        raw,
-        replaceRules,
-        book.conversionMode,
-        book.id,
-        false
-      ).trim();
+      const displayText = applyConversion(raw, book.conversionMode).trim();
       if (!displayText) continue;
       const sentences = splitIntoSentences(displayText);
       sentences.forEach((sent, sIdx) => {
@@ -2237,7 +2213,7 @@ export function ReaderView({
     const isPrimary = targetChapter.id === chapter.id;
     const targetTitle = isPrimary
       ? displayTitle
-      : transformNovelText(targetChapter.title, replaceRules, book.conversionMode, book.id, false);
+      : applyConversion(targetChapter.title, book.conversionMode);
     const targetImagesByPara = isPrimary
       ? chapterImagesByPara
       : bookImagesByChapter.get(targetChapter.id) || new Map<number, Illustration[]>();
@@ -2274,13 +2250,7 @@ export function ReaderView({
           let lastVisibleIdx = -1;
           for (let i = targetChapter.paragraphs.length - 1; i >= 0; i -= 1) {
             const pBlock = targetChapter.blocks?.[i];
-            const pText = transformNovelText(
-              targetChapter.paragraphs[i],
-              replaceRules,
-              book.conversionMode,
-              book.id,
-              false
-            );
+            const pText = applyConversion(targetChapter.paragraphs[i], book.conversionMode);
             const hasContent =
               pText.trim().length > 0 ||
               Boolean(pBlock?.images?.length) ||
@@ -2294,13 +2264,7 @@ export function ReaderView({
 
           return targetChapter.paragraphs.map((rawPara, idx) => {
             const block = targetChapter.blocks?.[idx];
-            const text = transformNovelText(
-              rawPara,
-              replaceRules,
-              book.conversionMode,
-              book.id,
-              false
-            );
+            const text = applyConversion(rawPara, book.conversionMode);
             const isSelected = isPrimary && selectedParagraph === idx;
             const isHighlighted = isPrimary && highlightedParagraph === idx;
             const paraImages = targetImagesByPara.get(idx) || [];
@@ -2374,13 +2338,7 @@ export function ReaderView({
                   >
                     {block?.segments && block.segments.length > 0
                       ? block.segments.map((seg, sIdx) => {
-                          const segText = transformNovelText(
-                            seg.text,
-                            replaceRules,
-                            book.conversionMode,
-                            book.id,
-                            false
-                          );
+                          const segText = applyConversion(seg.text, book.conversionMode);
                           if (seg.type === 'link' && seg.href) {
                             return (
                               <a
@@ -3219,7 +3177,7 @@ export function ReaderView({
                       }`}
                     >
                       <span className="text-sm truncate">
-                        {transformNovelText(ch.title, replaceRules, book.conversionMode, book.id)}
+                        {applyConversion(ch.title, book.conversionMode)}
                       </span>
                       {count > 0 && (
                         <span className="text-xs text-[var(--text-muted)] tabular-nums shrink-0">
@@ -4233,20 +4191,7 @@ export function ReaderView({
                   <Sparkles className="w-4 h-4" />
                   <span>{usingFreeSel ? '按划选生成' : '生成配图'}</span>
                 </button>
-                <button
-                  type="button"
-                  disabled={!effectiveText}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => {
-                    const pickedText = effectiveText;
-                    closeSelectionModal();
-                    onQuickAddReplaceRule(pickedText, book.id);
-                  }}
-                  className="h-11 px-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-primary)] text-xs font-medium flex items-center gap-1.5 hover:bg-[var(--bg-subtle)] transition-colors disabled:opacity-40"
-                >
-                  <Replace className="w-3.5 h-3.5" />
-                  <span>净化</span>
-                </button>
+                
                 <button
                   type="button"
                   disabled={!effectiveText}
