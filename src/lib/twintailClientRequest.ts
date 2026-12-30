@@ -265,6 +265,11 @@ export function prepareTwinTailClientBody(
               return body;
             })()
           : provider.body;
+    // yuedu's LLM calls are standalone provider requests, not SillyTavern chat payloads.
+    // Add the original normal-chat discriminator only for TwinTail's in-memory classification;
+    // it is removed from the provider body after TwinTail has applied its native request logic.
+    const injectedStoryType = typeof twinTailRequestBody.type !== 'string';
+    if (injectedStoryType) twinTailRequestBody.type = 'normal';
     const result = api.prepareRequest?.(
       JSON.stringify(twinTailRequestBody),
       provider.endpoint,
@@ -326,6 +331,7 @@ export function prepareTwinTailClientBody(
       const parsed = JSON.parse(result.body);
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
         const body = parsed as Record<string, unknown>;
+        if (injectedStoryType && body.type === 'normal') delete body.type;
         if (input.protocol === 'gemini' && nativeGeminiTagBridge) {
           delete body.messages;
           delete body.__yueduGoogleNativeBridge;
