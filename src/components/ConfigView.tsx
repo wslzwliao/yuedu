@@ -2926,36 +2926,75 @@ export function ConfigView(props: ConfigViewProps) {
 
       {section === 'shushan' && (
         <div className="space-y-6 pt-6">
-          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3">
-            <h2 className="text-base font-semibold">蜀山人物档案适配</h2>
-            <p className="text-sm text-[var(--text-secondary)] leading-6">
-              这是独立于角色卡与 TwinTail 的连续性档案层。人物性格、履历、关系、状态、阵营和档案便笺单独保存，不会覆盖现有角色卡或原有角色记忆。功能默认关闭，启用后再逐项选择行为。
-            </p>
-            <label className="flex items-start gap-3 py-2">
-              <input type="checkbox" checked={readerSettings.shushanEnabled === true} onChange={(event) => onSetReaderSettings({ shushanEnabled: event.target.checked })} className="mt-1 accent-[var(--accent)]" />
-              <span><span className="block text-sm font-medium">启用蜀山档案适配</span><span className="block text-xs text-[var(--text-muted)] mt-1">总开关。关闭时不参与提示词请求，也不改变现有记忆逻辑。</span></span>
+          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
+            <div>
+              <h2 className="text-base font-semibold">蜀山特化</h2>
+              <p className="mt-1 text-xs text-[var(--text-secondary)] leading-5">按 TwinTail v5.6.31 原版设置拆分适配。默认关闭蜀山特化；体型、阅历、心智、强制修正分别控制，不修改原角色卡。</p>
+            </div>
+            <label className="flex items-start gap-3">
+              <input type="checkbox" checked={readerSettings.shushanSpecEnabled === true} onChange={(event) => {
+                const enabled = event.target.checked;
+                onSetReaderSettings({
+                  shushanSpecEnabled: enabled,
+                  ...(enabled && !readerSettings.shushanPersonaAnchorEnabled ? { shushanPersonaAnchorEnabled: true } : {}),
+                  ...(!enabled && readerSettings.shushanPersonaAnchorEnabled ? { shushanPersonaAnchorEnabled: false } : {}),
+                });
+              }} className="mt-1 accent-[var(--accent)]" />
+              <span><span className="block text-sm font-medium">启用蜀山特化</span><span className="block text-xs text-[var(--text-muted)] mt-1">开启时联动开启随机性格；关闭时同步关闭随机性格，但仍可独立管理人物存档。</span></span>
+            </label>
+            {([
+              ['shushanAutoStatureAnchor', '新登场蜀山防 OOC'],
+              ['shushanStatureAnchorEnabled', '体型修正'],
+              ['shushanExperienceAnchorEnabled', '阅历修正'],
+              ['shushanMindAnchorEnabled', '心智修正'],
+              ['shushanAnchorForceEnabled', '强制修正（单次）'],
+              ['shushanAnchorForcePersist', '强制修正不自动关闭'],
+              ['shushanMindAnchorEscapeEnabled', '修正转义'],
+            ] as const).map(([key, label]) => (
+              <label key={key} className="flex items-center justify-between gap-3 text-sm">
+                <span>{label}</span>
+                <input type="checkbox" checked={readerSettings[key] === true} disabled={readerSettings.shushanSpecEnabled !== true} onChange={(event) => onSetReaderSettings({ [key]: event.target.checked } as Partial<ReaderSettings>)} className="accent-[var(--accent)] disabled:opacity-40" />
+              </label>
+            ))}
+            <label className="block space-y-1">
+              <span className="text-xs text-[var(--text-secondary)]">心智锚点模板</span>
+              <textarea value={readerSettings.shushanMindAnchorTemplate || '由于特殊原因，记忆停留在{{age}}，其心智停留{{age}}，并正在上{{grade}}。'} disabled={readerSettings.shushanSpecEnabled !== true} onChange={(event) => onSetReaderSettings({ shushanMindAnchorTemplate: event.target.value })} rows={2} className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 text-xs disabled:opacity-40" />
+              <span className="text-[10px] text-[var(--text-muted)]">支持占位符：{'{{age}}'}、{'{{grade}}'}。</span>
             </label>
           </section>
-          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
-            <h3 className="text-sm font-semibold">档案行为</h3>
+          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3">
+            <h3 className="text-sm font-semibold">随机性格</h3>
+            <p className="text-xs text-[var(--text-secondary)]">新登场角色抽取 DND 阵营与 ACG 性格标签。原版默认关闭；蜀山特化开启时会自动联动开启，也可独立调整。</p>
             {([
-              ['shushanCaptureEnabled', '捕获人物档案便笺', '允许后续适配从模型结构化输出中提取 NPC 的性格、履历、关系、状态等变化。'],
-              ['shushanRecallEnabled', '回注相关人物记忆', '生成提示词时按当前章节相关度检索档案；只作为连续性参考，不强制人物入场。'],
-              ['shushanPersonaEnabled', '启用随机人格 / DND 阵营', '为新人物生成可编辑的人格与阵营种子，不覆盖正文已经明确的设定。'],
-              ['shushanAutoCreateNpc', '允许自动建立配角档案', '只在捕获到明确的人物身份时建档；同名或别名匹配存在歧义时不自动合并。'],
-            ] as const).map(([key, label, description]) => (
-              <label key={key} className="flex items-start gap-3">
-                <input type="checkbox" checked={readerSettings[key] === true} disabled={readerSettings.shushanEnabled !== true} onChange={(event) => onSetReaderSettings({ [key]: event.target.checked } as Partial<ReaderSettings>)} className="mt-1 accent-[var(--accent)] disabled:opacity-40" />
-                <span><span className="block text-sm font-medium">{label}</span><span className="block text-xs text-[var(--text-muted)] mt-1">{description}</span></span>
+              ['shushanPersonaAnchorEnabled', '随机性格'],
+              ['shushanPersonaAllAgesEnabled', '全年龄生效'],
+              ['shushanPersonaForceEnabled', '强制生成（单次）'],
+              ['shushanPersonaForcePersist', '强制生成不自动关闭'],
+            ] as const).map(([key, label]) => (
+              <label key={key} className="flex items-center justify-between gap-3 text-sm">
+                <span>{label}</span>
+                <input type="checkbox" checked={readerSettings[key] === true} onChange={(event) => onSetReaderSettings({ [key]: event.target.checked } as Partial<ReaderSettings>)} className="accent-[var(--accent)]" />
               </label>
             ))}
           </section>
-          <ShushanMemoryPanel books={books} activeBookId={activeBookId} />
-          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-2">
-            <h3 className="text-sm font-semibold">当前接入状态</h3>
-            <p className="text-xs text-[var(--text-secondary)] leading-6">
-              已建立独立档案数据结构、IndexedDB 持久化入口、人物档案新增/更新、章节相关度检索、锁定、版本回滚和人格种子生成接口。模型输出捕获、阅读请求回注、档案管理界面与原版蜀山协议的逐项对照仍待接通；这些选项目前只保存配置，不会假装已经生效。
-            </p>
+          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3">
+            <div>
+              <h3 className="text-sm font-semibold">人物存档</h3>
+              <p className="text-xs text-[var(--text-secondary)] mt-1">保存新登场原创配角的体态、履历、性格、心智补充和别名。原版上限为每会话 12 人、最多 20 个会话；yuedu 会按书籍与章节记录适配，不伪造酒馆楼层生命周期。</p>
+            </div>
+            {([
+              ['shushanNpcMemoEnabled', '启用人物存档'],
+              ['shushanNpcMemoAutoCreateEnabled', '为新人物自动建档'],
+            ] as const).map(([key, label]) => (
+              <label key={key} className="flex items-center justify-between gap-3 text-sm">
+                <span>{label}</span>
+                <input type="checkbox" checked={readerSettings[key] === true} onChange={(event) => onSetReaderSettings({ [key]: event.target.checked } as Partial<ReaderSettings>)} className="accent-[var(--accent)]" />
+              </label>
+            ))}
+            <ShushanMemoryPanel books={books} activeBookId={activeBookId} />
+          </section>
+          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
+            <p className="text-xs text-[var(--text-secondary)] leading-6">接口边界：yuedu 是阅读与插图提示词生成器，不是酒馆聊天宿主。人物存档可适配到书籍/章节；原版针对真实聊天楼层、重摇、删楼的会话清理机制不能原样照搬。原版的完整体型识别、心智锚点编码和自动便笺捕获还需要继续移植与测试。</p>
           </section>
         </div>
       )}
