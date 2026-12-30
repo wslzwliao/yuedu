@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import type { Book, Chapter, ChapterMemory, ImageEndpoint, ImageScheme } from '../src/types';
 import { filterAutoPayloadsByMinGap, generateAutoChapterPayloadsWithMemory, generateAutoParagraphPayloadWithMemory } from '../src/lib/autoIllustrator';
+import { pickBestFemaleScene } from '../src/lib/directRawPrompt';
 
 const book = {
   id: 'book-memory-test',
@@ -131,6 +132,23 @@ const pageSelection = generateAutoParagraphPayloadWithMemory({
 });
 assert.ok(pageSelection, 'page-turn AI selection should use the active page window, not chapter start');
 assert.equal(pageSelection?.paragraphIndex, 1, 'page-turn selection must respect its smaller local character budget and return one image');
+
+const inferredFallback = pickBestFemaleScene({
+  candidates: [
+    { index: 0, text: '她站在窗边，望着远处的灯火，思索接下来该如何行动。' },
+    { index: 1, text: '她收起信件，转身走向院门，神情逐渐坚定。' },
+  ],
+  allParagraphs: [
+    '她站在窗边，望着远处的灯火，思索接下来该如何行动。',
+    '她收起信件，转身走向院门，神情逐渐坚定。',
+  ],
+  characters: [],
+  bookId: book.id,
+  conversionMode: 'none',
+  fallbackToLatestFemaleScene: true,
+});
+assert.equal(inferredFallback?.index, 1, 'AI fallback should choose the most recent female character mention');
+assert.equal(inferredFallback?.requiresContextualInference, true, 'AI fallback should request plot-based action inference');
 
 const spaced = filterAutoPayloadsByMinGap(
   [{ paragraphIndex: 2 }, { paragraphIndex: 8 }, { paragraphIndex: 14 }, { paragraphIndex: 20 }],
