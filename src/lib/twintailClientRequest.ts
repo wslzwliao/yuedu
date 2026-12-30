@@ -7,6 +7,7 @@ import type { PipelineMessage } from './requestPipeline';
 import { prepareReaderRequest, registerReaderRequestHook } from './readerRequestAdapter';
 import {
   buildTwinTailStoryboardTool,
+  classifyTwinTailBaiBaiTask,
   isTwinTailBaiBaiImageRequest,
   prepareTwinTailToolTransportMessages,
   twinTailIllustrationRequestHook,
@@ -194,9 +195,19 @@ export function prepareTwinTailClientBody(
     // Responses API uses "input" rather than "messages". Supply TwinTail a
     // temporary message view for its classifier/transformer, then serialize the
     // transformed messages back to native Responses input below.
+    const nativeGeminiTagBridge = input.protocol === 'gemini'
+      && classifyTwinTailBaiBaiTask(requestMessages) === 'baibai_image_tag'
+      && isTwinTailBaiBaiImageRequest(requestMessages, input.model);
     const twinTailRequestBody = input.protocol === 'responses'
       ? { ...provider.body, messages: requestMessages }
-      : provider.body;
+      : nativeGeminiTagBridge
+        ? {
+            ...provider.body,
+            // Classifier-only marker: the original native contents remain authoritative.
+            messages: [{ role: 'system', content: '[COMPANION ILLUSTRATION METADATA MODE v1]' }],
+            __yueduGoogleNativeBridge: true,
+          }
+        : provider.body;
     const result = api.prepareRequest?.(
       JSON.stringify(twinTailRequestBody),
       provider.endpoint,
@@ -251,6 +262,10 @@ export function prepareTwinTailClientBody(
       const parsed = JSON.parse(result.body);
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
         const body = parsed as Record<string, unknown>;
+        if (input.protocol === 'gemini' && nativeGeminiTagBridge) {
+          delete body.messages;
+          delete body.__yueduGoogleNativeBridge;
+        }
         if (input.protocol === 'responses' && Array.isArray(body.messages)) {
           body.input = responsesInputFromMessages(body.messages as PipelineMessage[]);
           delete body.messages;
