@@ -982,11 +982,9 @@ export function ReaderView({
       stripTags: openaiConfig.customStripTags,
       customFocus: readerSettings.autoGenCustomFocus,
       maxSearchChars: readerSettings.autoGenMaxSearchChars ?? 12000,
+      fallbackToLatestFemaleScene: Boolean(readerSettings.autoGenUseAiPrompt),
     }), new Set<number>(), readerSettings.autoGenMinImageGap ?? 0);
-    if (payloads.length === 0) {
-      showAutoToast('本章未检测到符合条件的女性人物画面，已跳过');
-      return;
-    }
+    if (payloads.length === 0) return;
     void persistChapterIllustrationMemory(chapter, payloads);
     const useAi = Boolean(readerSettings.autoGenUseAiPrompt);
     const focusWish = readerSettings.autoGenCustomFocus.trim() || undefined;
@@ -1000,11 +998,7 @@ export function ReaderView({
         onEnqueueImage(payload);
       }
     }
-    showAutoToast(
-      useAi
-        ? `已提交 ${payloads.length} 个达标片段交由 AI 提取提示词`
-        : `已本地直发排队 ${payloads.length} 张女性人物配图`
-    );
+    // Automatic chapter generation stays silent unless an actual error occurs.
   }, [
     book,
     chapter,
@@ -1432,18 +1426,12 @@ export function ReaderView({
       customFocus: readerSettings.autoGenCustomFocus,
       recentTexts,
       maxSearchChars: readerSettings.autoGenPageMaxSearchChars ?? 2200,
+      fallbackToLatestFemaleScene: Boolean(readerSettings.autoGenUseAiPrompt),
     });
     const payload = selectedPayload
       ? filterAutoPayloadsByMinGap([selectedPayload], targetExcluded, readerSettings.autoGenMinImageGap ?? 0)[0] || null
       : null;
-    if (!payload) {
-      showAutoToast(
-        isNextChapterTarget
-          ? '下一章前段暂无女性人物画面，已跳过'
-          : '本页暂无女性人物画面，已跳过'
-      );
-      return;
-    }
+    if (!payload) return;
     const useAi = Boolean(readerSettings.autoGenUseAiPrompt);
     const focusWish = readerSettings.autoGenCustomFocus.trim() || undefined;
     autoTriggeredKeysRef.current.add(`p:${finalChapter.id}:${payload.paragraphIndex}`);
@@ -1453,15 +1441,7 @@ export function ReaderView({
     } else {
       onEnqueueImage(payload);
     }
-    showAutoToast(
-      useAi
-        ? isNextChapterTarget
-          ? `已将下一章第 ${payload.paragraphIndex + 1} 段交由 AI 提取提示词`
-          : `已将第 ${payload.paragraphIndex + 1} 段交由 AI 提取提示词`
-        : isNextChapterTarget
-          ? `已直发排队下一章第 ${payload.paragraphIndex + 1} 段女性画面`
-          : `已直发排队第 ${payload.paragraphIndex + 1} 段女性画面`
-    );
+    // Automatic page-turn generation stays silent unless an actual error occurs.
   }, [
     isPaginated,
     pageIndex,
