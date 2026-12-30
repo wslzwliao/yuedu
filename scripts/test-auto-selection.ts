@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import type { Book, Chapter, ChapterMemory, ImageEndpoint, ImageScheme } from '../src/types';
-import { generateAutoChapterPayloadsWithMemory, generateAutoParagraphPayloadWithMemory } from '../src/lib/autoIllustrator';
+import { filterAutoPayloadsByMinGap, generateAutoChapterPayloadsWithMemory, generateAutoParagraphPayloadWithMemory } from '../src/lib/autoIllustrator';
 
 const book = {
   id: 'book-memory-test',
@@ -133,5 +133,17 @@ const pageSelection = generateAutoParagraphPayloadWithMemory({
 });
 assert.ok(pageSelection, 'page-turn AI selection should use the active page window, not chapter start');
 assert.equal(pageSelection?.paragraphIndex, 1, 'page-turn selection must respect its smaller local character budget and return one image');
+
+const spaced = filterAutoPayloadsByMinGap(
+  [{ paragraphIndex: 2 }, { paragraphIndex: 8 }, { paragraphIndex: 14 }, { paragraphIndex: 20 }],
+  new Set([8]), 5
+);
+assert.deepEqual(spaced.map((item) => item.paragraphIndex), [2, 14, 20],
+  'minimum paragraph gap must exclude candidates too close to existing images and each other');
+const disabledGap = filterAutoPayloadsByMinGap(
+  [{ paragraphIndex: 2 }, { paragraphIndex: 3 }], new Set([2]), 0
+);
+assert.deepEqual(disabledGap.map((item) => item.paragraphIndex), [2, 3],
+  'zero gap must preserve legacy behavior');
 
 console.log('Automatic selection tests passed.');
