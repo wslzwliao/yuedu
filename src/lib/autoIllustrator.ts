@@ -138,7 +138,7 @@ export function generateAutoParagraphPayload(params: {
     stripTags = DEFAULT_STRIP_TAGS,
     customFocus,
     recentTexts = [],
-    maxSearchChars = 12000,
+    maxSearchChars = 2200,
   } = params;
 
   const cleanPara = (idx: number) =>
@@ -165,7 +165,7 @@ export function generateAutoParagraphPayload(params: {
     }
   }
 
-  const boundedChars = Math.max(1000, Math.min(100000, Math.round(maxSearchChars || 12000)));
+  const boundedChars = Math.max(1000, Math.min(100000, Math.round(maxSearchChars || 2200)));
   let consumedChars = 0;
   const allowedIndices = new Set<number>();
   for (const item of resolvedWindow) {
