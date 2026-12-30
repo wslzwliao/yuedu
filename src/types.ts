@@ -256,6 +256,8 @@ export interface CharacterCard {
   appearanceTags: string;
   /** User-editable Chinese source description for the English appearance prompt. */
   appearanceDescriptionZh?: string;
+  /** Persistent visible lettering, tattoos, runes or marks; exact wording may be Chinese or English. */
+  visualTextDetails?: string;
   bookId?: string; // undefined = global
   note?: string;
 }
