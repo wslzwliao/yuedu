@@ -353,6 +353,8 @@ export interface QueueTask {
   attemptedEndpointIds?: string[];
   /** Preview tasks are not saved to the gallery/database. */
   previewOnly?: boolean;
+  /** Image scheme that owns this preview result; keeps cards isolated. */
+  previewSchemeId?: string;
   /** TwinTail storyboard grouping; absent for ordinary single-image tasks. */
   storyboardBatchId?: string;
   storyboardFrameIndex?: number;
