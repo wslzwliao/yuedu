@@ -1,4 +1,6 @@
 import {
+  anthropicMessagesFromPipeline,
+  anthropicSystemFromPipeline,
   buildProviderRequest,
   responsesInputFromMessages,
   type ProviderProtocol,
@@ -219,8 +221,11 @@ export function prepareTwinTailClientBody(
           }
         : nativeAnthropicTagBridge
           ? (() => {
-              const body: Record<string, unknown> = { ...provider.body, messages: [...requestMessages] };
-              const system = typeof body.system === 'string' ? body.system : '';
+              const body: Record<string, unknown> = {
+                ...provider.body,
+                messages: requestMessages.filter((message) => message.role !== 'system' && message.role !== 'developer'),
+              };
+              const system = anthropicSystemFromPipeline(requestMessages);
               delete body.system;
               (body.messages as PipelineMessage[]).unshift({
                 role: 'system',
@@ -289,18 +294,27 @@ export function prepareTwinTailClientBody(
           delete body.__yueduGoogleNativeBridge;
         }
         if (input.protocol === 'anthropic' && nativeAnthropicTagBridge && Array.isArray(body.messages)) {
-          const messages = body.messages as Array<Record<string, unknown>>;
-          const bridgeIndex = messages.findIndex((message) =>
-            message?.role === 'system' && message?.name === anthropicSystemBridgeName
+          const messages = body.messages as PipelineMessage[];
+          const marker = '[COMPANION ILLUSTRATION METADATA MODE v1]';
+          const systemMessages = messages
+            .filter((message) => message.role === 'system' || message.role === 'developer')
+            .map((message) => {
+              if (message.name !== anthropicSystemBridgeName) return message;
+              const bridgeContent = contentText(message.content);
+              return {
+                ...message,
+                content: bridgeContent.startsWith(marker)
+                  ? bridgeContent.slice(marker.length).replace(/^\s*\n\s*\n/, '')
+                  : bridgeContent,
+              };
+            });
+          const restoredSystem = anthropicSystemFromPipeline(systemMessages);
+          if (restoredSystem) body.system = restoredSystem;
+          else if (typeof provider.body.system === 'string') body.system = provider.body.system;
+          else delete body.system;
+          body.messages = anthropicMessagesFromPipeline(
+            messages.filter((message) => message.role !== 'system' && message.role !== 'developer'),
           );
-          if (bridgeIndex >= 0) {
-            const bridge = messages.splice(bridgeIndex, 1)[0];
-            const bridgeContent = contentText(bridge.content);
-            const marker = '[COMPANION ILLUSTRATION METADATA MODE v1]';
-            body.system = bridgeContent.startsWith(marker)
-              ? bridgeContent.slice(marker.length).replace(/^\s*\n\s*\n/, '')
-              : bridgeContent;
-          }
         }
         if (input.protocol === 'responses') {
           if (Array.isArray(body.messages)) {
