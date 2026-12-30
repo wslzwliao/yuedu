@@ -276,10 +276,46 @@ export default function App() {
         return !matched || !locked.has(matched.id);
       });
       const merged = mergeCharacterDrafts(current, safeDrafts, bookId);
+      console.info('[yuedu:character-sync]', {
+        stage: 'merge',
+        bookId,
+        candidateCount: drafts.length,
+        acceptedCount: safeDrafts.length,
+        blockedByLockCount: drafts.length - safeDrafts.length,
+        added: merged.added,
+        updated: merged.updated,
+        matchedCount: merged.matchedIds.length,
+        result: merged.added + merged.updated > 0 ? 'changed' : 'unchanged',
+      });
       if (merged.added > 0 || merged.updated > 0) {
         charactersRef.current = merged.next;
         setCharacters(merged.next);
-        void saveKV('characters', merged.next);
+        void saveKV('characters', merged.next)
+          .then(() => {
+            console.info('[yuedu:character-sync]', {
+              stage: 'persist',
+              bookId,
+              added: merged.added,
+              updated: merged.updated,
+              result: 'saved',
+            });
+          })
+          .catch((error: unknown) => {
+            console.error('[yuedu:character-sync]', {
+              stage: 'persist',
+              bookId,
+              added: merged.added,
+              updated: merged.updated,
+              result: 'failed',
+              error: error instanceof Error ? error.message : String(error),
+            });
+          });
+      } else {
+        console.info('[yuedu:character-sync]', {
+          stage: 'persist',
+          bookId,
+          result: 'not-needed',
+        });
       }
       return merged.matchedIds;
     },
