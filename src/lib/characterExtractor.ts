@@ -350,6 +350,48 @@ export function buildCharacterSyncInstruction(
           .join('\n')
       : '（当前暂无已录入角色）';
 
+/**
+ * Keep ordinary appearance-tag synchronization isolated from prompt compilation.
+ * The model returns only the final tag set; its private reasoning is not part of the schema.
+ */
+function buildCharacterTagUpdateInstruction(formatHint: string, summary: string): string {
+  return [
+    '【角色标签更新模块】',
+    '请在同一次生图分析中完成角色标签核对，不要另发请求，也不要输出思维链或分析过程。',
+    '在返回 JSON 根对象中附加可选字段 "characters"；无变化时省略或返回 []。每个角色单独一项。',
+    `新增角色的 appearanceTags 使用${formatHint}；已有角色发生变化时，输出合并后的最新完整 appearanceTags，而不是只输出增量。`,
+    '将正文明确的新外貌特征合并进旧标签；保留未被正文改变的固有特征。没有依据的特征不猜测，不得用短标签覆盖已有详细标签。',
+    '必须区分长期外貌与当前画面状态：永久发色、瞳色、体貌等可更新角色卡；当前服装、妆容、姿势、表情、伤口、湿发等只用于本次画面，除非正文明确说明是长期变化。',
+    '纹身、胎记、文字、符文和印记仍只走 visualTextChanges 待审核，不写入 characters 自动更新。',
+    '图片提示词必须直接采用本次分析得到的最新角色外貌；新外貌与旧角色卡冲突时，以正文明确的新设定为准，同时保留未改变的特征。',
+    '每个角色必须独立输出，不能把多名角色合并为 girl/1girl。至少保留正文明确且有辨识度的发色、发型、瞳色、肤色、体型、脸部特征、服装和配饰；未提及的项目不编造。',
+    '新角色必须有明确身份及至少一项可辨识外貌依据；只有姓名或泛化性别标签时不新增。专属昵称/头衔可加入 aliases，普通称谓不得加入；关系说明写入 note。',
+    'gender、personality、history、status 仅在正文明确提供依据时填写。',
+    '格式示例："characters": [{"name":"角色全名","aliases":[],"appearanceTags":"完整英文外貌标签","note":"简短中文说明"}]',
+    `已有角色档案参考：\n${summary}`,
+  ].join('\n');
+}
+
+export function buildCharacterSyncInstruction(
+  existingCharacters: CharacterCard[],
+  promptMode: PromptMode,
+  options?: CharacterSyncRankOptions
+): string {
+  const formatHint =
+    promptMode === 'natural'
+      ? '英文 Danbooru 标签（逗号分隔）为主，可附带简短英文自然语言细节（外貌、发型发色、瞳色、年龄感与常服）'
+      : '英文 Danbooru 标签（逗号分隔，如 1girl, silver hair, blue eyes, navy cape）';
+  const ranked = rankCharactersForSync(existingCharacters, options);
+  const summary =
+    ranked.length > 0
+      ? ranked
+          .map(
+            (c) =>
+              `- ${c.name}${c.aliases.length > 0 ? `（别名：${c.aliases.join('/')}）` : ''}：${c.appearanceTags}`
+          )
+          .join('\n')
+      : '（当前暂无已录入角色）';
+
   return [
     '【角色卡自动同步（附加可选字段）】',
     '固定视觉文字/纹身/符文/印记必须另行写入根字段 visualTextChanges，不得混入 characters 自动同步，也不得直接修改已有角色卡。',
@@ -357,18 +399,7 @@ export function buildCharacterSyncInstruction(
     '新增用 action="add"，改变既有内容用 action="update" 并提供完整的新 details，只有正文明确说已洗去/解除/抹除/永久消失才用 action="remove"。不要把普通伤口、污渍、临时魔法效果当成固定印记。',
     '每项格式：{"name":"角色名或角色卡别名","action":"add|update|remove","details":"完整原文/图案/颜色/位置/样式（remove 可省略）","reason":"正文中明确依据的简短说明"}。没有候选时省略 visualTextChanges 或返回 []。',
     '必须准确匹配已有角色卡的姓名或别名；不确定归属、文字内容或位置时不要猜测，不要把其他人物的印记记到当前角色。此字段只提供待审核建议，绝不表示已保存。',
-    '请在返回 JSON 对象时额外包含可选字段 "characters"（数组，若无新角色且已有角色外貌无变化则省略或返回 []）：',
-    `1. 若正文出现尚未录入且有明确视觉描写的命名角色（忽略路人），新增一条；appearanceTags 使用${formatHint}。`,
-    '2. 若已有角色在本次正文中出现新的外貌、发型、服饰等变化，请结合原特征输出**最新且完整**的 appearanceTags（保留未变的发色/瞳色等固有特征，以最新描写替换已变化部分）。',
-    '3. 若某角色出现新的**高辨识度专有称呼/昵称/专属头衔**（如简称、道号、「狐族公主」），请补入 aliases；禁止把「公主、师姐、丫头、殿下、妻子、姑娘、大人」等泛称写进 aliases，人物关系（如「刘桑的妻子」「狐族公主」）请写进 note。',
-    '4. 若已有角色外貌和称呼都无变化，请勿重复输出。',
-    '格式示例："characters": [{"name":"角色全名","aliases":["专属简称/头衔"],"appearanceTags":"最新完整英文外貌","gender":"明确时填写","personality":"稳定性格","history":"明确经历","status":"当前状态","note":"简短中文说明与人物关系"}]',
-    '每个角色必须独立输出一条，绝不能把多名角色合并成一个 girl/1girl；正文出现多名有名字或明确身份的角色时，应逐一提取。',
-    'appearanceTags 必须是该角色可区分的完整视觉特征，不能只写 1girl、1boy、girl、woman、male、female、person、beautiful 等性别/类别/空泛词。至少尽可能覆盖正文明确给出的发色、发型、瞳色、肤色、体型、脸部特征、服装、配饰、纹身/文字/符文及其位置；未提及的项目不猜。',
-    '角色已有外貌必须保留；本段没有新视觉信息时不输出该角色，不得用短标签覆盖已有详细档案。新角色只有在正文有明确身份且至少有一项可辨识特征时才新增；若只有姓名没有视觉描写，暂不新增角色卡。',
-    '严格区分固有特征与临时状态：衣服、妆容、伤口、湿发等按正文语境记录；纹身、胎记、文字、符文等固定标记写入 visualTextChanges 待审核，不要混进普通外貌更新。',
-    'personality、history、status、gender 仅在正文明确提供依据时填写；不得推测或把暂时行为当成稳定性格。',
-    `已有角色档案参考：\n${summary}`,
+    buildCharacterTagUpdateInstruction(formatHint, summary),
   ].join('\n');
 }
 
