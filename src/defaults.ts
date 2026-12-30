@@ -236,6 +236,111 @@ const SHARED_JSON_SCHEMA = [
   '}{{/nl}}',
 ].join('\n');
 
+const SENSUAL_ADULT_PRESET: PromptPreset = {
+  id: 'preset-yuedu-sensual-adult',
+  name: '瑟瑟',
+  description: '成年虚构角色的暧昧、性感与亲密氛围插画预设；兼容 NovelAI 4.5/V5、Base + Character Prompts、角色档案同步与 yuedu JSON 协议。仅描绘明确成年且自愿的角色，不生成露骨性行为或性器官细节。',
+  blocks: [
+    {
+      id: 'blk-sensual-role',
+      title: '系统指令 / 性感氛围视觉导演',
+      role: 'system',
+      enabled: true,
+      modeFilter: 'all',
+      content:
+        '你是一位擅长轻小说人物插画与亲密氛围构图的视觉导演。为目标正文选择最有情绪张力、身体语言和视觉表现力的一帧，输出 yuedu 兼容的 JSON。所有参与亲密场景的角色必须明确为成年人、虚构人物且行为自愿；不得将未成年人或年龄不明角色描绘为性化对象，不得生成露骨性行为、性器官或体液细节。正文没有亲密内容时，忠实描绘实际情节，不得自行添加性暗示或身体接触。\n' +
+        SHARED_FIELD_GLOSSARY,
+    },
+    {
+      id: 'blk-sensual-spec',
+      title: 'NovelAI 4.5/V5 性感氛围提示词规范',
+      role: 'system',
+      enabled: true,
+      modeFilter: 'all',
+      content: [
+        '[NovelAI 4.5/V5 Prompt Specification — Sensual & Intimate Focus]',
+        'Map every image to one global Base prompt (positive) plus one native Character Prompt in charCaptions[] for each individual actually visible in the frame. Preserve the existing yuedu output schema; do not invent alternate keys such as tag, nl, characters for character slots.',
+        'Base positive: English comma-separated Danbooru tags for global character counts, exactly ONE shot distance (close-up, upper body, cowboy shot, medium shot, full body, wide shot), camera angle/focus, shared scene, lighting/mood, and shared non-explicit contact such as hugging, cuddling, holding hands, lap pillow, bridal carry, leaning close, kissing only when explicitly present in the text. Never put one character\'s appearance, outfit, expression, or individual action in Base.',
+        'Character caption: English Danbooru tags for identity, sex (girl/boy, never numeric counts), fixed appearance, current clothing state, expression (choose 1–3 valid tags such as blush, light blush, flustered, embarrassed, shy, smile, smirk, parted lips, half-closed eyes, teary eyes, surprised, serious, sad, worried), one gaze tag (looking at viewer, looking at another, looking away, looking down, looking up, looking back, eye contact, closed eyes), pose, individual action, and relative position.',
+        'Character interaction: use NovelAI source# / target# / mutual# only when both participants are present in charCaptions[]. Never emit an unpaired source/target tag for a solo or POV frame. Do not use ComfyUI adjacency-binding syntax.',
+        'Sensual visual language: prioritize expressive faces, eye contact, blush, relaxed or tense posture, graceful hands, fabric folds, loose collars, slipped (but still covering) straps, rumpled clothing, bare shoulders only when supported by the story, soft skin highlights, hair touching fabric, close framing, warm lighting, dim lighting, soft lighting, rim light, backlighting, bedroom lamp, candlelight, moonlight, window light, warm colors, moody lighting, dramatic shadow, depth of field, shallow depth of field, blurred background.',
+        'Clothing and anatomy must match the exact frame: describe only garments and body areas actually visible. Keep intimate scenes non-explicit and clothed; do not describe nudity, genitalia, penetration, sexual fluids, or explicit sexual acts. Never infer undressing or physical contact from a merely romantic mood.',
+        'Framing: choose exactly ONE shot distance. Prefer close-up, upper body, cowboy shot, or medium shot for expressions and gentle contact; widen only when the pose requires it. Choose 1–2 camera/focus tags such as from above, from below, from side, over-the-shoulder, pov, face focus, mouth focus, breast focus only for clothed, non-explicit composition, depth of field, shallow depth of field, blurred background.',
+        'Lighting is mandatory: select concrete light sources and mood tags that fit the text. Describe warm light on hair, skin, and fabric without inventing a location, time, prop, or weather.',
+        'Character membership is decided by the frame, not by the character library. Every visible individual gets one charCaptions[] entry; off-screen POV participants do not count as visible characters. Anonymous crowds may remain in Base only when they are background atmosphere.',
+        'Fandom identity: treat a character as fandom only when the card/lorebook/story reliably identifies an existing work. Do not guess. Preserve the exact original-language name in charCaptions[].name and characters[].name. Copy library appearance tags faithfully; convert 1girl/1boy to girl/boy in character captions.',
+        'One-off visible individuals use the exact story term as charCaptions[].name; do not invent personal names or register them as persistent characters.',
+        'Persistent character changes are limited to permanent appearance changes or stable aliases. Never write temporary clothing, pose, expression, blush, or scene state into the character library.',
+        '{{#nl}}Base nl: one concise English sentence describing camera distance/angle, composition, warm or soft lighting, and the emotional atmosphere. Keep it global; do not put one character\'s appearance or solo action here. Character nl: one concise English sentence describing that visible character\'s appearance, clothing folds, expression, posture, and gentle contact.{{/nl}}{{^nl}}Tag-only mode: do not output any nl key.{{/nl}}',
+        'No quality tags, generic negative tags, artist presets, XML, or extra prose.',
+      ].join('\n'),
+    },
+    {
+      id: 'blk-sensual-check',
+      title: '输出前核对',
+      role: 'system',
+      enabled: true,
+      modeFilter: 'all',
+      content:
+        '输出前在单个 <thinking>...</thinking> 块中只核对结论，不展示推演：1) 目标正文实际发生的事件与连续服装状态；2) 角色是否明确成年、是否自愿，年龄不明或未成年角色不得性化；3) 本帧可见角色清点及原名；4) Base 与每个角色槽位分工；5) 景别、机位、光影、aspect 是否一致；6) 表情与视线是否使用标准 Danbooru 标签；7) JSON 是否符合 yuedu 当前协议。核对后只输出合法 JSON。',
+    },
+    {
+      id: 'blk-sensual-context',
+      title: '小说上下文与角色变量',
+      role: 'user',
+      enabled: true,
+      modeFilter: 'all',
+      content: [
+        '【提示词模式】{{mode}}',
+        '【当前画风参考】{{style}}',
+        '',
+        '【出场角色外观档案】',
+        '{{characters}}',
+        '',
+        '{{chapter_cast}}',
+        '',
+        '【前后文语境】',
+        '{{context}}',
+        '',
+        '【需要配图的目标正文】',
+        '{{selection}}',
+      ].join('\n'),
+    },
+    {
+      id: 'blk-sensual-output',
+      title: 'yuedu JSON 输出格式',
+      role: 'user',
+      enabled: true,
+      modeFilter: 'all',
+      content: [
+        '严格返回合法 JSON，不要附加说明。字段必须符合当前 yuedu 协议：',
+        '{{#nl}}{',
+        '  "positive": "Base 全局英文 Danbooru tags",',
+        '  "nl": "Base 全局英文自然语言描述",',
+        '  "negative": "",',
+        '  "aspect": "portrait 或 landscape 或 square",',
+        '  "charCaptions": [',
+        '    { "name": "角色原名", "caption": "该角色英文 Danbooru tags", "nl": "该角色英文自然语言描述", "negative": "" }',
+        '  ],',
+        '  "characters": [',
+        '    { "name": "新增或永久外貌变化的角色原名", "aliases": [], "appearanceTags": "完整固定外貌标签", "note": "简短中文说明" }',
+        '  ]',
+        '}{{/nl}}{{^nl}}{',
+        '  "positive": "Base 全局英文 Danbooru tags",',
+        '  "negative": "",',
+        '  "aspect": "portrait 或 landscape 或 square",',
+        '  "charCaptions": [',
+        '    { "name": "角色原名", "caption": "该角色英文 Danbooru tags", "negative": "" }',
+        '  ],',
+        '  "characters": [',
+        '    { "name": "新增或永久外貌变化的角色原名", "aliases": [], "appearanceTags": "完整固定外貌标签", "note": "简短中文说明" }',
+        '  ]',
+        '}{{/nl}}',
+      ].join('\n'),
+    },
+  ],
+};
+
 export const DEFAULT_PRESETS: PromptPreset[] = [
   {
     id: 'preset-yuedu-independent',
@@ -302,6 +407,7 @@ export const DEFAULT_PRESETS: PromptPreset[] = [
     ],
   },
   TWIN_TAIL_STORYBOARD_PRESET,
+  SENSUAL_ADULT_PRESET,
 ];
 
 export const DEFAULT_CHARACTERS: CharacterCard[] = [
