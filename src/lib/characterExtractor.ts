@@ -27,7 +27,7 @@ export function buildCharacterExtractionMessages(params: {
   const existingSummary =
     existingCharacters.length > 0
       ? existingCharacters
-          .map((c) => `- ${c.name}（别名：${c.aliases.join('、') || '无'}）：${c.appearanceTags}`)
+          .map((c) => `- ${c.name}（别名：${c.aliases.join('、') || '无'}）：英文提示词=${c.appearanceTags || '空'}；中文外貌介绍=${c.appearanceDescriptionZh || '空'}；固定视觉特征=${c.visualTextDetails || '空'}；服装档案=${(c.outfits || []).map((o) => `${o.name}：${o.description}`).join('；') || '空'}`)
           .join('\n')
       : '（当前暂无已录入角色）';
 
