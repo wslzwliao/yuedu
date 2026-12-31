@@ -470,6 +470,71 @@ export function parseCharacterUpdatesFromRaw(
   return results;
 }
 
+/**
+ * Extract only high-confidence, persistent appearance descriptors from TwinTail's
+ * images[].characters[].tag payload. The plugin's native changes protocol remains
+ * review-only and is intentionally not inspected here.
+ */
+export function parseTwinTailCharacterAppearanceUpdates(
+  raw: string,
+  existingCharacters: CharacterCard[]
+): ExtractedCharacterDraft[] {
+  const stripped = raw.trim().replace(/<thinking>[\\s\\S]*?<\\/thinking>/gi, '').trim();
+  const start = stripped.indexOf('{');
+  const end = stripped.lastIndexOf('}');
+  if (start < 0 || end <= start) return [];
+  let root: unknown;
+  try { root = JSON.parse(stripped.slice(start, end + 1)); } catch { return []; }
+  if (!root || typeof root !== 'object') return [];
+  const images = (root as { images?: unknown }).images;
+  if (!Array.isArray(images)) return [];
+
+  const stableTag = (tag: string): boolean => {
+    const value = tag.trim().toLowerCase().replace(/_/g, ' ');
+    if (!value || value.length > 64) return false;
+    return /^(?:[a-z -]+ hair|(?:black|white|red|blue|green|brown|blonde|silver|grey|gray|pink|purple|orange|golden|auburn|platinum blonde|multicolored) hair|(?:long|short|medium|very long|very short|ponytail|twintails|braided|curly|wavy|straight|messy|bob cut|hime cut) hair|(?:red|blue|green|brown|black|grey|gray|purple|pink|amber|golden|violet|heterochromia|two tone) eyes|(?:fair|pale|dark|tan|olive|brown) skin|(?:slim|petite|tall|short stature|muscular|athletic|curvy|slender|toned|large breasts|small breasts|flat chest|freckles|dimples|pointed ears|elf ears|horns|wings))$/.test(value);
+  };
+  const byName = new Map<string, CharacterCard>();
+  existingCharacters.forEach((character) => {
+    byName.set(character.name.trim().toLowerCase(), character);
+    character.aliases.forEach((alias) => byName.set(alias.trim().toLowerCase(), character));
+  });
+  const results = new Map<string, ExtractedCharacterDraft>();
+  for (const image of images) {
+    if (!image || typeof image !== 'object') continue;
+    const people = (image as { characters?: unknown }).characters;
+    if (!Array.isArray(people)) continue;
+    for (const person of people) {
+      if (!person || typeof person !== 'object') continue;
+      const record = person as Record<string, unknown>;
+      const name = typeof record.name === 'string' ? record.name.trim() : '';
+      const tag = typeof record.tag === 'string' ? record.tag : '';
+      if (!name || !tag) continue;
+      const matched = byName.get(name.toLowerCase());
+      // Do not create cards from a storyboard label that cannot be matched reliably.
+      if (!matched) continue;
+      const stable = tag.split(/[,，;；\\n]+/).map((part) => part.trim()).filter(stableTag);
+      if (stable.length === 0) continue;
+      const oldTags = matched.appearanceTags.split(/[,，]+/).map((part) => part.trim()).filter(Boolean);
+      const merged = [...oldTags];
+      const seen = new Set(oldTags.map((part) => part.toLowerCase()));
+      stable.forEach((part) => {
+        if (!seen.has(part.toLowerCase())) { seen.add(part.toLowerCase()); merged.push(part); }
+      });
+      const appearanceTags = merged.join(', ');
+      if (appearanceTags === matched.appearanceTags) continue;
+      results.set(matched.id, {
+        name: matched.name,
+        aliases: matched.aliases,
+        appearanceTags,
+        note: matched.note || '',
+        matchedExistingId: matched.id,
+      });
+    }
+  }
+  return [...results.values()];
+}
+
 export function mergeCharacterDrafts(
   existing: CharacterCard[],
   drafts: ExtractedCharacterDraft[],
