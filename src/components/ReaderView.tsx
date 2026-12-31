@@ -935,7 +935,7 @@ export function ReaderView({
       const recent = recentAutoTextsRef.current.get(targetChapter.id) || [];
       recentAutoTextsRef.current.set(targetChapter.id, [...recent.slice(-9), payload.rawSelection]);
       if (useAi) {
-        onEnqueueFromSelection(targetChapter, payload.paragraphIndex, payload.rawSelection, focusWish, 'preset');
+        onEnqueueFromSelection(targetChapter, payload.paragraphIndex, payload.rawSelection, focusWish, 'single');
       } else {
         onEnqueueImage(payload);
       }
@@ -1039,7 +1039,7 @@ export function ReaderView({
 
         const sceneWish = [focusWish, payload.requiresContextualInference ? "【自动选段剧情推断模式】结合目标正文及紧邻前后文，围绕最近出现的目标性别角色，结合角色卡和前后文推断其在当前剧情时点最合理、最连贯的动作或状态，并将其作为画面主体；不要只复述原文，也不要创造新事件、改变地点或改写事件结果。对正文或角色卡明确为成年人的女性，可在符合剧情和人物性格的前提下，优先采用性感、妩媚、有吸引力的视觉表达，例如优雅的身形线条、合身服装、姿态、眼神和氛围，不要无依据添加脱衣或性行为。角色年龄不明确或未成年时，严格保留原作年龄与体型设定，不得推定成年或使用性感化描写。" : ''].filter(Boolean).join('\n');
 
-        onEnqueueFromSelection(chapter, payload.paragraphIndex, payload.rawSelection, sceneWish || undefined, 'preset');
+        onEnqueueFromSelection(chapter, payload.paragraphIndex, payload.rawSelection, sceneWish || undefined, 'single');
       } else {
         onEnqueueImage(payload);
       }
@@ -1472,7 +1472,7 @@ export function ReaderView({
 
       const sceneWish = [focusWish, payload.requiresContextualInference ? "【自动选段剧情推断模式】结合目标正文及紧邻前后文，围绕最近出现的目标性别角色，结合角色卡和前后文推断其在当前剧情时点最合理、最连贯的动作或状态，并将其作为画面主体；不要只复述原文，也不要创造新事件、改变地点或改写事件结果。对正文或角色卡明确为成年人的女性，可在符合剧情和人物性格的前提下，优先采用性感、妩媚、有吸引力的视觉表达，例如优雅的身形线条、合身服装、姿态、眼神和氛围，不要无依据添加脱衣或性行为。角色年龄不明确或未成年时，严格保留原作年龄与体型设定，不得推定成年或使用性感化描写。" : ''].filter(Boolean).join('\n');
 
-      onEnqueueFromSelection(finalChapter, payload.paragraphIndex, payload.rawSelection, sceneWish || undefined, 'preset');
+      onEnqueueFromSelection(finalChapter, payload.paragraphIndex, payload.rawSelection, sceneWish || undefined, 'single');
     } else {
       onEnqueueImage(payload);
     }
