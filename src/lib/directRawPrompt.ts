@@ -856,7 +856,6 @@ export function buildDirectRawPrompt(params: {
 
   const bodyParts = [
     AGE_CONSISTENCY_INSTRUCTION,
-    genderClothingRule,
     leadPart,
     ...(genderClothingRule ? [genderClothingRule] : []),
     ...(wish ? [wish] : []),
