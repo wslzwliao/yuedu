@@ -746,8 +746,11 @@ export function ReaderView({
     return () => { cancelled = true; };
   }, [book?.id, chapter?.id]);
 
-  const persistChapterIllustrationMemory = useCallback(async (target: Chapter, payloads: AutoEnqueuePayload[]) => {
-    if (!readerSettings.chapterMemoryEnabled || !readerSettings.autoGenChapter || !payloads.length) return;
+  const persistChapterIllustrationMemory = useCallback(async (target: Chapter, payloads: AutoEnqueuePayload[], source: 'auto' | 'manual-selection' = 'auto') => {
+    if (!readerSettings.chapterMemoryEnabled || (source === 'auto' && !readerSettings.autoGenChapter) || !payloads.length) {
+      console.info('[yuedu:chapter-memory]', { stage: 'skipped', bookId: target.bookId, chapterId: target.id, source, reason: !readerSettings.chapterMemoryEnabled ? 'memory-disabled' : source === 'auto' && !readerSettings.autoGenChapter ? 'auto-chapter-disabled' : 'empty-payloads', payloadCount: payloads.length });
+      return;
+    }
     const requestId = 'chapter:' + target.id + ':' + Date.now().toString(36);
     console.info('[yuedu:chapter-memory]', { stage: 'build-start', requestId, bookId: target.bookId, chapterId: target.id, payloadCount: payloads.length });
     try {
@@ -4220,6 +4223,7 @@ export function ReaderView({
                     const pref = (readerSettings.manualGenPreference || '').trim();
                     const pickedText = effectiveText;
                     closeSelectionModal();
+                    void persistChapterIllustrationMemory(chapter, [{ paragraphIndex: anchorParaIdx, rawSelection: pickedText, characterIds: [] }], 'manual-selection');
                     onEnqueueFromSelection(chapter, anchorParaIdx, pickedText, pref || undefined);
                     showAutoToast(usingFreeSel ? '已按划选文字转入后台生成' : '已转入后台自动生成');
                   }}
