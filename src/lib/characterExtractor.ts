@@ -479,7 +479,7 @@ export function parseTwinTailCharacterAppearanceUpdates(
   raw: string,
   existingCharacters: CharacterCard[]
 ): ExtractedCharacterDraft[] {
-  const stripped = raw.trim().replace(/<thinking>[\\s\\S]*?<\\/thinking>/gi, '').trim();
+  const stripped = raw.trim().replace(/<thinking>[\s\S]*?<\/thinking>/gi, '').trim();
   const start = stripped.indexOf('{');
   const end = stripped.lastIndexOf('}');
   if (start < 0 || end <= start) return [];
@@ -513,7 +513,7 @@ export function parseTwinTailCharacterAppearanceUpdates(
       const matched = byName.get(name.toLowerCase());
       // Do not create cards from a storyboard label that cannot be matched reliably.
       if (!matched) continue;
-      const stable = tag.split(/[,，;；\\n]+/).map((part) => part.trim()).filter(stableTag);
+      const stable = tag.split(/[,，;；\n]+/).map((part) => part.trim()).filter(stableTag);
       if (stable.length === 0) continue;
       const oldTags = matched.appearanceTags.split(/[,，]+/).map((part) => part.trim()).filter(Boolean);
       const merged = [...oldTags];
