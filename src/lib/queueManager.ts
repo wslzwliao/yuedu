@@ -279,7 +279,7 @@ class ImageQueueManager {
           matchedChars,
           scheme,
           promptMode,
-          femaleFocus: false,
+          audience: 'neutral',
           userWish: (input.userWish || task.userWish || '').trim(),
         });
         const translatedBody = await translateRawTextForPrompt(direct.bodyPrompt, cloudConfig);
@@ -908,7 +908,7 @@ class ImageQueueManager {
           matchedChars,
           scheme,
           promptMode,
-          femaleFocus: false,
+          audience: 'neutral',
           userWish: (input.userWish || task.userWish || '').trim(),
         });
         const translatedBody = await translateRawTextForPrompt(direct.bodyPrompt, cloudConfig);
