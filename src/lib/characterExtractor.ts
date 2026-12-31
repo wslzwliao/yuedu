@@ -528,7 +528,8 @@ export function parseTwinTailCharacterAppearanceUpdates(
   try { root = JSON.parse(stripped.slice(start, end + 1)); } catch { return []; }
   if (!root || typeof root !== 'object') return [];
   const images = (root as { images?: unknown }).images;
-  if (!Array.isArray(images)) return [];
+  const changes = (root as { changes?: unknown }).changes;
+  if (!Array.isArray(images) && !Array.isArray(changes)) return [];
 
   const stableTag = (tag: string): boolean => {
     const value = tag.trim().toLowerCase().replace(/_/g, ' ');
@@ -541,7 +542,7 @@ export function parseTwinTailCharacterAppearanceUpdates(
     character.aliases.forEach((alias) => byName.set(alias.trim().toLowerCase(), character));
   });
   const results = new Map<string, ExtractedCharacterDraft>();
-  for (const image of images) {
+  for (const image of Array.isArray(images) ? images : []) {
     if (!image || typeof image !== 'object') continue;
     const people = (image as { characters?: unknown }).characters;
     if (!Array.isArray(people)) continue;
@@ -571,6 +572,59 @@ export function parseTwinTailCharacterAppearanceUpdates(
         note: matched.note || '',
         matchedExistingId: matched.id,
       });
+    }
+  }
+  // TwinTail's native changes[] is a separate, explicit source of character-card updates.
+  // Only persistent tattoo/mark fields and reusable clothing descriptions are mapped here;
+  // temporary pose, exposure, emotion and scene effects are never stored as stable appearance.
+  for (const entry of Array.isArray(changes) ? changes : []) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const name = typeof record.name === 'string' ? record.name.trim() : '';
+    const field = typeof record.field === 'string' ? record.field.trim().toLowerCase() : '';
+    const value = typeof record.value === 'string' ? record.value.trim().slice(0, 2000) : '';
+    if (!name || !value) continue;
+    const matched = byName.get(name.toLowerCase());
+    if (!matched) continue;
+    const draft = results.get(matched.id) || {
+      name: matched.name,
+      aliases: matched.aliases,
+      appearanceTags: matched.appearanceTags,
+      note: matched.note || '',
+      matchedExistingId: matched.id,
+    };
+    if (['tattoo', 'visualtextdetails', 'visual_text_details', 'permanent_mark', 'mark'].includes(field)) {
+      const old = draft.visualTextDetails || matched.visualTextDetails || '';
+      const parts = old.split(/[；;\\n]+/).map((part) => part.trim()).filter(Boolean);
+      if (!parts.some((part) => part.toLowerCase() === value.toLowerCase())) {
+        draft.visualTextDetails = [...parts, value].join('；');
+      }
+    } else if (['clothing', 'outfit', '服装', '衣着'].includes(field)) {
+      // Remove momentary wearing/pose notes before archiving a reusable outfit template.
+      const reusable = value
+        .replace(/[,，;；]\\s*(?:lower hem|hem|sleeves?|collar|apron|coat|clothes?)\\s+(?:partially |slightly )?(?:lifted|opened|pulled|rolled|loosened)[^,，;；]*/gi, '')
+        .replace(/[,，;；]\\s*(?:currently|temporarily|partially|slightly)\\s+(?:lifted|opened|pulled|removed|unfastened)[^,，;；]*/gi, '')
+        .trim();
+      if (reusable) {
+        const lower = reusable.toLowerCase();
+        const outfitName = /maid/.test(lower) ? '战斗女仆装'
+          : /armor|armou?r/.test(lower) ? '铠甲服装'
+          : /dress/.test(lower) ? '连衣裙'
+          : /uniform/.test(lower) ? '制服'
+          : '当前服装';
+        const outfits = [...(draft.outfits || matched.outfits || [])];
+        const same = outfits.findIndex((outfit) => outfit.name === outfitName);
+        const outfit = { id: same >= 0 ? outfits[same].id : 'outfit-twintail-' + matched.id + '-' + outfits.length, name: outfitName, description: reusable };
+        if (same >= 0) outfits[same] = outfit;
+        else if (outfits.length < 4) outfits.push(outfit);
+        draft.outfits = outfits;
+      }
+    } else if (['appearance', 'appearance_tags', 'appearanceTags'.toLowerCase()].includes(field)) {
+      const stable = value.split(/[,，;；\\n]+/).map((part) => part.trim()).filter(stableTag);
+      if (stable.length) draft.appearanceTags = mergeAppearanceTags(draft.appearanceTags, stable.join(', '));
+    }
+    if (draft.visualTextDetails || draft.outfits?.length || draft.appearanceTags !== matched.appearanceTags) {
+      results.set(matched.id, draft);
     }
   }
   return [...results.values()];
