@@ -42,7 +42,7 @@ import {
   STRICT_SCENE_BOUNDARY_INSTRUCTION,
 } from './promptBuilder';
 import { applyConversion, stripCustomXmlTags } from './textEngine';
-import { buildDirectRawPrompt } from './directRawPrompt';
+import { buildDirectRawPrompt, isProbablyMaleOnlyCharacter, removeFemaleSpecificSchemeTagsForMaleCharacters } from './directRawPrompt';
 import { translateRawTextForPrompt } from './translator';
 import { fetchAiWithRotation } from './aiEndpointRouter';
 import { applyTwinTailStoryboardFramePolicy, isTwinTailBaiBaiImageRequest, parseTwinTailStoryboardOutput, prepareTwinTailIllustrationMessages, validateTwinTailStoryboard } from './twintailIllustrationAdapter';
@@ -273,6 +273,7 @@ class ImageQueueManager {
         const promptMode: PromptMode =
           scheme.preferredPromptMode ||
           (isNaturalLanguageModel(scheme.model) ? 'natural' : openaiConfig?.promptMode || 'tags');
+        const genderScheme = removeFemaleSpecificSchemeTagsForMaleCharacters(scheme, matchedChars.some(isProbablyMaleOnlyCharacter));
         const direct = buildDirectRawPrompt({
           rawText: fallbackText,
           matchedChars,
@@ -282,14 +283,14 @@ class ImageQueueManager {
           userWish: (input.userWish || task.userWish || '').trim(),
         });
         const translatedBody = await translateRawTextForPrompt(direct.bodyPrompt, cloudConfig);
-        const finalPositive = combineFullPrompt(translatedBody.text, scheme);
+        const finalPositive = combineFullPrompt(translatedBody.text, genderScheme);
         const dims = resolveDimensions(scheme);
         task.endpointId = endpoint.id;
         task.endpointName = endpoint.name;
         task.characterIds = direct.matchedChars.map((c) => c.id);
-        task.prefixPrompt = scheme.prefixPrompt.trim();
+        task.prefixPrompt = genderScheme.prefixPrompt.trim();
         task.bodyPrompt = translatedBody.text.trim();
-        task.suffixPrompt = scheme.suffixPrompt.trim();
+        task.suffixPrompt = genderScheme.suffixPrompt.trim();
         task.positivePrompt = finalPositive;
         task.negativePrompt = direct.negativePrompt;
         task.schemeName = scheme.name;
@@ -770,6 +771,8 @@ class ImageQueueManager {
           // A fixed scheme aspect is authoritative for every frame; only auto schemes may use TwinTail's per-frame suggestion.
           const frameDims = resolveDimensions(scheme, frameParsed.aspect);
           const frameBody = cleanedFramePositive.trim();
+          const frameHasMale = Boolean(cleanedFrameCaptions?.some((slot) => /\\b(?:boy|male|man|gentleman)\\b/i.test(slot.caption)));
+          const frameScheme = removeFemaleSpecificSchemeTagsForMaleCharacters(scheme, frameHasMale);
           return {
             ...task,
             id: `job-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}-${frameIndex}`,
@@ -778,10 +781,10 @@ class ImageQueueManager {
             endpointId: endpoint.id,
             endpointName: endpoint.name,
             characterIds: finalCharIds,
-            prefixPrompt: scheme.prefixPrompt.trim(),
+            prefixPrompt: frameScheme.prefixPrompt.trim(),
             bodyPrompt: frameBody,
-            suffixPrompt: scheme.suffixPrompt.trim(),
-            positivePrompt: combineFullPrompt(frameBody, scheme),
+            suffixPrompt: frameScheme.suffixPrompt.trim(),
+            positivePrompt: combineFullPrompt(frameBody, frameScheme),
             negativePrompt: [scheme.negativePrompt, cleanedFrameNegative].map((s) => s.trim()).filter(Boolean).join(', '),
             charCaptions: cleanedFrameCaptions && cleanedFrameCaptions.length > 0 ? cleanedFrameCaptions : undefined,
             schemeName: scheme.name,
@@ -832,7 +835,9 @@ class ImageQueueManager {
             : {}),
         }))
         .filter((slot) => slot.caption.trim().length > 0);
-      const finalPositive = combineFullPrompt(cleanedPositive, scheme);
+      const hasMaleCaption = Boolean(cleanedCharCaptions?.some((slot) => /\\b(?:boy|male|man|gentleman)\\b/i.test(slot.caption)));
+      const promptScheme = removeFemaleSpecificSchemeTagsForMaleCharacters(scheme, hasMaleCaption);
+      const finalPositive = combineFullPrompt(cleanedPositive, promptScheme);
       const finalNegative = [scheme.negativePrompt, cleanedNegative]
         .map((s) => s.trim())
         .filter(Boolean)
@@ -842,9 +847,9 @@ class ImageQueueManager {
       task.endpointId = endpoint.id;
       task.endpointName = endpoint.name;
       task.characterIds = finalCharIds;
-      task.prefixPrompt = scheme.prefixPrompt.trim();
+      task.prefixPrompt = promptScheme.prefixPrompt.trim();
       task.bodyPrompt = cleanedPositive.trim();
-      task.suffixPrompt = scheme.suffixPrompt.trim();
+      task.suffixPrompt = promptScheme.suffixPrompt.trim();
       task.positivePrompt = finalPositive;
       task.negativePrompt = finalNegative;
       task.charCaptions =
@@ -897,6 +902,7 @@ class ImageQueueManager {
         const promptMode: PromptMode =
           scheme.preferredPromptMode ||
           (isNaturalLanguageModel(scheme.model) ? 'natural' : openaiConfig?.promptMode || 'tags');
+        const genderScheme = removeFemaleSpecificSchemeTagsForMaleCharacters(scheme, matchedChars.some(isProbablyMaleOnlyCharacter));
         const direct = buildDirectRawPrompt({
           rawText: fallbackText,
           matchedChars,
@@ -906,14 +912,14 @@ class ImageQueueManager {
           userWish: (input.userWish || task.userWish || '').trim(),
         });
         const translatedBody = await translateRawTextForPrompt(direct.bodyPrompt, cloudConfig);
-        const finalPositive = combineFullPrompt(translatedBody.text, scheme);
+        const finalPositive = combineFullPrompt(translatedBody.text, genderScheme);
         const dims = resolveDimensions(scheme);
         task.endpointId = endpoint.id;
         task.endpointName = endpoint.name;
         task.characterIds = direct.matchedChars.map((c) => c.id);
-        task.prefixPrompt = scheme.prefixPrompt.trim();
+        task.prefixPrompt = genderScheme.prefixPrompt.trim();
         task.bodyPrompt = translatedBody.text.trim();
-        task.suffixPrompt = scheme.suffixPrompt.trim();
+        task.suffixPrompt = genderScheme.suffixPrompt.trim();
         task.positivePrompt = finalPositive;
         task.negativePrompt = direct.negativePrompt;
         task.charCaptions = undefined;
