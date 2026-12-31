@@ -404,3 +404,13 @@
 - 章节里只有角色姓名/人物名单，不算角色外貌资料，也不能据此判定角色卡完整；章节状态不能覆盖角色卡固定外貌。
 - 当前章节记忆仍只由已选生图正文片段本地整理，不扫描未选的整章，也不额外调用 AI。正文未选中、未进入本次提炼上下文的旧章节描述不能保证被自动发现。
 - 相关实现文件：`src/lib/characterExtractor.ts`、`src/lib/chapterMemory.ts`、`src/components/ReaderView.tsx`。仍需等待 GitHub Actions，并用实际模型输出验证模型是否按字段返回完整数据。
+
+## TwinTail 柏宝绘结果同步自带角色卡（2026-12-31）
+
+- 无需启用蜀山。角色卡同步直接在 yuedu 的 TwinTail 分镜结果解析后执行，适用于当前柏宝绘 submit_story_output 解包后的原始 JSON。
+- parseTwinTailCharacterAppearanceUpdates() 现在同时读取 images[].characters[].tag 与 TwinTail 原生 changes[]。
+- 只处理明确、可持久化字段：field="clothing" 转成可复用服装档案（过滤明显的临时掀起/敞开等穿着状态）；field="tattoo" 转成固定视觉特征；field="appearance_description" 等中文描述字段补入中文外貌介绍；appearance/traits 仅保留白名单内稳定外貌标签。
+- 所有变更必须精确匹配已有角色姓名或别名；不自动创建身份不明的新角色。临时动作、表情、裸露、湿发、魔力发光等不写入固定外貌。
+- TwinTail 原始 changes 仍原样保存在分镜/章节记录中；新增同步只构建角色卡草稿，不改写插件原始 JSON，也不把临时状态强行写成永久设定。
+- 队列提示词已要求柏宝绘对明确存在的永久纹身/淫纹等输出 tattoo，服装主体输出 clothing，稳定外貌补充输出 appearance 或中文外貌描述字段。
+- 已增加核心测试覆盖：服装档案、永久淫纹、中文外貌介绍，以及从服装描述中剔除临时掀起状态。
