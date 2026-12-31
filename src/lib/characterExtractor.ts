@@ -419,7 +419,7 @@ const GENERIC_APPEARANCE_ONLY = new Set([
 function hasSpecificAppearance(appearanceTags: string): boolean {
   const normalized = appearanceTags.trim().toLowerCase();
   if (!normalized) return false;
-  const parts = normalized.split(/[,，;；\\n]+/).map((part) => part.trim()).filter(Boolean);
+  const parts = normalized.split(/[,，;；\n]+/).map((part) => part.trim()).filter(Boolean);
   const specific = parts.filter((part) => !GENERIC_APPEARANCE_ONLY.has(part));
   // Do not allow a category label such as "1girl" to create or overwrite a character card.
   return specific.length > 0 && (parts.length > 1 || specific.some((part) => part.length >= 8));
@@ -595,15 +595,15 @@ export function parseTwinTailCharacterAppearanceUpdates(
     };
     if (['tattoo', 'visualtextdetails', 'visual_text_details', 'permanent_mark', 'mark'].includes(field)) {
       const old = draft.visualTextDetails || matched.visualTextDetails || '';
-      const parts = old.split(/[；;\\n]+/).map((part) => part.trim()).filter(Boolean);
+      const parts = old.split(/[；;\n]+/).map((part) => part.trim()).filter(Boolean);
       if (!parts.some((part) => part.toLowerCase() === value.toLowerCase())) {
         draft.visualTextDetails = [...parts, value].join('；');
       }
     } else if (['clothing', 'outfit', '服装', '衣着'].includes(field)) {
       // Remove momentary wearing/pose notes before archiving a reusable outfit template.
       const reusable = value
-        .replace(/[,，;；]\\s*(?:lower hem|hem|sleeves?|collar|apron|coat|clothes?)\\s+(?:partially |slightly )?(?:lifted|opened|pulled|rolled|loosened)[^,，;；]*/gi, '')
-        .replace(/[,，;；]\\s*(?:currently|temporarily|partially|slightly)\\s+(?:lifted|opened|pulled|removed|unfastened)[^,，;；]*/gi, '')
+        .replace(/[,，;；]\s*(?:lower hem|hem|sleeves?|collar|apron|coat|clothes?)\s+(?:partially |slightly )?(?:lifted|opened|pulled|rolled|loosened)[^,，;；]*/gi, '')
+        .replace(/[,，;；]\s*(?:currently|temporarily|partially|slightly)\s+(?:lifted|opened|pulled|removed|unfastened)[^,，;；]*/gi, '')
         .trim();
       if (reusable) {
         const lower = reusable.toLowerCase();
@@ -623,7 +623,7 @@ export function parseTwinTailCharacterAppearanceUpdates(
       const previous = draft.appearanceDescriptionZh || matched.appearanceDescriptionZh || '';
       if (value.length >= Math.max(12, previous.length * 0.7)) draft.appearanceDescriptionZh = value;
     } else if (['appearance', 'appearance_tags', 'appearancetags', 'traits'].includes(field)) {
-      const stable = value.split(/[,，;；\\n]+/).map((part) => part.trim()).filter(stableTag);
+      const stable = value.split(/[,，;；\n]+/).map((part) => part.trim()).filter(stableTag);
       if (stable.length) draft.appearanceTags = mergeAppearanceTags(draft.appearanceTags, stable.join(', '));
     }
     if (draft.visualTextDetails || draft.outfits?.length || draft.appearanceDescriptionZh || draft.appearanceTags !== matched.appearanceTags) {
