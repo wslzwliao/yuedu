@@ -114,6 +114,16 @@ export const AGE_CONSISTENCY_INSTRUCTION = [
   'Depict every character at the age and developmental stage established by the target story and character card. Never age up a child, teenager, or otherwise underage character into an adult; never age down an adult. Preserve age-appropriate facial features, body proportions, height, and overall appearance. Do not interpret the generic tags girl/boy as permission to change the character\'s age. If the exact age is unknown, do not invent an adult age or mature appearance; follow the story\'s observable age cues without making unsupported assumptions. Preset style, beauty, or composition requirements must never override the character\'s established age. Preserve each character\'s canonical age and age-appropriate appearance.',
 ].join('\\n');
 
+export const CHARACTER_VISUAL_DETAIL_INSTRUCTION = [
+  '【角色外观细节与画面精致度｜角色卡执行规则】',
+  '对目标正文中实际出场且匹配角色卡的每个角色，优先使用角色卡中已确认的外貌与视觉信息；首次出场时，将已有信息具体转化为可执行的绘图描述，不要只用 girl/boy、beautiful、long hair 等笼统类别词代替。',
+  '外貌描述应在信息有依据时具体到脸型与五官特征、眼睛形状和颜色、发型与发色、肤色、体型比例及辨识度高的细节；服装描述应尽可能明确款式、剪裁、领口、袖型、衣摆、穿着层次、颜色、材质、纹理、装饰和配件；首饰、武器及固定印记也应保留其已知形状、颜色、材质、位置与特征。',
+  '画面应呈现精致且有层次的细节：清晰的服装结构、可信的材质质感、细腻的纹理与装饰、协调的配色，以及自然准确的人体和衣物关系。细节应服务于角色辨识度，不要用无关装饰堆砌画面。',
+  '角色再次出场时，优先沿用角色卡和最近确认的角色连续性记忆；正文没有明确换装或改变外观时，不得随意改变服装款式、主色、发型、发色、体型、固定配饰和永久印记。只根据正文明确发生的变化更新对应部分，其余部分保持一致。',
+  '正文没有说明的细节可以为完成画面作克制、合理的补足，但必须与已知设定相容；不得把模型自行补充的临时细节当成角色既定事实，不得覆盖或改写角色卡中的明确设定。无法确定的重要特征宁可保持概括，也不要编造互相矛盾的细节。',
+  '只详细描绘当前镜头实际可见的部分；被衣物、姿势、身体或镜头范围遮挡的细节不得强行展示，不得为了展示服装或印记而擅自改变剧情动作、穿着或构图。',
+].join('\\n');
+
 export interface CompiledMessage {
   role: 'system' | 'user' | 'assistant';
   content: string;
@@ -283,6 +293,11 @@ export function compilePresetMessages(params: {
       ].join('\n'),
     });
   }
+
+  compiled.push({
+    role: 'system',
+    content: CHARACTER_VISUAL_DETAIL_INSTRUCTION,
+  });
 
   compiled.push({
     role: 'user',
