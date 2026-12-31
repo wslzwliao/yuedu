@@ -12,7 +12,7 @@ import { extractProviderResponse } from '../src/lib/requestPipeline';
 import { buildProviderRequest } from '../src/lib/providerProtocols';
 import { buildTwinTailStoryboardTool, prepareTwinTailToolTransportMessages, applyTwinTailStoryboardFramePolicy } from '../src/lib/twintailIllustrationAdapter';
 import { applyTwinTailCharacterChanges, buildTwinTailCharacterChangeReview, undoTwinTailCharacterChanges } from '../src/lib/twinTailCharacterChanges';
-import { EMPTY_CHARACTER_MEMORY, upsertCharacterMemory, undoLatestCharacterMemoryRevision, setCharacterMemoryLocked } from '../src/lib/characterMemory';
+import { EMPTY_CHARACTER_MEMORY, upsertCharacterMemory, undoLatestCharacterMemoryRevision, setCharacterMemoryLocked, renderCharacterMemoryContext, normalizeCharacterMemoryStore } from '../src/lib/characterMemory';
 
 const messages = [
   { role: 'user', content: '请根据角色档案提取角色' },
@@ -236,21 +236,25 @@ assert.equal(buildTwinTailCharacterChangeReview({ characters: [{ name: '', appea
 const memoryCharacter = { id: 'memory-test-char', name: 'Memory Test', aliases: [], appearanceTags: 'old appearance', bookId: 'book-memory' };
 const memoryBefore = upsertCharacterMemory(EMPTY_CHARACTER_MEMORY, {
   bookId: 'book-memory', character: memoryCharacter, source: 'manual', changes: {
-    appearance: 'old appearance', personality: 'quiet', history: 'old history', status: 'safe', gender: 'female',
+    appearance: 'old appearance', personality: 'quiet', history: 'old history', status: 'safe', gender: 'female', currentOutfit: '白色连衣裙',
   },
 });
 const memoryAfter = upsertCharacterMemory(memoryBefore, {
   bookId: 'book-memory', character: memoryCharacter, source: 'reader', changes: {
-    appearance: 'new appearance', personality: 'brave',
+    appearance: 'new appearance', personality: 'brave', currentOutfit: '黑色战斗服',
   },
 });
 assert.equal(memoryAfter.records[0].appearance, 'new appearance');
+assert.equal(memoryAfter.records[0].currentOutfit, '黑色战斗服');
+assert.match(renderCharacterMemoryContext(memoryAfter.records), /当前服装（正文未明确换装时沿用）：黑色战斗服/);
+assert.equal(normalizeCharacterMemoryStore({ version: 1, records: [{ ...memoryAfter.records[0], currentOutfit: undefined }] }).records[0].currentOutfit, '', 'legacy memory records must default current outfit to empty');
 assert.deepEqual(memoryAfter.records[0].revisions.at(-1)?.before, {
   appearance: 'old appearance', personality: 'quiet', history: 'old history', status: 'safe', gender: 'female',
 });
 const undoneMemory = undoLatestCharacterMemoryRevision(memoryAfter, 'book-memory', memoryCharacter.id);
 assert.equal(undoneMemory.undone, true);
 assert.equal(undoneMemory.store.records[0].appearance, 'old appearance');
+assert.equal(undoneMemory.store.records[0].currentOutfit, '白色连衣裙', 'undo must restore the previous outfit');
 assert.equal(undoneMemory.store.records[0].personality, 'quiet');
 assert.equal(undoneMemory.store.records[0].revisions.length, 1);
 const lockedMemory = setCharacterMemoryLocked(memoryAfter, 'book-memory', memoryCharacter.id, true);
