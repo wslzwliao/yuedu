@@ -96,7 +96,7 @@ export function buildTwinTailCharacterChangeReview(
     const effective = clean(record.effective, 80);
     if (['tattoo', 'mark', 'inscription', 'rune', 'visualtextdetails', 'visualmark'].includes(field)) {
       const current = markRows.get(character.id) || { name: character.name, aliases: [...character.aliases], value: '', effective: [], character };
-      current.value = value;
+      if (!current.value.split('；').some((item) => normalize(item) === normalize(value))) current.value = [current.value, value].filter(Boolean).join('；');
       if (effective && !current.effective.includes(effective)) current.effective.push(effective);
       markRows.set(character.id, current);
       continue;
