@@ -619,7 +619,10 @@ export function parseTwinTailCharacterAppearanceUpdates(
         else if (outfits.length < 4) outfits.push(outfit);
         draft.outfits = outfits;
       }
-    } else if (['appearance', 'appearance_tags', 'appearanceTags'.toLowerCase()].includes(field)) {
+    } else if (['appearance_description', 'appearance_description_zh', 'appearance_zh', 'appearanceDescriptionZh'.toLowerCase()].includes(field)) {
+      const previous = draft.appearanceDescriptionZh || matched.appearanceDescriptionZh || '';
+      if (value.length >= Math.max(12, previous.length * 0.7)) draft.appearanceDescriptionZh = value;
+    } else if (['appearance', 'appearance_tags', 'appearancetags', 'traits'].includes(field)) {
       const stable = value.split(/[,，;；\\n]+/).map((part) => part.trim()).filter(stableTag);
       if (stable.length) draft.appearanceTags = mergeAppearanceTags(draft.appearanceTags, stable.join(', '));
     }
