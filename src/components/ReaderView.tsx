@@ -33,6 +33,7 @@ import {
 import { compressBackgroundImageFile } from '../lib/imageCompress';
 import { deleteChapterMemory, getChapterMemoriesByBook, hasChapterGeneratedImage, saveChapterMemory } from '../lib/db';
 import { buildChapterMemoryFromIllustrationSelections } from '../lib/chapterMemory';
+import { recordClientDiagnostic } from '../lib/clientDiagnostics';
 import { applyConversion, CONVERSION_LABELS } from '../lib/textEngine';
 import type {
   Book,
@@ -734,6 +735,7 @@ export function ReaderView({
           setChapterMemories(items.sort((a, b) => a.chapterIndex - b.chapterIndex));
           setChapterMemoryLoadedKey(loadKey);
           console.info('[yuedu:chapter-memory]', { stage: 'load', requestId: 'book:' + loadKey, bookId: loadKey, recordCount: items.length, readyCount: items.filter((item) => item.status === 'ready').length, result: 'loaded' });
+          recordClientDiagnostic({ source: '章节记忆', stage: 'load', bookId: loadKey, summary: '章节记忆读取完成', detail: '记录 ' + items.length + ' 条，其中可用 ' + items.filter((item) => item.status === 'ready').length + ' 条' });
         }
       })
       .catch((error) => {
@@ -741,6 +743,7 @@ export function ReaderView({
           setChapterMemories([]);
           setChapterMemoryLoadedKey(loadKey);
           console.error('[yuedu:chapter-memory]', { stage: 'load-failed', requestId: 'book:' + loadKey, bookId: loadKey, error: error instanceof Error ? error.message : String(error) });
+          recordClientDiagnostic({ source: '章节记忆', stage: 'load-failed', outcome: 'error', bookId: loadKey, summary: '章节记忆读取失败', detail: error instanceof Error ? error.message : String(error) });
         }
       });
     return () => { cancelled = true; };
@@ -748,11 +751,14 @@ export function ReaderView({
 
   const persistChapterIllustrationMemory = useCallback(async (target: Chapter, payloads: AutoEnqueuePayload[], source: 'auto' | 'manual-selection' = 'auto') => {
     if (!readerSettings.chapterMemoryEnabled || (source === 'auto' && !readerSettings.autoGenChapter) || !payloads.length) {
-      console.info('[yuedu:chapter-memory]', { stage: 'skipped', bookId: target.bookId, chapterId: target.id, source, reason: !readerSettings.chapterMemoryEnabled ? 'memory-disabled' : source === 'auto' && !readerSettings.autoGenChapter ? 'auto-chapter-disabled' : 'empty-payloads', payloadCount: payloads.length });
+      const reason = !readerSettings.chapterMemoryEnabled ? '章节记忆功能未开启' : source === 'auto' && !readerSettings.autoGenChapter ? '自动章节生图未开启' : '没有可保存的选段';
+      console.info('[yuedu:chapter-memory]', { stage: 'skipped', bookId: target.bookId, chapterId: target.id, source, reason, payloadCount: payloads.length });
+      recordClientDiagnostic({ source: '章节记忆', stage: 'skipped', outcome: 'empty', bookId: target.bookId, chapterId: target.id, summary: '章节记忆未执行', detail: reason });
       return;
     }
     const requestId = 'chapter:' + target.id + ':' + Date.now().toString(36);
-    console.info('[yuedu:chapter-memory]', { stage: 'build-start', requestId, bookId: target.bookId, chapterId: target.id, payloadCount: payloads.length });
+    console.info('[yuedu:chapter-memory]', { stage: 'build-start', requestId, bookId: target.bookId, chapterId: target.id, payloadCount: payloads.length, source });
+    recordClientDiagnostic({ source: '章节记忆', stage: 'build-start', requestId, bookId: target.bookId, chapterId: target.id, summary: source === 'manual-selection' ? '手动选区已加入章节记忆' : '开始构建章节记忆', detail: '选段 ' + payloads.length + ' 个' });
     try {
       const previous = chapterMemories.find((item) => item.chapterId === target.id);
       const memory = buildChapterMemoryFromIllustrationSelections(
@@ -766,14 +772,17 @@ export function ReaderView({
         previous
       );
       console.info('[yuedu:chapter-memory]', { stage: 'persist-start', requestId, chapterId: target.id, visualMomentCount: memory.visualMoments.length, characterCount: memory.characters.length, fantasyElementCount: memory.fantasyElements?.length || 0 });
+      recordClientDiagnostic({ source: '章节记忆', stage: 'persist-start', requestId, bookId: target.bookId, chapterId: target.id, summary: '正在保存章节记忆', detail: '画面 ' + memory.visualMoments.length + ' 个；角色 ' + memory.characters.length + ' 个；幻想要素 ' + (memory.fantasyElements?.length || 0) + ' 个' });
       await saveChapterMemory(memory);
       console.info('[yuedu:chapter-memory]', { stage: 'persist-success', requestId, chapterId: target.id, status: memory.status, result: 'saved' });
+      recordClientDiagnostic({ source: '章节记忆', stage: 'persist-success', requestId, bookId: target.bookId, chapterId: target.id, summary: '章节记忆已保存', detail: '本次选段已并入本章记忆' });
       setChapterMemories((items) => [
         ...items.filter((item) => item.chapterId !== target.id),
         memory,
       ].sort((a, b) => a.chapterIndex - b.chapterIndex));
     } catch (error) {
       console.error('[yuedu:chapter-memory]', { stage: 'persist-failed', requestId, chapterId: target.id, result: 'failed', error: error instanceof Error ? error.message : String(error) });
+      recordClientDiagnostic({ source: '章节记忆', stage: 'persist-failed', outcome: 'error', requestId, bookId: target.bookId, chapterId: target.id, summary: '章节记忆保存失败', detail: error instanceof Error ? error.message : String(error) });
       showAutoToast('章节生图记忆保存失败，但不会影响图片生成', true);
     }
   }, [readerSettings.chapterMemoryEnabled, readerSettings.autoGenChapter, chapterMemories, characters, showAutoToast]);
