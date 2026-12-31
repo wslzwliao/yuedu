@@ -370,7 +370,7 @@ export function generateAutoChapterPayloadsWithMemory(params: {
   const rankMoment = (item: { paragraphIndex: number }) => {
     if (!targetCue) return 0;
     const text = params.chapter.paragraphs[item.paragraphIndex] || '';
-    return targetCue.test(text) ? 2 : 0;
+    return targetCue?.test(text) ? 2 : 0;
   };
   const targetCount = Math.max(1, Math.min(6, Math.round(count)));
   if (mode === 'visual' || !memory || memory.status !== 'ready' || memory.visualMoments.length === 0) {
@@ -472,7 +472,7 @@ export function generateAutoParagraphPayloadWithMemory(params: {
 }): AutoEnqueuePayload | null {
   const { mode, memory } = params;
   const targetCue = params.audience === 'neutral' ? null : params.audience === 'female' ? /他|男孩|少年|男人|男子|男修|男弟子|丈夫|父亲|哥哥|弟弟|师兄|师弟/ : /她|女孩|少女|女人|女子|姑娘|女修|女弟子|女仆|妻子|母亲|姐姐|妹妹|夫人|公主|仙子|学姐|学妹|师姐|师妹/;
-  const rankMoment = (item: { paragraphIndex: number }) => targetCue && targetCue.test(params.chapter.paragraphs[item.paragraphIndex] || '') ? 2 : 0;
+  const rankMoment = (item: { paragraphIndex: number }) => targetCue && (targetCue?.test(params.chapter.paragraphs[item.paragraphIndex] || '') ? 2 : 0);
   if (mode === 'visual' || !memory || memory.status !== 'ready' || memory.visualMoments.length === 0) {
     return generateAutoParagraphPayload(params);
   }
