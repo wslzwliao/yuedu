@@ -2527,6 +2527,30 @@ export function ConfigView(props: ConfigViewProps) {
                       </button>
                     </div>
                     <label className="block">
+                      <span className="text-xs text-[var(--text-muted)] block mb-1">多套服装档案（每行一套，格式：名称：完整服装描述）</span>
+                      <textarea
+                        rows={4}
+                        value={(char.outfits || []).map((outfit) => outfit.name + '：' + outfit.description).join('\\n')}
+                        onChange={(e) => {
+                          const seen = new Set<string>();
+                          const outfits = e.target.value.split(/\\r?\\n/).map((line) => line.trim()).filter(Boolean).map((line) => {
+                            const splitAt = line.search(/[：:]/);
+                            const name = (splitAt >= 0 ? line.slice(0, splitAt) : line).trim();
+                            const description = (splitAt >= 0 ? line.slice(splitAt + 1) : line).trim();
+                            const key = name.toLowerCase();
+                            if (!name || !description || seen.has(key)) return null;
+                            seen.add(key);
+                            const old = (char.outfits || []).find((item) => item.name.toLowerCase() === key);
+                            return { id: old?.id || makeId('outfit'), name, description };
+                          }).filter((item): item is NonNullable<typeof item> => item !== null);
+                          updateChar({ outfits });
+                        }}
+                        placeholder={'日常服：白色衬衫、深蓝百褶裙……\\n战斗服：黑色贴身皮甲、银色护肩……'}
+                        className="w-full p-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
+                      />
+                      <p className="mt-1 text-[10px] text-[var(--text-muted)]">同款服装只保留一条；污渍、破损、湿透和配件变化记作当前状态，不另建档案。建议只保存有明确辨识度的款式，约 8–12 套时优先合并相似档案。当前穿着仍由角色连续性记忆单独记录。</p>
+                    </label>
+                    <label className="block">
                       <span className="text-xs text-[var(--text-muted)] block mb-1">固定视觉文字 / 纹身 / 印记（中文或英文）</span>
                       <textarea
                         rows={2}
