@@ -475,8 +475,8 @@ class ImageQueueManager {
               : []),
             twinTailStoryboardEnabled
               ? storyboardFramePolicy === 'single'
-                ? '当前入口要求一个正文段落对应一张图片：严格遵循已导入预设的 images/pages 与 changes JSON schema，但 images/pages 只能包含 1 个分镜；保留原 schema，不得改写为单图 positive/negative 格式。角色资料变化只写入 changes，等待用户审核。'
-                : '当前入口是自动/批量生图：严格遵循已导入预设对 images/pages 的分镜数量要求（最多 4 帧），完整保留原 JSON schema 与 changes；不得擅自压缩为单帧或改写为单图 positive/negative 格式。角色资料变化只写入 changes，等待用户审核。'
+                ? '当前入口要求一个正文段落对应一张图片：严格遵循已导入预设的 images/pages 与 changes JSON schema，但 images/pages 只能包含 1 个分镜；保留原 schema，不得改写为单图 positive/negative 格式。角色资料变化只写入 changes，等待用户审核；角色当前服装用 changes.characters 中 field="clothing"、value 为完整当前穿着描述；明确新增或改变的永久纹身、文字、符文等用 field="tattoo"，不要把服装并入 traits。'
+                : '当前入口是自动/批量生图：严格遵循已导入预设对 images/pages 的分镜数量要求（最多 4 帧），完整保留原 JSON schema 与 changes；不得擅自压缩为单帧或改写为单图 positive/negative 格式。角色资料变化只写入 changes，等待用户审核；角色当前服装用 changes.characters 中 field="clothing"、value 为完整当前穿着描述；明确新增或改变的永久纹身、文字、符文等用 field="tattoo"，不要把服装并入 traits。'
               : '务必直接输出有效英文绘图提示词，不要返回空内容、拒绝语或多余解释。',
             ...(charSlotGuide ? [charSlotGuide] : []),
             ...(!twinTailStoryboardEnabled
