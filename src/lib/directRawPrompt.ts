@@ -65,7 +65,7 @@ const NON_SCENE_META_RE =
   /^(?:第[一二三四五六七八九十百千万零\d]+[章节卷回]|作者说|作者有话|ps[：:]|PS[：:]|求收藏|求推荐|求月票|感谢.*打赏|【系统|\[系统|叮[！!，,]|经验值|生命值|魔法值|等级\s*[:：]|技能点|属性面板|HP\s*[:：]|MP\s*[:：])/i;
 
 const FEMALE_CARD_HINT_RE =
-  /\b(?:1girl|girls|woman|female|lady|maiden|princess|dress|skirt|ponytail|twintails|braid|long hair|breasts|thighhighs)\b|女|少女|小姐|姑娘|夫人|姐姐|妹妹|公主|仙子|学姐|学妹|师姐|师妹|妻|母/i;
+  /\b(?:1girl|girls|woman|female|lady|maiden|princess|)\b|女|少女|小姐|姑娘|夫人|姐姐|妹妹|公主|仙子|学姐|学妹|师姐|师妹|妻|母/i;
 
 const MALE_ONLY_CARD_HINT_RE =
   /\b(?:1boy|man|male|gentleman|beard|mustache|adam's apple|muscular male)\b|男主|男性|少年|大叔|老者|壮汉|师兄|师弟|公子|少爷|王爷|父亲/i;
@@ -231,8 +231,7 @@ export function scoreFemaleSceneParagraph(
     return fail('纯状态说明', negativeFromGroups, 0, negativeFromGroups);
   }
 
-  const directFemaleCards = directChars.filter(isProbablyFemaleCharacter);
-  const contextFemaleCards = contextChars.filter(isProbablyFemaleCharacter);
+  // Scene eligibility is gender-neutral; audience preference is applied only when ordering candidates.
 
   // Compute dialogue coverage accurately including unclosed/orphan/nested quotes
   const dialogueFreeCompactLen = dialogueFree.replace(/[，。！？；：、…\s]/g, '').length;
@@ -259,8 +258,6 @@ export function scoreFemaleSceneParagraph(
     positiveNonGateCategoriesHit >= 3 ? 160 : positiveNonGateCategoriesHit === 2 ? 90 : 0;
   positiveRaw += comboBonus;
 
-  positiveRaw += directFemaleCards.length * 20;
-  positiveRaw += contextFemaleCards.length * 10;
   if (isBareDialogue) {
     positiveRaw -= 100;
   } else if (dialogueRatio > 0.85 && positiveNonGateTotalHits <= 1) {
@@ -297,7 +294,7 @@ export function scoreFemaleSceneParagraph(
     comboBonus,
     reason:
       negativeFromGroups < 0
-        ? `命中女性画面（含扣分 ${negativeFromGroups}）`
+        ? `命中可用画面（含扣分 ${negativeFromGroups}）`
         : profile === 'nsfw'
           ? '命中 NSFW 画面'
           : '命中可用画面',
@@ -344,7 +341,7 @@ export function extractPassingExcerptNearPronoun(
   contextChars: CharacterCard[] = [],
   lexicon?: VisualSceneLexicon,
   profileOverride?: ScoringProfileId,
-  audience: 'male' | 'female' = 'male'
+  audience: 'male' | 'female' | 'neutral' = 'neutral'
 ): { text: string; score: number } {
   const clean = cleanExcerptForImage(text);
   const activeLexicon = lexicon || loadVisualSceneLexicon();
@@ -356,13 +353,13 @@ export function extractPassingExcerptNearPronoun(
   }
 
   const targetCardNames = directChars
-    .filter((card) => audience === 'male' ? isProbablyFemaleCharacter(card) : isProbablyMaleOnlyCharacter(card))
+    .filter((card) => audience === 'neutral' ? false : audience === 'male' ? isProbablyFemaleCharacter(card) : isProbablyMaleOnlyCharacter(card))
     .flatMap((c) => [c.name, ...c.aliases])
     .map((n) => n.trim())
     .filter(Boolean);
   const targetGateGroups = activeLexicon.groups.filter((g) => {
     const rule = getGroupRule(g, profile);
-    return (audience === 'male' ? g.isFemaleGate : !g.isFemaleGate) && rule.enabled && g.terms.length > 0;
+    return (audience === 'neutral' || (audience === 'male' ? g.isFemaleGate : !g.isFemaleGate)) && rule.enabled && g.terms.length > 0;
   });
   const posGroups = activeLexicon.groups.filter((g) => {
     const rule = getGroupRule(g, profile);
@@ -385,7 +382,7 @@ export function extractPassingExcerptNearPronoun(
     });
   }
   // Priority 2: sentence containing the preferred character pronoun or matching scene terms.
-  const targetPronoun = audience === 'male' ? /她|女孩|少女|女人|女子|姑娘/ : /他|男孩|少年|男人|男子|青年/;
+  const targetPronoun = audience === 'male' ? /她|女孩|少女|女人|女子|姑娘/ : audience === 'female' ? /他|男孩|少年|男人|男子|青年/ : /她|他|女孩|男孩|少年|少女|男人|女人/;
   sentences.forEach((sent, idx) => {
     const scoringSent = stripNonVisualClausesForScoring(sent);
     if (targetPronoun.test(scoringSent) || targetGateGroups.some((g) => matchLexiconTerms(scoringSent, g.terms).length > 0)) {
@@ -582,7 +579,7 @@ export function pickBestFemaleScene(params: {
   lexicon?: VisualSceneLexicon;
   recentTexts?: string[];
   fallbackToLatestFemaleScene?: boolean;
-  audience?: 'male' | 'female';
+  audience?: 'male' | 'female' | 'neutral';
 }): PickedFemaleScene | null {
   const {
     candidates,
@@ -595,7 +592,7 @@ export function pickBestFemaleScene(params: {
     lexicon,
     recentTexts = [],
     fallbackToLatestFemaleScene = false,
-    audience = 'male',
+    audience = 'neutral',
   } = params;
 
   const cleanAt = (idx: number): string => {
@@ -608,13 +605,12 @@ export function pickBestFemaleScene(params: {
 
   const activeLexicon = lexicon || loadVisualSceneLexicon();
   const activeProfile: ScoringProfileId = activeLexicon.activeProfile || 'sfw';
-  const targetFemale = audience === 'male';
-  const targetCue = targetFemale ? /她|女孩|少女|女人|女子|姑娘|女修|女弟子|女仆|妻子|母亲|姐姐|妹妹|夫人|公主|仙子|学姐|学妹|师姐|师妹/ : /他|男孩|少年|男人|男子|男修|男弟子|丈夫|父亲|哥哥|弟弟|师兄|师弟/;
-  const targetCard = (card: CharacterCard) => targetFemale ? isProbablyFemaleCharacter(card) : isProbablyMaleOnlyCharacter(card);
+  const targetCue = audience === 'neutral' ? null : audience === 'male' ? /她|女孩|少女|女人|女子|姑娘|女修|女弟子|女仆|妻子|母亲|姐姐|妹妹|夫人|公主|仙子|学姐|学妹|师姐|师妹/ : /他|男孩|少年|男人|男子|男修|男弟子|丈夫|父亲|哥哥|弟弟|师兄|师弟/;
+  const targetCard = (card: CharacterCard) => audience === 'neutral' ? false : audience === 'male' ? isProbablyFemaleCharacter(card) : isProbablyMaleOnlyCharacter(card);
   const orderedCandidates = [...candidates].sort((a, b) => {
     const rank = (item: {index:number;text:string}) => {
       const matched = matchCharactersInText(cleanExcerptForImage(item.text), characters, bookId);
-      return (matched.some(targetCard) ? 4 : 0) + (targetCue.test(item.text) ? 2 : 0);
+      return (matched.some(targetCard) ? 4 : 0) + (targetCue?.test(item.text) ? 2 : 0);
     };
     return rank(b) - rank(a) || a.index - b.index;
   });
@@ -656,8 +652,8 @@ export function pickBestFemaleScene(params: {
     if (recentTexts.some((prev) => computeTextSimilarity(prev, extracted.text) >= 0.45)) continue;
 
     // Keep the preferred-gender character cards first when a pronoun refers back.
-    const preferredPronoun = audience === 'male' ? /她/ : /他/;
-    const hasPreferredPronoun = preferredPronoun.test(extracted.text) || preferredPronoun.test(text);
+    const preferredPronoun = audience === 'male' ? /她/ : audience === 'female' ? /他/ : null;
+    const hasPreferredPronoun = Boolean(preferredPronoun?.test(extracted.text) || preferredPronoun?.test(text));
     const preferredDirect = directChars.filter(targetCard);
     const preferredNeighbors = hasPreferredPronoun ? neighborChars.filter(targetCard) : [];
     const attached = [...preferredDirect, ...preferredNeighbors, ...directChars.filter((c) => !targetCard(c))];
@@ -709,7 +705,7 @@ export function pickBestFemaleScene(params: {
           matchCharactersInText(cleanExcerptForImage(paragraph), [card], bookId).length > 0
         )
       );
-      const attached = [...directTarget, ...neighborTarget, ...priorTarget];
+      const attached = audience === 'neutral' ? [...directChars, ...neighborChars] : [...directTarget, ...neighborTarget, ...priorTarget];
       const deduped = Array.from(new Map(attached.map((c) => [c.id, c])).values());
       return {
         index: item.index,
@@ -740,7 +736,7 @@ export function buildDirectRawPrompt(params: {
   matchedChars: CharacterCard[];
   scheme: ImageScheme;
   promptMode: PromptMode;
-  femaleFocus?: boolean;
+  audience?: 'male' | 'female' | 'neutral';
   userWish?: string;
   maxChars?: number;
   lexicon?: VisualSceneLexicon;
@@ -753,7 +749,7 @@ export function buildDirectRawPrompt(params: {
     matchedChars,
     scheme,
     promptMode,
-    femaleFocus = true,
+    audience = 'neutral',
     userWish = '',
     maxChars = MAX_DIRECT_PROMPT_CHARS,
     lexicon,
@@ -774,18 +770,30 @@ export function buildDirectRawPrompt(params: {
   const promptExcerpt = substantiveLen >= 2 ? nonVisualStripped : '';
   const wish = userWish.trim();
 
-  // Prioritize female character cards when femaleFocus is enabled, cap at 3 cards
+  // Audience preference only changes candidate ordering; never discard a character of another sex.
   const orderedChars = [...matchedChars].sort((a, b) => {
-    if (!femaleFocus) return 0;
-    const af = isProbablyFemaleCharacter(a) ? 1 : 0;
-    const bf = isProbablyFemaleCharacter(b) ? 1 : 0;
-    return bf - af;
+    if (audience === 'neutral') return 0;
+    const preferred = audience === 'male' ? isProbablyFemaleCharacter : isProbablyMaleOnlyCharacter;
+    return Number(preferred(b)) - Number(preferred(a));
   });
-  const selectedChars = (
-    femaleFocus
-      ? orderedChars.filter((c) => !isProbablyMaleOnlyCharacter(c) || orderedChars.length === 1)
-      : orderedChars
-  ).slice(0, 3);
+  const selectedChars = orderedChars.slice(0, 3);
+  const hasFemaleCharacter = selectedChars.some(isProbablyFemaleCharacter);
+  const hasMaleCharacter = selectedChars.some(isProbablyMaleOnlyCharacter);
+  const maleOnlyScene = hasMaleCharacter && !hasFemaleCharacter;
+  const hasMaleInScene = hasMaleCharacter;
+  const sexCountLead = hasFemaleCharacter && hasMaleCharacter
+    ? '1boy, 1girl'
+    : hasMaleCharacter
+      ? '1boy'
+      : hasFemaleCharacter
+        ? '1girl'
+        : '';
+  const femaleSpecificSuffix = /^(?:curvy|cleavage|breasts|large breasts|detailed breasts|sideboob|underboob|bare thighs|thighhighs|lingerie|lace lingerie|garter straps)$/i;
+  const suffixParts = scheme.suffixPrompt.split(',').map((part) => part.trim()).filter(Boolean);
+  const safeSuffix = hasMaleInScene
+    ? suffixParts.filter((part) => !femaleSpecificSuffix.test(part)).join(', ')
+    : scheme.suffixPrompt;
+  const effectiveScheme = safeSuffix === scheme.suffixPrompt ? scheme : { ...scheme, suffixPrompt: safeSuffix };
 
   const charPart = selectedChars
     .map((c) => {
@@ -799,9 +807,10 @@ export function buildDirectRawPrompt(params: {
     .filter(Boolean)
     .join(', ');
 
-  const leadPart = femaleFocus
-    ? '1girl, female focus, detailed character illustration, expressive eyes, cinematic lighting, depth of field, clear composition'
-    : 'detailed character illustration, expressive eyes, cinematic lighting, depth of field, clear composition';
+  const leadPart = [sexCountLead, 'detailed character illustration', 'expressive eyes', 'cinematic lighting', 'depth of field', 'clear composition'].filter(Boolean).join(', ');
+  const genderClothingRule = hasMaleInScene
+    ? 'male characters retain clearly masculine anatomy, face, build and styling; use masculine clothing appropriate to the story, preserve the character card outfit; do not feminize male characters or apply female lingerie, thigh-high stockings, garters, cleavage or breast-focused styling; expose thighs or legs only when the text or established outfit explicitly requires it'
+    : '';
 
   let tagHintPart = '';
   if (shouldAddTagHints) {
@@ -817,6 +826,7 @@ export function buildDirectRawPrompt(params: {
   const sepOverhead = 28;
   const fixedParts = [
     leadPart,
+    ...(genderClothingRule ? [genderClothingRule] : []),
     ...(wish ? [wish] : []),
     ...(charPart ? [charPart] : []),
     ...(tagHintPart ? [tagHintPart] : []),
@@ -837,13 +847,14 @@ export function buildDirectRawPrompt(params: {
   const bodyParts = [
     AGE_CONSISTENCY_INSTRUCTION,
     leadPart,
+    ...(genderClothingRule ? [genderClothingRule] : []),
     ...(wish ? [wish] : []),
     ...(charPart ? [charPart] : []),
     ...(tagHintPart ? [tagHintPart] : []),
     ...(excerpt ? [excerpt] : []),
   ];
   const bodyPrompt = bodyParts.join(', ');
-  let positivePrompt = combineFullPrompt(bodyPrompt, scheme);
+  let positivePrompt = combineFullPrompt(bodyPrompt, effectiveScheme);
   if (positivePrompt.length > maxChars) {
     positivePrompt = positivePrompt.slice(0, maxChars).trim();
   }
@@ -851,7 +862,7 @@ export function buildDirectRawPrompt(params: {
   return {
     bodyPrompt,
     positivePrompt,
-    negativePrompt: scheme.negativePrompt.trim() || DEFAULT_FALLBACK_NEGATIVE,
+    negativePrompt: [scheme.negativePrompt.trim() || DEFAULT_FALLBACK_NEGATIVE, ...(maleOnlyScene ? ['thighhighs, lingerie, lace lingerie, garter straps, breasts, cleavage, sideboob, underboob, feminine clothing'] : [])].filter(Boolean).join(', '),
     matchedChars: selectedChars,
     truncated,
   };
