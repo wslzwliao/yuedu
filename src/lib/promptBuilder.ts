@@ -270,6 +270,20 @@ export function compilePresetMessages(params: {
     }))
     .filter((m) => m.content.length > 0);
 
+  const outfitCharacters = matchedCharacters.filter((character) => (character.outfits || []).length > 0);
+  if (outfitCharacters.length > 0) {
+    compiled.push({
+      role: 'user',
+      content: [
+        '【角色多套服装档案｜复用优先】',
+        '以下是用户确认保存的服装模板。正文明确换装时，先按场景、活动和正文描述匹配已有模板；匹配成功就使用该套，不要另造近似新款。角色连续性记忆中的“当前服装”代表最近确认的穿着状态；正文没有明确换装时继续沿用。',
+        '衣服沾血、破损、湿透、沾灰、敞开/扣上、脱下外套或局部配件变化，属于同一套服装的临时状态，不得创建新服装。只有正文明确出现款式/结构明显不同的新服装，才可将其视为新候选；不得自行永久保存模型补充的服装。',
+        '若正文明确换装但无法匹配任何已有模板，当前画面可按正文描述绘制，并将其视为待确认候选，不得覆盖旧模板或自动写入角色卡。相似模板优先复用；不确定时不新建。',
+        ...outfitCharacters.map((character) => '- ' + character.name + '：' + character.outfits!.map((outfit) => '[' + outfit.name + '] ' + outfit.description).join('；')),
+      ].join('\\n'),
+    });
+  }
+
   // Keep persistent character lettering independent of preset placeholders.
   // Only characters matched in the target selection are sent as drawable details;
   // context-only candidates remain reference-only and must not be drawn.
