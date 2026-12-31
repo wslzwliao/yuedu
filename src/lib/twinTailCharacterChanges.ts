@@ -120,10 +120,10 @@ export function buildTwinTailCharacterChangeReview(
     return !record.field && !record.value;
   });
   for (const entry of standardRows) {
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return [];
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
     const record = entry as Record<string, unknown>;
     const name = clean(record.name, 200);
-    if (!name) return [];
+    if (!name) continue;
     const aliases = Array.isArray(record.aliases)
       ? [...new Set(record.aliases.map((value) => clean(value, 120))
           .filter((value) => value && !isGenericCharacterAlias(value) && normalize(value) !== normalize(name)))]
