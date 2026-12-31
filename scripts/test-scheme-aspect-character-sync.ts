@@ -31,6 +31,7 @@ const review = buildTwinTailCharacterChangeReview({
     { name: '艾希莉', field: 'pose', value: '坐在椅子上', effective: 'P1' },
     { name: '未知角色', field: 'traits', value: '银色长发' },
     { name: '林月', field: 'clothing', value: '白色连衣裙' },
+    { name: '艾希莉', field: 'tattoo', value: '左肩永久银色月桂纹身' },
     { name: '林月', field: 'traits', value: '白色翅膀' },
     { name: '艾希莉', appearanceTags: '1girl, silver hair, blue eyes, long hair', note: '原生结构兼容' },
   ],
@@ -45,7 +46,8 @@ assert.match(traitReview?.appearanceTags || '', /羽翼与符文圆环细节/);
 assert.equal(traitReview?.effective, 'P1、P2');
 assert.equal(review.some((item) => item.name === '未知角色'), false, 'unknown field/value character must be ignored');
 assert.equal(review.some((item) => item.name === '林月' && item.changeValue?.includes('白色翅膀')), true, 'permanent traits must be reviewed even when the same character also has a temporary clothing change');
-assert.equal(review.some((item) => item.name === '林月' && item.changeValue?.includes('白色连衣裙')), false, 'temporary clothing changes must not enter permanent-trait review');
+assert.equal(review.some((item) => item.name === '林月' && item.currentOutfit === '白色连衣裙'), true, 'clothing must be reviewed as current outfit state, not permanent appearance');
+assert.equal(review.some((item) => item.name === '艾希莉' && item.visualTextDetails?.includes('左肩永久银色月桂纹身')), true, 'tattoos and fixed marks must be reviewed separately from ordinary appearance tags');
 assert.equal(review.some((item) => item.changeValue?.includes('坐在椅子上')), false, 'temporary pose must be ignored');
 assert.equal(review.some((item) => item.note === '原生结构兼容'), true, 'existing TwinTail changes schema remains supported');
 
