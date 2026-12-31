@@ -14,7 +14,7 @@ import {
   resolveDimensions,
 } from '../src/lib/promptBuilder.ts';
 import { parsePastedText } from '../src/lib/parsers.ts';
-import { buildCharacterSyncInstruction, parseVisualTextChangesFromRaw } from '../src/lib/characterExtractor.ts';
+import { buildCharacterSyncInstruction, parseVisualTextChangesFromRaw, parseTwinTailCharacterAppearanceUpdates } from '../src/lib/characterExtractor.ts';
 import type { CharacterCard, ImageEndpoint, ImageScheme } from '../src/types.ts';
 import { resolveSchemeEndpoint } from '../src/lib/schemeEndpoint.ts';
 
@@ -203,3 +203,24 @@ assert.equal(parseVisualTextChangesFromRaw(JSON.stringify({
 assert.ok(buildCharacterSyncInstruction([visualCharacter], 'tags').includes('visualTextChanges'));
 
 console.log('核心模块测试（textEngine / promptBuilder / parsers）通过。');
+
+// --- TwinTail storyboard appearance-only sync tests ---
+const twinTailCharacter: CharacterCard = {
+  id: 'tt-char-1', name: '艾希莉', aliases: ['Ashly'], appearanceTags: '1girl, platinum blonde hair, emerald eyes, long hair',
+};
+const twinTailUpdates = parseTwinTailCharacterAppearanceUpdates(JSON.stringify({
+  images: [{ characters: [{ name: '艾希莉', tag: 'platinum blonde hair, long hair, emerald eyes, wet hair, nude, standing, magical glow, blue dress, slim' }] }],
+  changes: [],
+}), [twinTailCharacter]);
+assert.equal(twinTailUpdates.length, 1);
+assert.match(twinTailUpdates[0].appearanceTags, /slim/);
+assert.doesNotMatch(twinTailUpdates[0].appearanceTags, /wet hair|nude|standing|magical glow|blue dress/);
+assert.equal(twinTailUpdates[0].matchedExistingId, 'tt-char-1');
+assert.equal(parseTwinTailCharacterAppearanceUpdates(JSON.stringify({
+  images: [{ characters: [{ name: '未知角色', tag: 'silver hair, blue eyes' }] }],
+  changes: [],
+}), [twinTailCharacter]).length, 0, 'unknown storyboard identities must not create character cards');
+assert.equal(parseTwinTailCharacterAppearanceUpdates(JSON.stringify({
+  images: [{ characters: [{ name: '艾希莉', tag: 'nude, standing, wet hair, smiling' }] }],
+  changes: [{ characters: [{ name: '艾希莉', appearance: 'review only' }] }],
+}), [twinTailCharacter]).length, 0, 'temporary image states and native changes must not enter persistent appearance tags');
