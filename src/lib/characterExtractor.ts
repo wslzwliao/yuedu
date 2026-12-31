@@ -649,7 +649,7 @@ export function mergeCharacterDrafts(
       const tagsChanged = mergedTags !== match.appearanceTags;
       const incomingDescriptionZh = draft.appearanceDescriptionZh?.trim() || '';
       const oldDescriptionZh = match.appearanceDescriptionZh || '';
-      const descriptionZh = incomingDescriptionZh && incomingDescriptionZh.length >= Math.max(24, oldDescriptionZh.length * 0.7) ? incomingDescriptionZh : oldDescriptionZh;
+      const descriptionZh = incomingDescriptionZh && (!oldDescriptionZh || incomingDescriptionZh.length >= Math.max(12, oldDescriptionZh.length * 0.7)) ? incomingDescriptionZh : oldDescriptionZh;
       const descriptionChanged = descriptionZh !== (match.appearanceDescriptionZh || '');
       const oldVisualText = match.visualTextDetails || '';
       const incomingVisualText = draft.visualTextDetails?.trim() || '';
