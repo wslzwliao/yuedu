@@ -1037,7 +1037,7 @@ export function ReaderView({
       recentAutoTextsRef.current.set(chapter.id, [...prevList.slice(-9), payload.rawSelection]);
       if (useAi) {
 
-        const sceneWish = [focusWish, payload.requiresContextualInference ? "【自动选段剧情推断模式】结合目标正文及紧邻前后文，围绕最近出现的目标性别角色，结合角色卡和前后文推断其在当前剧情时点最合理、最连贯的动作或状态，并将其作为画面主体；不要只复述原文，也不要创造新事件、改变地点或改写事件结果。对正文或角色卡明确为成年人的女性，可在符合剧情和人物性格的前提下，优先采用性感、妩媚、有吸引力的视觉表达，例如优雅的身形线条、合身服装、姿态、眼神和氛围，不要无依据添加脱衣或性行为。角色年龄不明确或未成年时，严格保留原作年龄与体型设定，不得推定成年或使用性感化描写。" : ''].filter(Boolean).join('\n');
+        const sceneWish = [focusWish, payload.requiresContextualInference ? "【自动选段剧情推断模式】结合目标正文及紧邻前后文，优先围绕所选偏向对应的角色推断其当前合理状态，但偏向仅决定画面优先级，绝不改变角色身份、性别、年龄、体型或服装风格。若画面实际出现异性角色，必须按正文和角色卡准确绘制其性别特征、体型、发型及服装，不得把男性女性化或把女性男性化；男性角色不得无依据出现裙装、吊带袜、腿环、裸露大腿或女性化服饰，优先完整保留角色原有裤装、长袍、护腿及衣摆结构。不得只复述原文，也不得创造新事件、改变地点或改写事件结果。" : ''].filter(Boolean).join('\n');
 
         onEnqueueFromSelection(chapter, payload.paragraphIndex, payload.rawSelection, sceneWish || undefined, 'single');
       } else {
@@ -1470,7 +1470,7 @@ export function ReaderView({
     recentAutoTextsRef.current.set(finalChapter.id, [...recentTexts.slice(-9), payload.rawSelection]);
     if (useAi) {
 
-      const sceneWish = [focusWish, payload.requiresContextualInference ? "【自动选段剧情推断模式】结合目标正文及紧邻前后文，围绕最近出现的目标性别角色，结合角色卡和前后文推断其在当前剧情时点最合理、最连贯的动作或状态，并将其作为画面主体；不要只复述原文，也不要创造新事件、改变地点或改写事件结果。对正文或角色卡明确为成年人的女性，可在符合剧情和人物性格的前提下，优先采用性感、妩媚、有吸引力的视觉表达，例如优雅的身形线条、合身服装、姿态、眼神和氛围，不要无依据添加脱衣或性行为。角色年龄不明确或未成年时，严格保留原作年龄与体型设定，不得推定成年或使用性感化描写。" : ''].filter(Boolean).join('\n');
+      const sceneWish = [focusWish, payload.requiresContextualInference ? "【自动选段剧情推断模式】结合目标正文及紧邻前后文，优先围绕所选偏向对应的角色推断其当前合理状态，但偏向仅决定画面优先级，绝不改变角色身份、性别、年龄、体型或服装风格。若画面实际出现异性角色，必须按正文和角色卡准确绘制其性别特征、体型、发型及服装，不得把男性女性化或把女性男性化；男性角色不得无依据出现裙装、吊带袜、腿环、裸露大腿或女性化服饰，优先完整保留角色原有裤装、长袍、护腿及衣摆结构。不得只复述原文，也不得创造新事件、改变地点或改写事件结果。" : ''].filter(Boolean).join('\n');
 
       onEnqueueFromSelection(finalChapter, payload.paragraphIndex, payload.rawSelection, sceneWish || undefined, 'single');
     } else {
@@ -3361,7 +3361,7 @@ export function ReaderView({
                 {/* Page Turn Mode */}
                 <div>
                   <span className="text-xs text-[var(--text-muted)] block mb-2">翻页样式</span>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-3 gap-2">
                     {PAGE_TURN_MODES.map((m) => {
                       const active = readerSettings.pageTurnMode === m.id;
                       return (
@@ -3719,6 +3719,7 @@ export function ReaderView({
                         <div className="grid grid-cols-3 gap-2">
                           <button type="button" onClick={() => onUpdateReaderSettings({ autoGenAudience: 'male' })} className={`rounded-lg border px-2 py-2 text-xs ${(readerSettings.autoGenAudience || 'neutral') === 'male' ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]' : 'border-[var(--border-hairline)] text-[var(--text-secondary)]'}`}>偏向女性</button>
                           <button type="button" onClick={() => onUpdateReaderSettings({ autoGenAudience: 'female' })} className={`rounded-lg border px-2 py-2 text-xs ${readerSettings.autoGenAudience === 'female' ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]' : 'border-[var(--border-hairline)] text-[var(--text-secondary)]'}`}>偏向男性</button>
+                          <button type="button" onClick={() => onUpdateReaderSettings({ autoGenAudience: 'neutral' })} className={`rounded-lg border px-2 py-2 text-xs ${(readerSettings.autoGenAudience || 'neutral') === 'neutral' ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]' : 'border-[var(--border-hairline)] text-[var(--text-secondary)]'}`}>中性</button>
                           <button type="button" onClick={() => onUpdateReaderSettings({ autoGenAudience: 'neutral' })} className={`rounded-lg border px-2 py-2 text-xs ${(readerSettings.autoGenAudience || 'neutral') === 'neutral' ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]' : 'border-[var(--border-hairline)] text-[var(--text-secondary)]'}`}>中性</button>
                         </div>
                         <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">偏向只影响候选画面的优先顺序，不会过滤或改变角色性别；中性不按性别加权。最终外貌和服装始终以正文、角色卡及当前服装记忆为准。</p>
