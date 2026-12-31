@@ -626,7 +626,7 @@ export function parseTwinTailCharacterAppearanceUpdates(
       const stable = value.split(/[,，;；\\n]+/).map((part) => part.trim()).filter(stableTag);
       if (stable.length) draft.appearanceTags = mergeAppearanceTags(draft.appearanceTags, stable.join(', '));
     }
-    if (draft.visualTextDetails || draft.outfits?.length || draft.appearanceTags !== matched.appearanceTags) {
+    if (draft.visualTextDetails || draft.outfits?.length || draft.appearanceDescriptionZh || draft.appearanceTags !== matched.appearanceTags) {
       results.set(matched.id, draft);
     }
   }
