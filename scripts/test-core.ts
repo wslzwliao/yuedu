@@ -10,6 +10,7 @@ import {
   ensureSelectionInMessages,
   extractCharCaptionsFromRaw,
   isV4PlusModel,
+  matchCharactersInText,
   parseLlmPromptOutput,
   resolveDimensions,
 } from '../src/lib/promptBuilder.ts';
@@ -36,6 +37,23 @@ assert.match(AGE_CONSISTENCY_INSTRUCTION, /Never age up a child/);
 assert.match(AGE_CONSISTENCY_INSTRUCTION, /Preserve each character's canonical age/);
 assert.doesNotMatch(AGE_CONSISTENCY_INSTRUCTION, /non-sexualized/);
 assert.match(STRICT_SCENE_BOUNDARY_INSTRUCTION, /自动选段剧情推断模式/);
+
+// Character matching: shared aliases and shorter names must not attach the wrong card.
+const matchCards: CharacterCard[] = [
+  { id: 'char-ashley', name: '艾希莉', aliases: ['艾希', 'Ashleigh'], appearanceTags: 'platinum blonde hair', bookId: 'book-match' },
+  { id: 'char-yuli', name: '尤利', aliases: ['尤利先生'], appearanceTags: 'short brown hair', bookId: 'book-match' },
+  { id: 'char-other', name: '艾希', aliases: ['同名简称'], appearanceTags: 'black hair', bookId: 'book-match' },
+];
+assert.deepEqual(
+  matchCharactersInText('艾希莉走进房间，尤利跟在后面。', matchCards, 'book-match').map((card) => card.id),
+  ['char-ashley', 'char-yuli'],
+  'longer full names should shadow overlapping short aliases and ambiguous aliases must not guess'
+);
+assert.deepEqual(
+  matchCharactersInText('艾希在门口。', matchCards, 'book-match').map((card) => card.id),
+  [],
+  'an alias shared by multiple cards must not resolve to an arbitrary character'
+);
 
 // --- style scheme endpoint routing tests ---
 const previewEndpoints: ImageEndpoint[] = [
