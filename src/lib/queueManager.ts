@@ -771,7 +771,7 @@ class ImageQueueManager {
           // A fixed scheme aspect is authoritative for every frame; only auto schemes may use TwinTail's per-frame suggestion.
           const frameDims = resolveDimensions(scheme, frameParsed.aspect);
           const frameBody = cleanedFramePositive.trim();
-          const frameHasMale = Boolean(cleanedFrameCaptions?.some((slot) => /\\b(?:boy|male|man|gentleman)\\b/i.test(slot.caption)));
+          const frameHasMale = Boolean(cleanedFrameCaptions?.some((slot) => /\b(?:boy|male|man|gentleman)\b/i.test(slot.caption)));
           const frameScheme = removeFemaleSpecificSchemeTagsForMaleCharacters(scheme, frameHasMale);
           return {
             ...task,
@@ -835,7 +835,7 @@ class ImageQueueManager {
             : {}),
         }))
         .filter((slot) => slot.caption.trim().length > 0);
-      const hasMaleCaption = Boolean(cleanedCharCaptions?.some((slot) => /\\b(?:boy|male|man|gentleman)\\b/i.test(slot.caption)));
+      const hasMaleCaption = Boolean(cleanedCharCaptions?.some((slot) => /\b(?:boy|male|man|gentleman)\b/i.test(slot.caption)));
       const promptScheme = removeFemaleSpecificSchemeTagsForMaleCharacters(scheme, hasMaleCaption);
       const finalPositive = combineFullPrompt(cleanedPositive, promptScheme);
       const finalNegative = [scheme.negativePrompt, cleanedNegative]
