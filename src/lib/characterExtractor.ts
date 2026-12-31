@@ -546,7 +546,6 @@ export function parseTwinTailCharacterAppearanceUpdates(
     if (!value || value.length > 64) return false;
     return /^(?:(?:black|white|red|blue|green|brown|blonde|silver|grey|gray|pink|purple|orange|golden|auburn|platinum blonde|multicolored) hair|(?:long|short|medium|very long|very short|ponytail|twintails|braided|curly|wavy|straight|bob cut|hime cut|hair bun|bun) hair?|(?:red|blue|green|brown|black|grey|gray|purple|pink|amber|golden|violet|heterochromia|two tone) eyes|(?:fair|pale|dark|tan|olive|brown) skin|(?:slim|petite|tall|short stature|muscular|athletic|curvy|slender|toned|large breasts|small breasts|flat chest|freckles|dimples|pointed ears|elf ears|horns|wings|adult woman|adult man))$/.test(value);
   };
-  const transient = /^(?:clothes? (?:lift|lifted|opened|parted|pulled)|(?:partially|slightly) (?:lifted|opened|pulled|removed)|(?:standing|kneeling|sitting|lying|looking|smiling|frowning|blushing|flushed|sweating|panting)|(?:open|closed) (?:mouth|eyes)|bare (?:thighs?|shoulders?)|midriff|navel|stomach|cleavage|underwear|lingerie|nude|naked|wet|torn|dirty|disheveled|ahegao|blush|sweat|saliva|magic glow|glowing)/i;
   const results = new Map<string, ExtractedCharacterDraft>();
   const getDraft = (matched: CharacterCard): ExtractedCharacterDraft => results.get(matched.id) || {
     name: matched.name,
