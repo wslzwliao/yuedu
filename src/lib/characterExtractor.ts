@@ -7,6 +7,8 @@ export interface ExtractedCharacterDraft {
   name: string;
   aliases: string[];
   appearanceTags: string;
+  appearanceDescriptionZh?: string;
+  visualTextDetails?: string;
   note: string;
   gender?: string;
   personality?: string;
