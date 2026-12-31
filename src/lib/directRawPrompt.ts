@@ -146,7 +146,8 @@ export function scoreFemaleSceneParagraph(
   directChars: CharacterCard[],
   contextChars: CharacterCard[] = [],
   lexicon?: VisualSceneLexicon,
-  profileOverride?: ScoringProfileId
+  profileOverride?: ScoringProfileId,
+  audience: 'male' | 'female' | 'neutral' = 'neutral'
 ): FemaleSceneScore {
   const activeLexicon = lexicon || loadVisualSceneLexicon();
   const profile: ScoringProfileId = profileOverride || activeLexicon.activeProfile || 'sfw';
@@ -346,7 +347,7 @@ export function extractPassingExcerptNearPronoun(
   const clean = cleanExcerptForImage(text);
   const activeLexicon = lexicon || loadVisualSceneLexicon();
   const profile: ScoringProfileId = profileOverride || activeLexicon.activeProfile || 'sfw';
-  const fullScore = scoreFemaleSceneParagraph(clean, directChars, contextChars, activeLexicon, profile);
+  const fullScore = scoreFemaleSceneParagraph(clean, directChars, contextChars, activeLexicon, profile, audience);
   const sentences = splitSentences(clean);
   if (sentences.length <= 1 || !fullScore.eligible) {
     return { text: clean, score: fullScore.score };
@@ -419,7 +420,7 @@ export function extractPassingExcerptNearPronoun(
     let right = anchor;
     while (true) {
       const span = sentences.slice(left, right + 1).join('').trim();
-      const spanScore = scoreFemaleSceneParagraph(span, directChars, contextPool, activeLexicon, profile);
+      const spanScore = scoreFemaleSceneParagraph(span, directChars, contextPool, activeLexicon, profile, audience);
       if (spanScore.eligible) {
         if (!bestPassing || span.length < bestPassing.text.length) {
           bestPassing = { text: span, score: spanScore.score };
@@ -635,7 +636,8 @@ export function pickBestFemaleScene(params: {
       directChars,
       neighborChars,
       activeLexicon,
-      activeProfile
+      activeProfile,
+      audience
     );
     if (!scored.eligible) continue;
 
@@ -689,18 +691,17 @@ export function pickBestFemaleScene(params: {
             (nc) => !directChars.some((dc) => dc.id === nc.id)
           )
         : [];
-      const scored = scoreFemaleSceneParagraph(text, directChars, neighborChars, activeLexicon, activeProfile);
+      const scored = scoreFemaleSceneParagraph(text, directChars, neighborChars, activeLexicon, activeProfile, audience);
       if (scored.groupHits.some((hit) => hit.hardBlocked)) continue;
       if (
         scored.reason === '标题/系统/作者注' ||
         scored.reason === '纯对白无画面描写' ||
-        scored.reason === '长对白无实质画面描写' ||
-        scored.reason === '偏向男性角色'
+        scored.reason === '长对白无实质画面描写'
       ) continue;
 
-      const directTarget = directChars.filter(targetCard);
-      const neighborTarget = neighborChars.filter(targetCard);
-      const priorTarget = characters.filter(targetCard).filter((card) =>
+      const directTarget = audience === 'neutral' ? directChars : directChars.filter(targetCard);
+      const neighborTarget = audience === 'neutral' ? neighborChars : neighborChars.filter(targetCard);
+      const priorTarget = (audience === 'neutral' ? characters : characters.filter(targetCard)).filter((card) =>
         allParagraphs.slice(Math.max(0, item.index - 12), item.index).some((paragraph) =>
           matchCharactersInText(cleanExcerptForImage(paragraph), [card], bookId).length > 0
         )
@@ -846,6 +847,7 @@ export function buildDirectRawPrompt(params: {
 
   const bodyParts = [
     AGE_CONSISTENCY_INSTRUCTION,
+    genderClothingRule,
     leadPart,
     ...(genderClothingRule ? [genderClothingRule] : []),
     ...(wish ? [wish] : []),
