@@ -44,7 +44,8 @@ assert.match(traitReview?.appearanceTags || '', /粉紫色对称符文纹样/);
 assert.match(traitReview?.appearanceTags || '', /羽翼与符文圆环细节/);
 assert.equal(traitReview?.effective, 'P1、P2');
 assert.equal(review.some((item) => item.name === '未知角色'), false, 'unknown field/value character must be ignored');
-assert.equal(review.some((item) => item.name === '林月'), false, 'temporary clothing-only changes must be ignored');
+assert.equal(review.some((item) => item.name === '林月' && item.changeValue?.includes('白色翅膀')), true, 'permanent traits must be reviewed even when the same character also has a temporary clothing change');
+assert.equal(review.some((item) => item.name === '林月' && item.changeValue?.includes('白色连衣裙')), false, 'temporary clothing changes must not enter permanent-trait review');
 assert.equal(review.some((item) => item.changeValue?.includes('坐在椅子上')), false, 'temporary pose must be ignored');
 assert.equal(review.some((item) => item.note === '原生结构兼容'), true, 'existing TwinTail changes schema remains supported');
 
