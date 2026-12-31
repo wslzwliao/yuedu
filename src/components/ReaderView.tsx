@@ -915,7 +915,7 @@ export function ReaderView({
       stripTags: openaiConfig.customStripTags,
       customFocus: readerSettings.autoGenCustomFocus,
       maxSearchChars: readerSettings.autoGenMaxSearchChars ?? 12000,
-      audience: readerSettings.autoGenAudience || 'male',
+      audience: readerSettings.autoGenAudience || 'neutral',
     }), excludedIndices, readerSettings.autoGenMinImageGap ?? 0);
 
     if (payloads.length === 0) {
@@ -1025,7 +1025,7 @@ export function ReaderView({
       customFocus: readerSettings.autoGenCustomFocus,
       maxSearchChars: readerSettings.autoGenMaxSearchChars ?? 12000,
       fallbackToLatestFemaleScene: Boolean(readerSettings.autoGenUseAiPrompt),
-      audience: readerSettings.autoGenAudience || 'male',
+      audience: readerSettings.autoGenAudience || 'neutral',
     }), new Set<number>(), readerSettings.autoGenMinImageGap ?? 0);
     if (payloads.length === 0) return;
     void persistChapterIllustrationMemory(chapter, payloads);
@@ -1458,7 +1458,7 @@ export function ReaderView({
       recentTexts,
       maxSearchChars: readerSettings.autoGenPageMaxSearchChars ?? 2200,
       fallbackToLatestFemaleScene: Boolean(readerSettings.autoGenUseAiPrompt),
-      audience: readerSettings.autoGenAudience || 'male',
+      audience: readerSettings.autoGenAudience || 'neutral',
     });
     const payload = selectedPayload
       ? filterAutoPayloadsByMinGap([selectedPayload], targetExcluded, readerSettings.autoGenMinImageGap ?? 0)[0] || null
@@ -3716,11 +3716,12 @@ export function ReaderView({
                     <div className="space-y-3.5 pl-3 border-l-2 border-[var(--accent)]/35">
                       <div className="space-y-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)]/70 p-2.5">
                         <span className="text-xs font-medium block">自动选段偏好</span>
-                        <div className="grid grid-cols-2 gap-2">
-                          <button type="button" onClick={() => onUpdateReaderSettings({ autoGenAudience: 'male' })} className={`rounded-lg border px-2 py-2 text-xs ${(readerSettings.autoGenAudience || 'male') === 'male' ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]' : 'border-[var(--border-hairline)] text-[var(--text-secondary)]'}`}>男性向（优先女性角色）</button>
-                          <button type="button" onClick={() => onUpdateReaderSettings({ autoGenAudience: 'female' })} className={`rounded-lg border px-2 py-2 text-xs ${readerSettings.autoGenAudience === 'female' ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]' : 'border-[var(--border-hairline)] text-[var(--text-secondary)]'}`}>女性向（优先男性角色）</button>
+                        <div className="grid grid-cols-3 gap-2">
+                          <button type="button" onClick={() => onUpdateReaderSettings({ autoGenAudience: 'male' })} className={`rounded-lg border px-2 py-2 text-xs ${(readerSettings.autoGenAudience || 'neutral') === 'male' ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]' : 'border-[var(--border-hairline)] text-[var(--text-secondary)]'}`}>偏向女性</button>
+                          <button type="button" onClick={() => onUpdateReaderSettings({ autoGenAudience: 'female' })} className={`rounded-lg border px-2 py-2 text-xs ${readerSettings.autoGenAudience === 'female' ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]' : 'border-[var(--border-hairline)] text-[var(--text-secondary)]'}`}>偏向男性</button>
+                          <button type="button" onClick={() => onUpdateReaderSettings({ autoGenAudience: 'neutral' })} className={`rounded-lg border px-2 py-2 text-xs ${(readerSettings.autoGenAudience || 'neutral') === 'neutral' ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]' : 'border-[var(--border-hairline)] text-[var(--text-secondary)]'}`}>中性</button>
                         </div>
-                        <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">这是优先级而非硬性过滤。目标角色没有直接出场时，AI 提炼模式可结合最近出现的角色和剧情上下文推测其当前状态；手动选区不受影响。</p>
+                        <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">偏向只影响候选画面的优先顺序，不会过滤或改变角色性别；中性不按性别加权。最终外貌和服装始终以正文、角色卡及当前服装记忆为准。</p>
                       </div>
                       <label className="flex items-start justify-between gap-3 p-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)]/70 cursor-pointer">
                         <div className="min-w-0">
