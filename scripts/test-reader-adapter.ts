@@ -273,7 +273,7 @@ const transactionCards = [
   { id: 'tx-foreign', name: 'Foreign', aliases: [], appearanceTags: '1boy', bookId: 'other-book' },
 ];
 const transactionItems = buildTwinTailCharacterChangeReview({ characters: [
-  { name: 'Lina', aliases: ['Lin'], appearanceTags: 'silver hair', gender: 'female', personality: 'calm', history: 'new journey', status: 'present', note: 'new note' },
+  { name: 'Lina', aliases: ['Lin'], appearanceTags: 'silver hair', currentOutfit: 'black battle suit', visualTextDetails: 'silver laurel tattoo on left shoulder', gender: 'female', personality: 'calm', history: 'new journey', status: 'present', note: 'new note' },
   { name: 'Mira', appearanceTags: 'long hair' },
   { name: 'Newcomer', aliases: ['New'], appearanceTags: 'brown hair', gender: 'female' },
 ] }, transactionCards, 'tx-book');
@@ -296,6 +296,8 @@ if (transactionApplied.ok) {
   assert.equal(transactionApplied.undoToken.storyboardBatchId, 'tx-batch');
   assert.equal(transactionApplied.characters.find((c) => c.id === 'tx-lina')?.appearanceTags, 'silver hair');
   assert.equal(transactionApplied.characters.find((c) => c.id === 'tx-lina')?.note, 'new note');
+  assert.equal(transactionApplied.characters.find((c) => c.id === 'tx-lina')?.visualTextDetails, 'silver laurel tattoo on left shoulder');
+  assert.equal(transactionApplied.memoryStore.records.find((m) => m.characterId === 'tx-lina')?.currentOutfit, 'black battle suit');
   assert.equal(transactionApplied.characters.find((c) => c.id === 'tx-amb-b')?.appearanceTags, 'long hair');
   assert.equal(transactionApplied.characters.find((c) => c.id === 'tx-new')?.bookId, 'tx-book');
   assert.equal(transactionApplied.memoryStore.records.length, 3);
