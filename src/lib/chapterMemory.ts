@@ -115,7 +115,7 @@ export function buildChapterMemoryFromIllustrationSelections(
   const selectedCharacterIds = [...new Set([...explicitCharacterIds, ...inferredCharacterIds])];
   const selectedCharacters = selectedCharacterIds.flatMap((id) => {
     const card = cardsById.get(id);
-    return card ? [{ name: card.name, aliases: [...card.aliases], appearanceTags: card.appearanceTags, appearanceDescriptionZh: card.appearanceDescriptionZh || '' }] : [];
+    return card ? [{ name: card.name, aliases: [...card.aliases] }] : [];
   });
   const visualMoments = [
     ...(previous?.visualMoments || []).filter((item) => !moments.some((next) => next.paragraphIndex === item.paragraphIndex)),
