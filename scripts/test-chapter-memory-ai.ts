@@ -13,6 +13,8 @@ assert.equal(hashChapterContent(chapter), hashChapterContent({ ...chapter, parag
 const messages = buildChapterMemoryMessages(chapter);
 assert.equal(messages.length, 2);
 assert.match(messages[0].content, /visualMoments/);
+assert.match(messages[0].content, /fantasyElements/);
+assert.match(messages[0].content, /幻术/);
 assert.match(messages[1].content, /初遇/);
 assert.ok(messages[1].content.includes('[段落 0]'));
 assert.ok(messages[1].content.includes('[段落 1]'));
@@ -22,6 +24,7 @@ const parsed = parseChapterMemoryResponse(JSON.stringify({
   keyEvents: ['初次见面'],
   characters: [{ name: '小夏', state: '坐在窗边' }],
   scenes: [{ location: '教室', mood: '安静' }],
+  fantasyElements: ['走廊中浮现蓝色幻境', '魔法阵在地面亮起'],
   visualMoments: [
     { paragraphIndex: 1, summary: '窗边少女抬头', reason: '人物表情清晰', sceneKey: 'classroom-window' },
     { paragraphIndex: 99, summary: 'invalid index' },
@@ -30,6 +33,7 @@ const parsed = parseChapterMemoryResponse(JSON.stringify({
 assert.equal(parsed.status, 'ready');
 assert.equal(parsed.characters.length, 1);
 assert.equal(parsed.scenes.length, 1);
+assert.deepEqual(parsed.fantasyElements, ['走廊中浮现蓝色幻境', '魔法阵在地面亮起']);
 assert.equal(parsed.visualMoments.length, 1);
 assert.equal(parsed.visualMoments[0].paragraphIndex, 1);
 assert.equal(parsed.sourceContentHash, hashChapterContent(chapter));
