@@ -477,8 +477,8 @@ class ImageQueueManager {
               : []),
             twinTailStoryboardEnabled
               ? storyboardFramePolicy === 'single'
-                ? '当前入口要求一个正文段落对应一张图片：严格遵循已导入预设的 images/pages 与 changes JSON schema，但 images/pages 只能包含 1 个分镜；保留原 schema，不得改写为单图 positive/negative 格式。角色资料变化只写入 changes，等待用户审核；角色当前服装用 changes.characters 中 field="clothing"、value 为完整当前穿着描述；明确新增或改变的永久纹身、文字、符文等用 field="tattoo"，不要把服装并入 traits。'
-                : '当前入口是自动/批量生图：严格遵循已导入预设对 images/pages 的分镜数量要求（最多 4 帧），完整保留原 JSON schema 与 changes；不得擅自压缩为单帧或改写为单图 positive/negative 格式。角色资料变化只写入 changes，等待用户审核；角色当前服装用 changes.characters 中 field="clothing"、value 为完整当前穿着描述；明确新增或改变的永久纹身、文字、符文等用 field="tattoo"，不要把服装并入 traits。'
+                ? '当前入口要求一个正文段落对应一张图片：严格遵循已导入预设的 images/pages 与 changes JSON schema，但 images/pages 只能包含 1 个分镜；保留原 schema，不得改写为单图 positive/negative 格式。changes 中请按原预设结构输出角色资料：field="clothing" 的 value 写可复用服装主体描述；field="tattoo" 写正文明确存在的永久纹身、淫纹、文字或符文（即使本段只是再次确认其存在）；field="appearance" 写正文明确的稳定外貌补充。yuedu 会将这些明确字段同步到自带角色卡，临时姿势、表情、裸露、魔力特效不得当作固定外貌。'
+                : '当前入口是自动/批量生图：严格遵循已导入预设对 images/pages 的分镜数量要求（最多 4 帧），完整保留原 JSON schema 与 changes；不得擅自压缩为单帧或改写为单图 positive/negative 格式。changes 中请按原预设结构输出角色资料：field="clothing" 的 value 写可复用服装主体描述；field="tattoo" 写正文明确存在的永久纹身、淫纹、文字或符文（即使本段只是再次确认其存在）；field="appearance" 写正文明确的稳定外貌补充。yuedu 会将这些明确字段同步到自带角色卡，临时姿势、表情、裸露、魔力特效不得当作固定外貌。'
               : '务必直接输出有效英文绘图提示词，不要返回空内容、拒绝语或多余解释。',
             ...(charSlotGuide ? [charSlotGuide] : []),
             ...(!twinTailStoryboardEnabled
@@ -653,8 +653,8 @@ class ImageQueueManager {
         this.visualTextChangesHandler(book.id, visualTextDrafts);
       }
 
-      // TwinTail changes.characters remains review-only. Its images[].characters[].tag
-      // is handled by a separate conservative appearance-only adapter.
+      // TwinTail's explicit changes[] entries and images[].characters[].tag are converted
+      // into conservative built-in character-card drafts; transient image states are filtered.
       const ordinaryCharDrafts = input.previewOnly || twinTailStoryboardEnabled ? [] : parseCharacterUpdatesFromRaw(rawOutput, scopedCharacters);
       const twinTailCharDrafts = input.previewOnly || !twinTailStoryboardEnabled ? [] : parseTwinTailCharacterAppearanceUpdates(rawOutput, scopedCharacters);
       const charDrafts = [...ordinaryCharDrafts, ...twinTailCharDrafts];
