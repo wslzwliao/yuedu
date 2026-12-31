@@ -752,6 +752,8 @@ export function buildDirectRawPrompt(params: {
   scheme: ImageScheme;
   promptMode: PromptMode;
   audience?: 'male' | 'female' | 'neutral';
+  /** @deprecated Legacy callers are accepted; audience now controls preference. */
+  femaleFocus?: boolean;
   userWish?: string;
   maxChars?: number;
   lexicon?: VisualSceneLexicon;
