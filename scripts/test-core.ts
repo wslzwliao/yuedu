@@ -14,7 +14,7 @@ import {
   resolveDimensions,
 } from '../src/lib/promptBuilder.ts';
 import { parsePastedText } from '../src/lib/parsers.ts';
-import { buildCharacterSyncInstruction, parseVisualTextChangesFromRaw, parseTwinTailCharacterAppearanceUpdates } from '../src/lib/characterExtractor.ts';
+import { buildCharacterSyncInstruction, parseCharacterUpdatesFromRaw, mergeCharacterDrafts, parseVisualTextChangesFromRaw, parseTwinTailCharacterAppearanceUpdates } from '../src/lib/characterExtractor.ts';
 import type { CharacterCard, ImageEndpoint, ImageScheme } from '../src/types.ts';
 import { resolveSchemeEndpoint } from '../src/lib/schemeEndpoint.ts';
 
@@ -200,7 +200,38 @@ assert.equal(parseVisualTextChangesFromRaw(JSON.stringify({
     reason: '正文提到。',
   }],
 }), [visualCharacter], 'book-1')[0].matchStatus, 'unmatched');
-assert.ok(buildCharacterSyncInstruction([visualCharacter], 'tags').includes('visualTextChanges'));
+const characterSyncPrompt = buildCharacterSyncInstruction([visualCharacter], 'tags');
+assert.match(characterSyncPrompt, /characters\.visualTextDetails/);
+assert.match(characterSyncPrompt, /逐项补全/);
+assert.match(characterSyncPrompt, /同名服装直接更新/);
+assert.doesNotMatch(characterSyncPrompt, /visualTextChanges 待审核/);
+
+const existingIncomplete: CharacterCard = {
+  id: 'char-incomplete', name: '艾希莉', aliases: ['Ashly'], appearanceTags: '1girl, platinum blonde hair',
+  appearanceDescriptionZh: '', visualTextDetails: '', outfits: [], bookId: 'book-1',
+};
+const extractedComplete = parseCharacterUpdatesFromRaw(JSON.stringify({
+  characters: [{
+    name: 'Ashly',
+    appearanceDescriptionZh: '白金色长发，翡翠色眼睛，白皙肌肤。',
+    visualTextDetails: '下腹部：永久存在的黑色淫纹，呈复杂花纹。',
+    outfits: [{ name: '女仆工作服', description: '黑白配色，厚围裙覆盖躯干，胸前有装甲胸片，裙摆及膝。' }],
+  }],
+}), [existingIncomplete]);
+assert.equal(extractedComplete.length, 1, 'Chinese appearance/mark/outfit fields should be accepted even without new English tags');
+assert.equal(extractedComplete[0].outfits?.length, 1);
+const mergedComplete = mergeCharacterDrafts([existingIncomplete], extractedComplete, 'book-1');
+assert.equal(mergedComplete.updated, 1);
+assert.match(mergedComplete.next[0].appearanceDescriptionZh || '', /翡翠色眼睛/);
+assert.match(mergedComplete.next[0].visualTextDetails || '', /淫纹/);
+assert.equal(mergedComplete.next[0].outfits?.[0].name, '女仆工作服');
+
+const outfitRefinement = mergeCharacterDrafts(
+  [{ ...mergedComplete.next[0], outfits: [{ id: 'outfit-1', name: '女仆工作服', description: '黑白女仆服。' }] }],
+  [{ ...extractedComplete[0], outfits: [{ id: 'incoming', name: '女仆工作服', description: '黑白配色，厚围裙覆盖躯干，胸前有装甲胸片，裙摆及膝。' }] }],
+  'book-1'
+);
+assert.match(outfitRefinement.next[0].outfits?.[0].description || '', /装甲胸片/);
 
 console.log('核心模块测试（textEngine / promptBuilder / parsers）通过。');
 
