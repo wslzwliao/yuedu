@@ -3720,7 +3720,7 @@ export function ReaderView({
                           <button type="button" onClick={() => onUpdateReaderSettings({ autoGenAudience: 'male' })} className={`rounded-lg border px-2 py-2 text-xs ${(readerSettings.autoGenAudience || 'neutral') === 'male' ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]' : 'border-[var(--border-hairline)] text-[var(--text-secondary)]'}`}>偏向女性</button>
                           <button type="button" onClick={() => onUpdateReaderSettings({ autoGenAudience: 'female' })} className={`rounded-lg border px-2 py-2 text-xs ${readerSettings.autoGenAudience === 'female' ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]' : 'border-[var(--border-hairline)] text-[var(--text-secondary)]'}`}>偏向男性</button>
                           <button type="button" onClick={() => onUpdateReaderSettings({ autoGenAudience: 'neutral' })} className={`rounded-lg border px-2 py-2 text-xs ${(readerSettings.autoGenAudience || 'neutral') === 'neutral' ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]' : 'border-[var(--border-hairline)] text-[var(--text-secondary)]'}`}>中性</button>
-                          <button type="button" onClick={() => onUpdateReaderSettings({ autoGenAudience: 'neutral' })} className={`rounded-lg border px-2 py-2 text-xs ${(readerSettings.autoGenAudience || 'neutral') === 'neutral' ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]' : 'border-[var(--border-hairline)] text-[var(--text-secondary)]'}`}>中性</button>
+
                         </div>
                         <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">偏向只影响候选画面的优先顺序，不会过滤或改变角色性别；中性不按性别加权。最终外貌和服装始终以正文、角色卡及当前服装记忆为准。</p>
                       </div>
