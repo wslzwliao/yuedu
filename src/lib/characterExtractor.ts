@@ -97,6 +97,19 @@ export function parseExtractedCharacters(
     const personality = typeof rec.personality === 'string' ? rec.personality.trim() : '';
     const history = typeof rec.history === 'string' ? rec.history.trim() : '';
     const status = typeof rec.status === 'string' ? rec.status.trim() : '';
+    const outfits: CharacterOutfit[] = Array.isArray(rec.outfits)
+      ? rec.outfits.slice(0, 4).flatMap((value, index) => {
+          if (!value || typeof value !== 'object') return [];
+          const outfit = value as Record<string, unknown>;
+          const outfitName = typeof outfit.name === 'string' ? outfit.name.trim() : '';
+          const description = typeof outfit.description === 'string' ? outfit.description.trim() : '';
+          if (!outfitName || !description) return [];
+          const id = typeof outfit.id === 'string' && outfit.id.trim()
+            ? outfit.id.trim()
+            : `outfit-${index + 1}-${outfitName.replace(/[^\p{L}\p{N}-]/gu, '').slice(0, 24)}`;
+          return [{ id, name: outfitName, description }];
+        })
+      : [];
 
     const matched = existingCharacters.find(
       (c) =>
