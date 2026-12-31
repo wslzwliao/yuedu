@@ -3676,7 +3676,7 @@ export function ReaderView({
                                   {memory.characters.length ? memory.characters.map((person) => (
                                     <div key={person.name} className="rounded-md bg-[var(--bg-panel)] p-2 mb-1">
                                       <div className="text-xs font-medium">{person.name}{person.state ? ` · ${person.state}` : ''}</div>
-                                      {person.appearanceDescriptionZh ? <p className="text-[11px] text-[var(--text-secondary)] mt-1">{person.appearanceDescriptionZh}</p> : null}{person.appearanceTags ? <p className="text-[11px] text-[var(--text-secondary)] mt-1">{person.appearanceTags}</p> : <p className="text-[11px] text-[var(--text-muted)] mt-1">尚未关联角色卡外貌；下次本章生图时会按匹配角色卡补入。</p>}
+                                      {person.appearanceDescriptionZh ? <p className="text-[11px] text-[var(--text-secondary)] mt-1">{person.appearanceDescriptionZh}</p> : null}{person.appearanceDescriptionZh ? <p className="text-[11px] text-[var(--text-secondary)] mt-1">{person.appearanceDescriptionZh}</p> : null}{person.appearanceTags ? <p className="text-[11px] text-[var(--text-secondary)] mt-1">{person.appearanceTags}</p> : <p className="text-[11px] text-[var(--text-muted)] mt-1">尚未关联角色卡外貌；下次本章生图时会按匹配角色卡补入。</p>}
                                       {person.relationship ? <p className="text-[10px] text-[var(--text-muted)] mt-1">关系：{person.relationship}</p> : null}
                                     </div>
                                   )) : <p className="text-xs text-[var(--text-muted)]">暂无匹配角色。请检查本章生图选段是否关联角色卡。</p>}
