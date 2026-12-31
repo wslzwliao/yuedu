@@ -10,7 +10,7 @@ import { twinTailIllustrationRequestHook, parseTwinTailStoryboardOutput, extract
 import { parseLlmPromptOutput, resolveDimensions } from '../src/lib/promptBuilder';
 import { extractProviderResponse } from '../src/lib/requestPipeline';
 import { buildProviderRequest } from '../src/lib/providerProtocols';
-import { buildTwinTailStoryboardTool, prepareTwinTailToolTransportMessages } from '../src/lib/twintailIllustrationAdapter';
+import { buildTwinTailStoryboardTool, prepareTwinTailToolTransportMessages, applyTwinTailStoryboardFramePolicy } from '../src/lib/twintailIllustrationAdapter';
 import { applyTwinTailCharacterChanges, buildTwinTailCharacterChangeReview, undoTwinTailCharacterChanges } from '../src/lib/twinTailCharacterChanges';
 import { EMPTY_CHARACTER_MEMORY, upsertCharacterMemory, undoLatestCharacterMemoryRevision, setCharacterMemoryLocked } from '../src/lib/characterMemory';
 
@@ -162,6 +162,18 @@ assert.equal(fiveFrameStoryboard?.frames.length, 5);
 assert.match(validateTwinTailStoryboard(fiveFrameStoryboard) || '', /最多生成 4 帧/);
 assert.match(validateTwinTailStoryboard(null) || '', /无法解析/);
 assert.equal(validateTwinTailStoryboard(storyboard), null);
+
+// A single-entry request must collapse multi-frame TwinTail output to one
+// image task without discarding native character/changes metadata.
+const singleFrameStoryboard = applyTwinTailStoryboardFramePolicy(storyboard, 'single');
+assert.equal(singleFrameStoryboard?.frames.length, 1);
+assert.equal(singleFrameStoryboard?.frames[0].position, 'P1');
+assert.deepEqual(singleFrameStoryboard?.changes, { characters: [] });
+assert.equal(singleFrameStoryboard?.thinking, 'two scene checks');
+assert.equal(applyTwinTailStoryboardFramePolicy(null, 'single'), null);
+assert.equal(applyTwinTailStoryboardFramePolicy(storyboard, 'preset')?.frames.length, 2);
+assert.equal(applyTwinTailStoryboardFramePolicy(fiveFrameStoryboard, 'single')?.frames.length, 1);
+assert.match(validateTwinTailStoryboard(applyTwinTailStoryboardFramePolicy(fiveFrameStoryboard, 'preset')) || '', /最多生成 4 帧/);
 
 const pageMap = parseTwinTailStoryboardOutput(JSON.stringify({
   pages: { P3: { tag: '1girl, reading', negative: 'text' } },
