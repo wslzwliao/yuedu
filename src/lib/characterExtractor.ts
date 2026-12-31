@@ -97,7 +97,7 @@ export function parseExtractedCharacters(
     const appearanceTags = typeof rec.appearanceTags === 'string' ? rec.appearanceTags.trim() : '';
     const appearanceDescriptionZh = typeof rec.appearanceDescriptionZh === 'string' ? rec.appearanceDescriptionZh.trim().slice(0, 2400) : '';
     const visualTextDetails = typeof rec.visualTextDetails === 'string' ? rec.visualTextDetails.trim().slice(0, 2000) : '';
-    if (!name || (!hasSpecificAppearance(appearanceTags) && !appearanceDescriptionZh && !visualTextDetails)) continue;
+    if (!name || (!hasSpecificAppearance(appearanceTags) && !appearanceDescriptionZh && !visualTextDetails && !Array.isArray(rec.outfits))) continue;
     const aliases = Array.isArray(rec.aliases)
       ? rec.aliases.map((a) => (typeof a === 'string' ? a.trim() : '')).filter(Boolean)
       : [];
@@ -459,7 +459,7 @@ export function parseCharacterUpdatesFromRaw(
     const appearanceTags = typeof rec.appearanceTags === 'string' ? rec.appearanceTags.trim() : '';
     const appearanceDescriptionZh = typeof rec.appearanceDescriptionZh === 'string' ? rec.appearanceDescriptionZh.trim().slice(0, 2400) : '';
     const visualTextDetails = typeof rec.visualTextDetails === 'string' ? rec.visualTextDetails.trim().slice(0, 2000) : '';
-    if (!name || (!hasSpecificAppearance(appearanceTags) && !appearanceDescriptionZh && !visualTextDetails)) continue;
+    if (!name || (!hasSpecificAppearance(appearanceTags) && !appearanceDescriptionZh && !visualTextDetails && !Array.isArray(rec.outfits))) continue;
     const aliases = Array.isArray(rec.aliases)
       ? rec.aliases
           .map((a) => (typeof a === 'string' ? a.trim() : ''))
