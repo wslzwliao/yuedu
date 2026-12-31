@@ -47,6 +47,7 @@ import { fetchAiWithRotation } from './aiEndpointRouter';
 import { isTwinTailBaiBaiImageRequest, parseTwinTailStoryboardOutput, prepareTwinTailIllustrationMessages, validateTwinTailStoryboard } from './twintailIllustrationAdapter';
 import { processTwinTailResponse, prepareTwinTailClientBody } from './twintailClientRequest';
 import { isTwinTailExternalPluginEnabled } from './twintailEmbeddedHost';
+import { recordClientDiagnostic } from './clientDiagnostics';
 
 type Listener = (tasks: QueueTask[], newIllustration?: Illustration) => void;
 
@@ -671,6 +672,7 @@ class ImageQueueManager {
         candidateCount: charDrafts.length,
         rejectedOrAbsent: charDrafts.length === 0,
       });
+      recordClientDiagnostic({ source: '角色卡同步', stage: 'parsed', outcome: charDrafts.length ? 'success' : 'empty', requestId: task.id, bookId: book.id, summary: charDrafts.length ? '角色外貌候选已解析' : '本次没有可写入的角色外貌信息', detail: 'TwinTail 候选 ' + twinTailCharDrafts.length + '；普通提炼候选 ' + ordinaryCharDrafts.length + (input.previewOnly ? '；预览任务不写入角色卡' : '') });
       const nextMemoryBeforeSync = charDrafts.length > 0 ? await loadCharacterMemory() : null;
       const lockedCharacterIds = nextMemoryBeforeSync
         ? nextMemoryBeforeSync.records
