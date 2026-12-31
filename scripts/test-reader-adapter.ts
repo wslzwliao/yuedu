@@ -236,7 +236,7 @@ assert.equal(buildTwinTailCharacterChangeReview({ characters: [{ name: '', appea
 const memoryCharacter = { id: 'memory-test-char', name: 'Memory Test', aliases: [], appearanceTags: 'old appearance', bookId: 'book-memory' };
 const memoryBefore = upsertCharacterMemory(EMPTY_CHARACTER_MEMORY, {
   bookId: 'book-memory', character: memoryCharacter, source: 'manual', changes: {
-    appearance: 'old appearance', personality: 'quiet', history: 'old history', status: 'safe', gender: 'female', currentOutfit: '白色连衣裙',
+    appearance: 'old appearance', personality: 'quiet', history: 'old history', status: 'safe', gender: 'female', currentOutfit: '白色连衣裙', currentOutfit: '白色连衣裙',
   },
 });
 const memoryAfter = upsertCharacterMemory(memoryBefore, {
