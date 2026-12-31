@@ -664,12 +664,12 @@ class ImageQueueManager {
         requestId: task.id,
         bookId: book.id,
         source: input.previewOnly ? 'preview' : twinTailStoryboardEnabled ? 'twintail-image-characters' : 'ai-extraction',
-        enabled: !input.previewOnly && (twinTailStoryboardEnabled || ordinaryCharDrafts.length >= 0),
+        enabled: !input.previewOnly,
         responseHasCharacters: hasCharacterUpdateField,
         twinTailImageCharacterCandidateCount: twinTailCharDrafts.length,
         ordinaryCandidateCount: ordinaryCharDrafts.length,
         candidateCount: charDrafts.length,
-        rejectedOrAbsent: !hasCharacterUpdateField || charDrafts.length === 0,
+        rejectedOrAbsent: charDrafts.length === 0,
       });
       const nextMemoryBeforeSync = charDrafts.length > 0 ? await loadCharacterMemory() : null;
       const lockedCharacterIds = nextMemoryBeforeSync
