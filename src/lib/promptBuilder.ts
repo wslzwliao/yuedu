@@ -280,7 +280,7 @@ export function compilePresetMessages(params: {
         '保持角色自身左右侧与身体位置准确；位置或可见程度无法确定时，优先不显示，不得猜测、移动或镜像印记。没有记录印记的角色不得自行添加。',
         '将实际可见的印记转换成清晰、简洁、模型可执行的英文 Danbooru tags 或英文自然语言，并绑定到对应角色；原有文字内容必须逐字保留，不得翻译、改写或增添。',
         ...visualTextCharacters,
-      ].join('\\n'),
+      ].join('\n'),
     });
   }
 
