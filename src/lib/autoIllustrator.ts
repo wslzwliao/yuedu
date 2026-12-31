@@ -54,7 +54,7 @@ function buildLocalAutoPayload(params: {
   defaultPromptMode: PromptMode;
   customFocus?: string;
   requiresContextualInference?: boolean;
-  audience?: 'male' | 'female';
+  audience?: 'male' | 'female' | 'neutral';
 }): AutoEnqueuePayload {
   const {
     book,
@@ -68,7 +68,7 @@ function buildLocalAutoPayload(params: {
     defaultPromptMode,
     customFocus,
     requiresContextualInference = false,
-    audience = 'male',
+    audience = 'neutral',
   } = params;
 
   const promptMode: PromptMode = scheme.preferredPromptMode || defaultPromptMode;
@@ -77,7 +77,7 @@ function buildLocalAutoPayload(params: {
     matchedChars,
     scheme,
     promptMode,
-    femaleFocus: audience === 'male',
+    audience,
     userWish: customFocus,
   });
   const dims = resolveDimensions(scheme);
@@ -129,7 +129,7 @@ export function generateAutoParagraphPayload(params: {
   recentTexts?: string[];
   maxSearchChars?: number;
   fallbackToLatestFemaleScene?: boolean;
-  audience?: 'male' | 'female';
+  audience?: 'male' | 'female' | 'neutral';
 }): AutoEnqueuePayload | null {
   const {
     book,
@@ -147,7 +147,7 @@ export function generateAutoParagraphPayload(params: {
     recentTexts = [],
     maxSearchChars = 2200,
     fallbackToLatestFemaleScene = false,
-    audience = 'male',
+    audience = 'neutral',
   } = params;
 
   const cleanPara = (idx: number) =>
@@ -246,7 +246,7 @@ export function generateAutoChapterPayloads(params: {
   customFocus?: string;
   maxSearchChars?: number;
   fallbackToLatestFemaleScene?: boolean;
-  audience?: 'male' | 'female';
+  audience?: 'male' | 'female' | 'neutral';
 }): AutoEnqueuePayload[] {
   const {
     book,
@@ -262,7 +262,7 @@ export function generateAutoChapterPayloads(params: {
     customFocus,
     maxSearchChars = 12000,
     fallbackToLatestFemaleScene = false,
-    audience = 'male',
+    audience = 'neutral',
   } = params;
 
   const targetCount = Math.max(1, Math.min(6, Math.round(count)));
@@ -363,11 +363,12 @@ export function generateAutoChapterPayloadsWithMemory(params: {
   customFocus?: string;
   maxSearchChars?: number;
   fallbackToLatestFemaleScene?: boolean;
-  audience?: 'male' | 'female';
+  audience?: 'male' | 'female' | 'neutral';
 }): AutoEnqueuePayload[] {
   const { mode, memory, count } = params;
-  const targetCue = params.audience === 'female' ? /他|男孩|少年|男人|男子|男修|男弟子|丈夫|父亲|哥哥|弟弟|师兄|师弟/ : /她|女孩|少女|女人|女子|姑娘|女修|女弟子|女仆|妻子|母亲|姐姐|妹妹|夫人|公主|仙子|学姐|学妹|师姐|师妹/;
+  const targetCue = params.audience === 'neutral' ? null : params.audience === 'female' ? /他|男孩|少年|男人|男子|男修|男弟子|丈夫|父亲|哥哥|弟弟|师兄|师弟/ : /她|女孩|少女|女人|女子|姑娘|女修|女弟子|女仆|妻子|母亲|姐姐|妹妹|夫人|公主|仙子|学姐|学妹|师姐|师妹/;
   const rankMoment = (item: { paragraphIndex: number }) => {
+    if (!targetCue) return 0;
     const text = params.chapter.paragraphs[item.paragraphIndex] || '';
     return targetCue.test(text) ? 2 : 0;
   };
@@ -467,11 +468,11 @@ export function generateAutoParagraphPayloadWithMemory(params: {
   recentTexts?: string[];
   maxSearchChars?: number;
   fallbackToLatestFemaleScene?: boolean;
-  audience?: 'male' | 'female';
+  audience?: 'male' | 'female' | 'neutral';
 }): AutoEnqueuePayload | null {
   const { mode, memory } = params;
-  const targetCue = params.audience === 'female' ? /他|男孩|少年|男人|男子|男修|男弟子|丈夫|父亲|哥哥|弟弟|师兄|师弟/ : /她|女孩|少女|女人|女子|姑娘|女修|女弟子|女仆|妻子|母亲|姐姐|妹妹|夫人|公主|仙子|学姐|学妹|师姐|师妹/;
-  const rankMoment = (item: { paragraphIndex: number }) => targetCue.test(params.chapter.paragraphs[item.paragraphIndex] || '') ? 2 : 0;
+  const targetCue = params.audience === 'neutral' ? null : params.audience === 'female' ? /他|男孩|少年|男人|男子|男修|男弟子|丈夫|父亲|哥哥|弟弟|师兄|师弟/ : /她|女孩|少女|女人|女子|姑娘|女修|女弟子|女仆|妻子|母亲|姐姐|妹妹|夫人|公主|仙子|学姐|学妹|师姐|师妹/;
+  const rankMoment = (item: { paragraphIndex: number }) => targetCue && targetCue.test(params.chapter.paragraphs[item.paragraphIndex] || '') ? 2 : 0;
   if (mode === 'visual' || !memory || memory.status !== 'ready' || memory.visualMoments.length === 0) {
     return generateAutoParagraphPayload(params);
   }
