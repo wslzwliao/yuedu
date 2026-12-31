@@ -879,6 +879,14 @@ export function ReaderView({
         excludedIndices.add(task.paragraphIndex);
       }
     }
+    // Page-turn and chapter generation share paragraph claims. Never enqueue a
+    // paragraph already claimed by either automatic path.
+    autoTriggeredKeysRef.current.forEach((key) => {
+      const prefix = `p:${targetChapter.id}:`;
+      if (!key.startsWith(prefix)) return;
+      const index = Number(key.slice(prefix.length));
+      if (Number.isInteger(index) && index >= 0) excludedIndices.add(index);
+    });
 
     manualChapterGenLockRef.current.add(targetChapter.id);
     window.setTimeout(() => manualChapterGenLockRef.current.delete(targetChapter.id), 700);
@@ -887,7 +895,14 @@ export function ReaderView({
       memory: readerSettings.chapterMemoryEnabled ? chapterMemories.find((item) => item.chapterId === targetChapter.id) : undefined,
       book,
       chapter: targetChapter,
-      count: clampNumber(Math.round(readerSettings.autoGenChapterCount || 1), 1, 6),
+      count: Math.max(
+        0,
+        clampNumber(Math.round(readerSettings.autoGenChapterCount || 1), 1, 6) -
+          new Set([
+            ...(bookImagesByChapter.get(targetChapter.id)?.keys() || []),
+            ...excludedIndices,
+          ]).size
+      ),
       excludedIndices,
       scheme: resolved.scheme,
       endpoint: resolved.endpoint,
@@ -913,6 +928,7 @@ export function ReaderView({
     const useAi = Boolean(readerSettings.autoGenUseAiPrompt);
     const focusWish = readerSettings.autoGenCustomFocus.trim() || undefined;
     for (const payload of payloads) {
+      autoTriggeredKeysRef.current.add(`p:${targetChapter.id}:${payload.paragraphIndex}`);
       const recent = recentAutoTextsRef.current.get(targetChapter.id) || [];
       recentAutoTextsRef.current.set(targetChapter.id, [...recent.slice(-9), payload.rawSelection]);
       if (useAi) {
@@ -1431,6 +1447,13 @@ export function ReaderView({
       return;
     }
 
+    // Crossing the chapter boundary switches to chapter-level generation.
+    // Do not run the page-local paragraph selector against the next chapter.
+    if (isNextChapterTarget) {
+      enqueueManualChapterIllustrations(targetChapter);
+      return;
+    }
+
     const finalChapter = targetChapter;
     const finalAnchor = targetAnchor;
     const usesChapterMemory = readerSettings.chapterMemoryEnabled && (readerSettings.autoGenSelectionMode === 'ai' || readerSettings.autoGenSelectionMode === 'hybrid');
@@ -1501,6 +1524,7 @@ export function ReaderView({
     characters,
     onEnqueueImage,
     onEnqueueFromSelection,
+    enqueueManualChapterIllustrations,
     showAutoToast,
   ]);
 
