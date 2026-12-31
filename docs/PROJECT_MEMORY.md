@@ -48,7 +48,7 @@
 | `src/lib/promptBuilder.ts` | `compilePresetMessages()`、`ensureSelectionInMessages()`、`parseLlmPromptOutput()`、`splitMatchedCharacters()` | 预设模板编译、角色注入、提示词输出解析。角色固定视觉文字已在预设编译层独立注入。 |
 | `src/lib/directRawPrompt.ts` | `buildDirectRawPrompt()` | 本地直发提示词组合；不属于 AI 提炼共用路径。 |
 | `src/lib/autoIllustrator.ts` | `generateAutoParagraphPayload()`、章节/翻页自动选段 | 仅本地选段与提示词生成，不调用 LLM。 |
-| `src/lib/characterExtractor.ts` | `buildCharacterSyncInstruction()`、`parseCharacterUpdatesFromRaw()`、`mergeCharacterDrafts()` | 普通角色资料同步；当前由 AI 提炼请求附带，主程序自动保存匹配角色资料。纹身/固定文字不应混入此自动保存链。 |
+| `src/lib/characterExtractor.ts` | `buildCharacterSyncInstruction()`、`parseCharacterUpdatesFromRaw()`、`mergeCharacterDrafts()` | 普通角色资料同步；普通自带 AI 提炼请求附带，主程序自动保存匹配角色资料。当前已包含中文外貌介绍、固定视觉特征和服装档案的字段级补全。 |
 | `src/lib/twinTailClientRequest.ts` | `prepareTwinTailClientBody()`、`processTwinTailResponse()` | TwinTail 原版请求准备与响应解码适配。 |
 | `src/lib/twinTailIllustrationAdapter.ts` | 柏宝绘任务识别、分镜输出解析与校验 | 仅对识别出的柏宝绘任务使用分镜协议。 |
 | `src/lib/twinTailCharacterChanges.ts` | TwinTail 分镜角色变化审核、应用、撤销 | 分镜 changes 需用户审核，不走普通角色自动同步。 |
@@ -63,7 +63,7 @@
 - 普通角色连续性记忆：`characterMemory`，记录人物动态状态与经历。
 - TwinTail 蜀山 NPC Memo：插件原版人物长期记忆，不是破限功能。
 - TwinTail 分镜角色变化：保留在插图 recipe 的 `storyboardChanges`，经专门审核面板处理。
-- 新增纹身/固定文字检测走独立待确认机制：绝不由普通角色同步自动覆盖角色卡。AI 提炼指令通过 `visualTextChanges` 根字段返回 `add/update/remove` 候选；队列通过 `setVisualTextChangesHandler()` 交给主程序，`VisualTextReviewPanel` 展示，用户确认后才写入 `CharacterCard.visualTextDetails`。当前只处理普通 AI 提炼响应；预览请求和 TwinTail 柏宝绘分镜响应暂不提取该字段，以免改变 TwinTail 原始 changes schema。删除候选还必须在 reason 中含明确的洗去/抹除/解除/永久消失等依据；未提及或衣物遮挡不会生成删除候选。
+- 固定视觉特征的旧版 `visualTextChanges` 待确认机制属于历史实现。当前普通自带 AI 提炼通路改为在正文明确已有纹身/淫纹/胎记/符文等固定特征时，直接补入 `characters[].visualTextDetails` 并随角色卡自动保存；TwinTail 原生分镜 changes 仍维持独立审核，不能混为一条通道。
 
 ## TwinTail 适配要点
 
@@ -79,7 +79,7 @@
 - 预设导出只导出当前选中的单个预设。
 - 翻译支持自动切换免费在线服务、已配置的 LibreTranslate、自定义翻译 API、主 AI 配置后备；自定义翻译 API 的模型列表复用 `/api/proxy/openai-models`。
 - 章节记忆只随每章生图创建；普通翻页/手动选区不创建。
-- 固定纹身/文字：首次出现待确认后写入；未提及不变；被衣物遮挡不删除；只有正文明确说明消失才提供删除候选；变化需要确认更新。
+- 固定纹身/文字：当前普通自带 AI 提炼通路在正文有明确依据时自动补录/更新；未提及或被衣物遮挡不删除。TwinTail 原生 changes 仍保留插件原有审核机制。
 - 通用年龄一致性规则：AI 提炼提示词编译后追加独立 user 指令；本地直发也将同一规则加入提示词。必须遵循小说正文和角色卡明确的年龄/发育阶段，不得擅自成年化或幼龄化；年龄不明时不编造成年年龄或成熟外观；预设风格不得覆盖角色原有年龄和体型设定。
 - 本次视觉档案检测范围限定为 AI 提炼提示词的请求；主动本地直发不接入，不额外增加 AI 请求。
 
