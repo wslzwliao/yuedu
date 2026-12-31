@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import type { CharacterCard, ImageScheme } from '../src/types';
 import { resolveDimensions, matchCharactersInText } from '../src/lib/promptBuilder';
 import { buildTwinTailCharacterChangeReview } from '../src/lib/twinTailCharacterChanges';
+import { parseTwinTailCharacterAppearanceUpdates } from '../src/lib/characterExtractor';
 
 const base: ImageScheme = {
   id: 'scheme', name: '测试画风', model: 'nai-diffusion-5-full',
@@ -50,5 +51,26 @@ assert.equal(review.some((item) => item.name === '林月' && item.currentOutfit 
 assert.equal(review.some((item) => item.name === '艾希莉' && item.visualTextDetails?.includes('左肩永久银色月桂纹身')), true, 'tattoos and fixed marks must be reviewed separately from ordinary appearance tags');
 assert.equal(review.some((item) => item.changeValue?.includes('坐在椅子上')), false, 'temporary pose must be ignored');
 assert.equal(review.some((item) => item.note === '原生结构兼容'), true, 'existing TwinTail changes schema remains supported');
+
+const syncCharacters: CharacterCard[] = [
+  { id: 'marina', name: '玛丽娜', aliases: ['公主殿下'], appearanceTags: '', bookId: 'b1', outfits: [] },
+];
+const twinTailResult = parseTwinTailCharacterAppearanceUpdates(JSON.stringify({
+  images: [{
+    position: 'P1',
+    characters: [{
+      name: '玛丽娜',
+      tag: 'girl, petite, blonde hair, hair bun, golden hair ornament, golden eyes, golden armor, ornate breastplate, pauldrons, royal cloak, high collar, confident smile, standing'
+    }]
+  }],
+  changes: [{ name: '玛丽娜', field: 'tattoo', value: 'lower abdomen, permanent magical tattoo crest' }]
+}), syncCharacters);
+assert.equal(twinTailResult.length, 1, 'existing character with empty appearance card must produce a sync candidate');
+assert.match(twinTailResult[0].appearanceTags, /blonde hair/, 'stable hair details must be synchronized');
+assert.match(twinTailResult[0].appearanceTags, /golden eyes/, 'stable eye details must be synchronized');
+assert.equal(twinTailResult[0].outfits?.length, 1, 'reusable clothing from storyboard tags must create an outfit template');
+assert.match(twinTailResult[0].outfits?.[0].description || '', /golden armor/, 'outfit template must retain armor details');
+assert.match(twinTailResult[0].visualTextDetails || '', /permanent magical tattoo crest/, 'explicit fixed marks must be synchronized');
+assert.doesNotMatch(twinTailResult[0].outfits?.[0].description || '', /standing|confident smile/, 'pose and expression must not enter outfit archive');
 
 console.log('Scheme aspect and character sync tests passed.');
