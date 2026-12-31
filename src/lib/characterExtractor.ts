@@ -547,7 +547,6 @@ export function parseTwinTailCharacterAppearanceUpdates(
     return /^(?:(?:black|white|red|blue|green|brown|blonde|silver|grey|gray|pink|purple|orange|golden|auburn|platinum blonde|multicolored) hair|(?:long|short|medium|very long|very short|ponytail|twintails|braided|curly|wavy|straight|bob cut|hime cut|hair bun|bun) hair?|(?:red|blue|green|brown|black|grey|gray|purple|pink|amber|golden|violet|heterochromia|two tone) eyes|(?:fair|pale|dark|tan|olive|brown) skin|(?:slim|petite|tall|short stature|muscular|athletic|curvy|slender|toned|large breasts|small breasts|flat chest|freckles|dimples|pointed ears|elf ears|horns|wings|adult woman|adult man))$/.test(value);
   };
   const transient = /^(?:clothes? (?:lift|lifted|opened|parted|pulled)|(?:partially|slightly) (?:lifted|opened|pulled|removed)|(?:standing|kneeling|sitting|lying|looking|smiling|frowning|blushing|flushed|sweating|panting)|(?:open|closed) (?:mouth|eyes)|bare (?:thighs?|shoulders?)|midriff|navel|stomach|cleavage|underwear|lingerie|nude|naked|wet|torn|dirty|disheveled|ahegao|blush|sweat|saliva|magic glow|glowing)/i;
-  const clothing = /(?:armor|armour|breastplate|pauldrons|gauntlets|cloak|cape|robe|dress|uniform|maid|apron|workwear|work clothes|coat|jacket|shirt|blouse|skirt|trousers|pants|shorts|boots|shoes|gloves|hat|hood|collar|corset|kimono|suit|attire|garment|clothing|clothes|ribbon|hair ornament)/i;
   const results = new Map<string, ExtractedCharacterDraft>();
   const getDraft = (matched: CharacterCard): ExtractedCharacterDraft => results.get(matched.id) || {
     name: matched.name,
@@ -555,32 +554,6 @@ export function parseTwinTailCharacterAppearanceUpdates(
     appearanceTags: matched.appearanceTags || '',
     note: matched.note || '',
     matchedExistingId: matched.id,
-  };
-  const addOutfit = (draft: ExtractedCharacterDraft, matched: CharacterCard, tags: string[]) => {
-    const usable = tags.map((tag) => tag\n      .replace(/[,，;；]?\\s*(?:lower hem|hem|clothing|fabric)\\s*(?:is\\s*)?(?:partially|slightly)?\\s*(?:lift|lifted|opened|parted|pulled|removed)[^,，;；]*/ig, '')\n      .replace(/\\s+/g, ' ')\n      .trim())\n      .filter((tag) => tag && !transient.test(tag));
-    if (!usable.length) return;
-    const description = usable.join(', ');
-    const lower = description.toLowerCase();
-    const outfitName = /maid/.test(lower) ? '女仆装'
-      : /armor|armour|breastplate|pauldrons/.test(lower) ? '铠甲服装'
-      : /uniform/.test(lower) ? '制服'
-      : /dress/.test(lower) ? '连衣裙'
-      : /kimono/.test(lower) ? '和服'
-      : /cloak|cape/.test(lower) ? '披风服装'
-      : /robe/.test(lower) ? '长袍'
-      : /suit/.test(lower) ? '套装'
-      : '常用服装';
-    const outfits = [...(draft.outfits || matched.outfits || [])];
-    const index = outfits.findIndex((item) => item.name.trim().toLowerCase() === outfitName.toLowerCase());
-    if (index >= 0) {
-      const old = outfits[index].description.trim();
-      const merged = [...new Set([...old.split(/[,，;；]+/).map((v) => v.trim()).filter(Boolean), ...usable])].join(', ');
-      if (merged !== old) outfits[index] = { ...outfits[index], description: merged };
-    } else if (outfits.length < 4) {
-      const same = outfits.some((item) => item.description.toLowerCase() === description.toLowerCase());
-      if (!same) outfits.push({ id: 'outfit-twintail-' + matched.id + '-' + outfits.length, name: outfitName, description });
-    }
-    if (outfits.length) draft.outfits = outfits;
   };
 
   for (const image of Array.isArray(images) ? images : []) {
@@ -597,7 +570,6 @@ export function parseTwinTailCharacterAppearanceUpdates(
       if (!matched) continue;
       const tags = tag.split(/[,，;；\n]+/).map((part) => part.trim()).filter(Boolean);
       const stable = tags.filter(stableTag);
-      const outfitTags = tags.filter((part) => clothing.test(part) && !transient.test(part));
       const markTags = tags.filter((part) => /\b(?:tattoo|birthmark|inscription|rune tattoo|permanent mark)\b/i.test(part));
       const draft = getDraft(matched);
       if (markTags.length) {
@@ -609,14 +581,13 @@ export function parseTwinTailCharacterAppearanceUpdates(
       if (stable.length) {
         draft.appearanceTags = mergeAppearanceTags(draft.appearanceTags, stable.join(', '));
       }
-      addOutfit(draft, matched, outfitTags);
-      if (draft.appearanceTags !== (matched.appearanceTags || '') || draft.outfits?.length) {
+      if (draft.appearanceTags !== (matched.appearanceTags || '') || draft.visualTextDetails) {
         results.set(matched.id, draft);
       }
     }
   }
 
-  // TwinTail changes are supplemental: clothing and permanent marks are persisted separately.
+  // Clothing is current-scene state and is handled by the dedicated review/memory path; it must never become a permanent outfit template here.
   for (const entry of Array.isArray(changes) ? changes : []) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
     const record = entry as Record<string, unknown>;
@@ -630,7 +601,7 @@ export function parseTwinTailCharacterAppearanceUpdates(
     if (['tattoo', 'visualtextdetails', 'visual_text_details', 'permanent_mark', 'mark'].includes(field)) {
       draft.visualTextDetails = mergePersistentDetails(draft.visualTextDetails || matched.visualTextDetails || '', value);
     } else if (['clothing', 'outfit', '服装', '衣着'].includes(field)) {
-      addOutfit(draft, matched, value.split(/[,，;；\n]+/).map((part) => part.trim()).filter(Boolean));
+      // Intentionally ignored by character-card sync. TwinTail clothing changes describe this image/current outfit, not a reusable wardrobe template.
     } else if (['appearance_description', 'appearance_description_zh', 'appearance_zh'].includes(field)) {
       const previous = draft.appearanceDescriptionZh || matched.appearanceDescriptionZh || '';
       if (value.length >= Math.max(12, previous.length * 0.7)) draft.appearanceDescriptionZh = value;
@@ -638,7 +609,7 @@ export function parseTwinTailCharacterAppearanceUpdates(
       const stable = value.split(/[,，;；\n]+/).map((part) => part.trim()).filter(stableTag);
       if (stable.length) draft.appearanceTags = mergeAppearanceTags(draft.appearanceTags, stable.join(', '));
     }
-    if (draft.visualTextDetails || draft.outfits?.length || draft.appearanceDescriptionZh || draft.appearanceTags !== (matched.appearanceTags || '')) {
+    if (draft.visualTextDetails || draft.appearanceDescriptionZh || draft.appearanceTags !== (matched.appearanceTags || '')) {
       results.set(matched.id, draft);
     }
   }
