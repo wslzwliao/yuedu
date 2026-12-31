@@ -394,18 +394,18 @@ export function buildCharacterSyncInstruction(
       ? ranked
           .map(
             (c) =>
-              `- ${c.name}${c.aliases.length > 0 ? `（别名：${c.aliases.join('/')}）` : ''}：${c.appearanceTags}${(c.outfits || []).length ? `；已有服装：${c.outfits!.map((o) => `${o.name}：${o.description}`).join('；')}` : '；已有服装：无'}`
+              `- ${c.name}${c.aliases.length > 0 ? `（别名：${c.aliases.join('/')}）` : ''}：英文提示词=${c.appearanceTags || '空'}；中文外貌介绍=${c.appearanceDescriptionZh || '空'}；固定视觉特征=${c.visualTextDetails || '空'}；服装档案=${(c.outfits || []).map((o) => `${o.name}：${o.description}`).join('；') || '空'}`
           )
           .join('\n')
       : '（当前暂无已录入角色）';
 
   return [
     '【角色卡自动同步（附加可选字段）】',
-    '固定视觉文字/纹身/符文/印记必须另行写入根字段 visualTextChanges，不得混入 characters 自动同步，也不得直接修改已有角色卡。',
-    '仅当本次目标正文明确提到某角色新增、改变或明确消失的永久纹身、文字、符文、烙印/印记时才返回候选；正文未提及、衣物遮挡、暂时看不见均不构成变化。',
-    '新增用 action="add"，改变既有内容用 action="update" 并提供完整的新 details，只有正文明确说已洗去/解除/抹除/永久消失才用 action="remove"。不要把普通伤口、污渍、临时魔法效果当成固定印记。',
-    '每项格式：{"name":"角色名或角色卡别名","action":"add|update|remove","details":"完整原文/图案/颜色/位置/样式（remove 可省略）","reason":"正文中明确依据的简短说明"}。没有候选时省略 visualTextChanges 或返回 []。',
-    '必须准确匹配已有角色卡的姓名或别名；不确定归属、文字内容或位置时不要猜测，不要把其他人物的印记记到当前角色。此字段只提供待审核建议，绝不表示已保存。',
+    '固定视觉特征（纹身、淫纹、胎记、符文、身体印记、永久文字等）直接写入 characters.visualTextDetails，不再要求用户通过额外审核才能进入角色卡。只依据正文或可靠的已有角色资料；不得猜测归属、位置、图案。',
+    '对旧角色卡逐项补全：只要已有角色在本次正文/上下文中被明确提及，检查英文提示词、中文外貌介绍、固定视觉特征、服装档案是否缺失。仅姓名、人物状态或一个有内容的提示词框不算完整角色卡。',
+    '角色已经拥有的固定印记，即使本章只是再次提到或正文明确说明其早已存在，也应写入 visualTextDetails；不要只在新增/改变时才记录。没有提及不能推断为不存在或删除。',
+    '服装档案同名时直接更新并补充细节；明确是另一套服装时新增，最多四套。四套上限不阻止更新已有服装。',
+    '章节状态、当前穿着、临时伤口/污渍/湿透不写入固定外貌或固定视觉特征；这些保留在本章记忆/当前状态。',
     buildCharacterTagUpdateInstruction(formatHint, summary),
   ].join('\n');
 }
@@ -503,6 +503,7 @@ export function parseCharacterUpdatesFromRaw(
       ...(personality ? { personality } : {}),
       ...(history ? { history } : {}),
       ...(status ? { status } : {}),
+      ...(outfits.length ? { outfits } : {}),
       matchedExistingId: matched?.id,
     });
   }
@@ -694,6 +695,8 @@ export function mergeCharacterDrafts(
         appearanceTags: draft.appearanceTags,
         note: draft.note || undefined,
         outfits: (draft.outfits || []).slice(0, 4),
+        ...(draft.appearanceDescriptionZh ? { appearanceDescriptionZh: draft.appearanceDescriptionZh } : {}),
+        ...(draft.visualTextDetails ? { visualTextDetails: draft.visualTextDetails } : {}),
         bookId,
       });
       matchedIds.push(newId);
