@@ -5,7 +5,7 @@ export interface CharacterMemoryRevision {
   source: 'extraction' | 'manual' | 'reader'; summary: string;
   changes: Partial<Pick<CharacterMemoryRecord, 'appearance' | 'personality' | 'history' | 'status' | 'gender' | 'currentOutfit'>>;
   /** Snapshot before this revision; absent on legacy revisions. */
-  before?: Partial<Pick<CharacterMemoryRecord, 'appearance' | 'personality' | 'history' | 'status' | 'gender'>>;
+  before?: Partial<Pick<CharacterMemoryRecord, 'appearance' | 'personality' | 'history' | 'status' | 'gender' | 'currentOutfit'>>;
 }
 export interface CharacterMemoryRecord {
   id: string; bookId: string; characterId: string; name: string; aliases: string[];
