@@ -156,7 +156,8 @@ export const STRICT_SCENE_BOUNDARY_INSTRUCTION = [
   '   - 普通模式下禁止把前后文里发生过的其他动作、其他事件、其他场景画进画面；剧情推断模式只允许判断目标角色动作的连续性，不得复现已经结束的旧事件；未在目标正文出场的候选角色/本章名单角色仍禁止入画；',
   '   - 禁止把引号对白中提到的往事、回忆、第三方人物（如长辈、敌人、他人）画进画面，也不要画对话框或文字气泡；',
   '   - 忽略心理活动、推测、评价和比喻喻体（如「觉得……」「像蚂蚁一样」），只保留当下真实可见的视觉要素。',
-  '4. 先自检再输出：确认目标角色及其当前可见动作；剧情推断模式可结合紧邻前后文补足合理的连续动作，再输出英文绘图提示词；只给目标画面中的角色注入对应外观特征。',
+  '4. 角色卡匹配列表只是姓名/别名命中候选，不是入画名单。必须逐一核对目标正文：只有此刻实际在场、身体或可见部位确实进入镜头的人物才可放入 images[].characters；仅在对白、回忆、转述、心理活动中被提及的人物不得入画，也不得注入其外貌、性别或服装标签。\\n' +
+  '5. 每个角色槽位必须独立绑定该角色自己的姓名、外貌、性别和服装。严禁把一个角色的外貌标签复制给另一个角色，严禁把所有候选角色的外貌标签合并成全局人物特征。若无法确认人物身份，宁可不套用角色卡。',
 ].join('\n');
 
 function formatCharacterLine(c: CharacterCard): string {
@@ -170,15 +171,51 @@ export function matchCharactersInText(
   bookId: string
 ): CharacterCard[] {
   if (!text) return [];
-  return characters.filter((char) => {
-    if (char.bookId && char.bookId !== bookId) return false;
-    const primary = char.name.trim();
-    const safeAliases = char.aliases
-      .map((k) => k.trim())
-      .filter((k) => k && !isGenericCharacterAlias(k));
-    const keys = [primary, ...safeAliases].filter(Boolean);
-    return keys.some((k) => text.includes(k));
-  });
+  const scoped = characters.filter((char) => !char.bookId || char.bookId === bookId);
+  const normalize = (value: string) => value.normalize('NFKC').replace(/[\\u200B-\\u200D\\uFEFF]/g, '');
+  const normalizedText = normalize(text);
+  const keyOwners = new Map<string, Set<string>>();
+  const keysByCharacter = new Map<string, string[]>();
+
+  for (const character of scoped) {
+    const keys = [...new Set([character.name, ...(character.aliases || [])]
+      .map((value) => normalize(value.trim()))
+      .filter((value) => value && !isGenericCharacterAlias(value)))];
+    keysByCharacter.set(character.id, keys);
+    for (const key of keys) {
+      const owners = keyOwners.get(key) || new Set<string>();
+      owners.add(character.id);
+      keyOwners.set(key, owners);
+    }
+  }
+
+  const occurrences: Array<{ key: string; characterId: string; start: number; end: number }> = [];
+  for (const [characterId, keys] of keysByCharacter) {
+    for (const key of keys) {
+      // An alias shared by multiple cards is unsafe: never guess which person it means.
+      if ((keyOwners.get(key)?.size || 0) !== 1) continue;
+      let from = 0;
+      while (from < normalizedText.length) {
+        const start = normalizedText.indexOf(key, from);
+        if (start < 0) break;
+        occurrences.push({ key, characterId, start, end: start + key.length });
+        from = start + Math.max(1, key.length);
+      }
+    }
+  }
+
+  const matchedIds = new Set<string>();
+  for (const occurrence of occurrences) {
+    // Prefer the longest name/alias when one character's short alias is contained
+    // inside another character's full name at the same location.
+    const shadowed = occurrences.some((other) =>
+      other.key.length > occurrence.key.length &&
+      other.start <= occurrence.start &&
+      other.end >= occurrence.end
+    );
+    if (!shadowed) matchedIds.add(occurrence.characterId);
+  }
+  return scoped.filter((character) => matchedIds.has(character.id));
 }
 
 export function splitMatchedCharacters(
