@@ -512,71 +512,104 @@ export function parseCharacterUpdatesFromRaw(
 }
 
 /**
- * Extract only high-confidence, persistent appearance descriptors from TwinTail's
- * images[].characters[].tag payload. The plugin's native changes protocol remains
- * review-only and is intentionally not inspected here.
+ * Read stable appearance and reusable clothing from TwinTail storyboard character slots.
+ * Matching is exact after Unicode/punctuation normalization; transient scene tags are ignored.
  */
 export function parseTwinTailCharacterAppearanceUpdates(
   raw: string,
   existingCharacters: CharacterCard[]
 ): ExtractedCharacterDraft[] {
-  const stripped = raw.trim().replace(/<thinking>[\s\S]*?<\/thinking>/gi, '').trim();
+  const stripped = raw.trim().replace(/<thinking>[\\s\\S]*?<\\/thinking>/gi, '').trim();
   const start = stripped.indexOf('{');
   const end = stripped.lastIndexOf('}');
   if (start < 0 || end <= start) return [];
   let root: unknown;
   try { root = JSON.parse(stripped.slice(start, end + 1)); } catch { return []; }
-  if (!root || typeof root !== 'object') return [];
-  const images = (root as { images?: unknown }).images;
-  const changes = (root as { changes?: unknown }).changes;
+  if (!root || typeof root !== 'object' || Array.isArray(root)) return [];
+  const payload = root as Record<string, unknown>;
+  const images = payload.images;
+  const changes = payload.changes;
   if (!Array.isArray(images) && !Array.isArray(changes)) return [];
 
-  const stableTag = (tag: string): boolean => {
-    const value = tag.trim().toLowerCase().replace(/_/g, ' ');
-    if (!value || value.length > 64) return false;
-    return /^(?:(?:black|white|red|blue|green|brown|blonde|silver|grey|gray|pink|purple|orange|golden|auburn|platinum blonde|multicolored) hair|(?:long|short|medium|very long|very short|ponytail|twintails|braided|curly|wavy|straight|bob cut|hime cut) hair|(?:red|blue|green|brown|black|grey|gray|purple|pink|amber|golden|violet|heterochromia|two tone) eyes|(?:fair|pale|dark|tan|olive|brown) skin|(?:slim|petite|tall|short stature|muscular|athletic|curvy|slender|toned|large breasts|small breasts|flat chest|freckles|dimples|pointed ears|elf ears|horns|wings))$/.test(value);
-  };
+  const normalizeName = (value: string) => value
+    .normalize('NFKC')
+    .replace(/[\\u200B-\\u200D\\uFEFF]/g, '')
+    .replace(/[\\s·・•「」『』【】［］()（）]/g, '')
+    .toLocaleLowerCase();
   const byName = new Map<string, CharacterCard>();
-  existingCharacters.forEach((character) => {
-    byName.set(character.name.trim().toLowerCase(), character);
-    character.aliases.forEach((alias) => byName.set(alias.trim().toLowerCase(), character));
-  });
+  for (const character of existingCharacters) {
+    byName.set(normalizeName(character.name), character);
+    for (const alias of character.aliases || []) byName.set(normalizeName(alias), character);
+  }
+  const stableTag = (tag: string): boolean => {
+    const value = tag.trim().toLowerCase().replace(/_/g, ' ').replace(/\\s+/g, ' ');
+    if (!value || value.length > 64) return false;
+    return /^(?:(?:black|white|red|blue|green|brown|blonde|silver|grey|gray|pink|purple|orange|golden|auburn|platinum blonde|multicolored) hair|(?:long|short|medium|very long|very short|ponytail|twintails|braided|curly|wavy|straight|bob cut|hime cut|hair bun|bun) hair?|(?:red|blue|green|brown|black|grey|gray|purple|pink|amber|golden|violet|heterochromia|two tone) eyes|(?:fair|pale|dark|tan|olive|brown) skin|(?:slim|petite|tall|short stature|muscular|athletic|curvy|slender|toned|large breasts|small breasts|flat chest|freckles|dimples|pointed ears|elf ears|horns|wings|adult woman|adult man))$/.test(value);
+  };
+  const transient = /^(?:clothes? (?:lifted|opened|parted|pulled)|(?:partially|slightly) (?:lifted|opened|pulled|removed)|(?:standing|kneeling|sitting|lying|looking|smiling|frowning|blushing|flushed|sweating|panting)|(?:open|closed) (?:mouth|eyes)|bare (?:thighs?|shoulders?)|midriff|navel|stomach|cleavage|underwear|lingerie|nude|naked|wet|torn|dirty|disheveled|ahegao|blush|sweat|saliva|magic glow|glowing)/i;
+  const clothing = /(?:armor|armour|breastplate|pauldrons|gauntlets|cloak|cape|robe|dress|uniform|maid|apron|workwear|work clothes|coat|jacket|shirt|blouse|skirt|trousers|pants|shorts|boots|shoes|gloves|hat|hood|collar|corset|kimono|suit|attire|garment|clothing|clothes|ribbon|hair ornament)/i;
   const results = new Map<string, ExtractedCharacterDraft>();
+  const getDraft = (matched: CharacterCard): ExtractedCharacterDraft => results.get(matched.id) || {
+    name: matched.name,
+    aliases: matched.aliases || [],
+    appearanceTags: matched.appearanceTags || '',
+    note: matched.note || '',
+    matchedExistingId: matched.id,
+  };
+  const addOutfit = (draft: ExtractedCharacterDraft, matched: CharacterCard, tags: string[]) => {
+    const usable = tags.filter((tag) => !transient.test(tag));
+    if (!usable.length) return;
+    const description = usable.join(', ');
+    const lower = description.toLowerCase();
+    const outfitName = /maid/.test(lower) ? '女仆装'
+      : /armor|armour|breastplate|pauldrons/.test(lower) ? '铠甲服装'
+      : /uniform/.test(lower) ? '制服'
+      : /dress/.test(lower) ? '连衣裙'
+      : /kimono/.test(lower) ? '和服'
+      : /cloak|cape/.test(lower) ? '披风服装'
+      : /robe/.test(lower) ? '长袍'
+      : /suit/.test(lower) ? '套装'
+      : '常用服装';
+    const outfits = [...(draft.outfits || matched.outfits || [])];
+    const index = outfits.findIndex((item) => item.name.trim().toLowerCase() === outfitName.toLowerCase());
+    if (index >= 0) {
+      const old = outfits[index].description.trim();
+      const merged = [...new Set([...old.split(/[,，;；]+/).map((v) => v.trim()).filter(Boolean), ...usable])].join(', ');
+      if (merged !== old) outfits[index] = { ...outfits[index], description: merged };
+    } else if (outfits.length < 4) {
+      const same = outfits.some((item) => item.description.toLowerCase() === description.toLowerCase());
+      if (!same) outfits.push({ id: 'outfit-twintail-' + matched.id + '-' + outfits.length, name: outfitName, description });
+    }
+    if (outfits.length) draft.outfits = outfits;
+  };
+
   for (const image of Array.isArray(images) ? images : []) {
-    if (!image || typeof image !== 'object') continue;
-    const people = (image as { characters?: unknown }).characters;
+    if (!image || typeof image !== 'object' || Array.isArray(image)) continue;
+    const people = (image as Record<string, unknown>).characters;
     if (!Array.isArray(people)) continue;
     for (const person of people) {
-      if (!person || typeof person !== 'object') continue;
+      if (!person || typeof person !== 'object' || Array.isArray(person)) continue;
       const record = person as Record<string, unknown>;
       const name = typeof record.name === 'string' ? record.name.trim() : '';
       const tag = typeof record.tag === 'string' ? record.tag : '';
       if (!name || !tag) continue;
-      const matched = byName.get(name.toLowerCase());
-      // Do not create cards from a storyboard label that cannot be matched reliably.
+      const matched = byName.get(normalizeName(name));
       if (!matched) continue;
-      const stable = tag.split(/[,，;；\n]+/).map((part) => part.trim()).filter(stableTag);
-      if (stable.length === 0) continue;
-      const oldTags = matched.appearanceTags.split(/[,，]+/).map((part) => part.trim()).filter(Boolean);
-      const merged = [...oldTags];
-      const seen = new Set(oldTags.map((part) => part.toLowerCase()));
-      stable.forEach((part) => {
-        if (!seen.has(part.toLowerCase())) { seen.add(part.toLowerCase()); merged.push(part); }
-      });
-      const appearanceTags = merged.join(', ');
-      if (appearanceTags === matched.appearanceTags) continue;
-      results.set(matched.id, {
-        name: matched.name,
-        aliases: matched.aliases,
-        appearanceTags,
-        note: matched.note || '',
-        matchedExistingId: matched.id,
-      });
+      const tags = tag.split(/[,，;；\\n]+/).map((part) => part.trim()).filter(Boolean);
+      const stable = tags.filter(stableTag);
+      const outfitTags = tags.filter((part) => clothing.test(part) && !transient.test(part));
+      const draft = getDraft(matched);
+      if (stable.length) {
+        draft.appearanceTags = mergeAppearanceTags(draft.appearanceTags, stable.join(', '));
+      }
+      addOutfit(draft, matched, outfitTags);
+      if (draft.appearanceTags !== (matched.appearanceTags || '') || draft.outfits?.length) {
+        results.set(matched.id, draft);
+      }
     }
   }
-  // TwinTail's native changes[] is a separate, explicit source of character-card updates.
-  // Only persistent tattoo/mark fields and reusable clothing descriptions are mapped here;
-  // temporary pose, exposure, emotion and scene effects are never stored as stable appearance.
+
+  // TwinTail changes are supplemental: clothing and permanent marks are persisted separately.
   for (const entry of Array.isArray(changes) ? changes : []) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
     const record = entry as Record<string, unknown>;
@@ -584,49 +617,21 @@ export function parseTwinTailCharacterAppearanceUpdates(
     const field = typeof record.field === 'string' ? record.field.trim().toLowerCase() : '';
     const value = typeof record.value === 'string' ? record.value.trim().slice(0, 2000) : '';
     if (!name || !value) continue;
-    const matched = byName.get(name.toLowerCase());
+    const matched = byName.get(normalizeName(name));
     if (!matched) continue;
-    const draft = results.get(matched.id) || {
-      name: matched.name,
-      aliases: matched.aliases,
-      appearanceTags: matched.appearanceTags,
-      note: matched.note || '',
-      matchedExistingId: matched.id,
-    };
+    const draft = getDraft(matched);
     if (['tattoo', 'visualtextdetails', 'visual_text_details', 'permanent_mark', 'mark'].includes(field)) {
-      const old = draft.visualTextDetails || matched.visualTextDetails || '';
-      const parts = old.split(/[；;\n]+/).map((part) => part.trim()).filter(Boolean);
-      if (!parts.some((part) => part.toLowerCase() === value.toLowerCase())) {
-        draft.visualTextDetails = [...parts, value].join('；');
-      }
+      draft.visualTextDetails = mergePersistentDetails(draft.visualTextDetails || matched.visualTextDetails || '', value);
     } else if (['clothing', 'outfit', '服装', '衣着'].includes(field)) {
-      // Remove momentary wearing/pose notes before archiving a reusable outfit template.
-      const reusable = value
-        .replace(/[,，;；]\s*(?:lower hem|hem|sleeves?|collar|apron|coat|clothes?)\s+(?:partially |slightly )?(?:lifted|opened|pulled|rolled|loosened)[^,，;；]*/gi, '')
-        .replace(/[,，;；]\s*(?:currently|temporarily|partially|slightly)\s+(?:lifted|opened|pulled|removed|unfastened)[^,，;；]*/gi, '')
-        .trim();
-      if (reusable) {
-        const lower = reusable.toLowerCase();
-        const outfitName = /maid/.test(lower) ? '战斗女仆装'
-          : /armor|armou?r/.test(lower) ? '铠甲服装'
-          : /dress/.test(lower) ? '连衣裙'
-          : /uniform/.test(lower) ? '制服'
-          : '当前服装';
-        const outfits = [...(draft.outfits || matched.outfits || [])];
-        const same = outfits.findIndex((outfit) => outfit.name === outfitName);
-        const outfit = { id: same >= 0 ? outfits[same].id : 'outfit-twintail-' + matched.id + '-' + outfits.length, name: outfitName, description: reusable };
-        if (same >= 0) outfits[same] = outfit;
-        else if (outfits.length < 4) outfits.push(outfit);
-        draft.outfits = outfits;
-      }
-    } else if (['appearance_description', 'appearance_description_zh', 'appearance_zh', 'appearanceDescriptionZh'.toLowerCase()].includes(field)) {
+      addOutfit(draft, matched, value.split(/[,，;；\\n]+/).map((part) => part.trim()).filter(Boolean));
+    } else if (['appearance_description', 'appearance_description_zh', 'appearance_zh'].includes(field)) {
       const previous = draft.appearanceDescriptionZh || matched.appearanceDescriptionZh || '';
       if (value.length >= Math.max(12, previous.length * 0.7)) draft.appearanceDescriptionZh = value;
     } else if (['appearance', 'appearance_tags', 'appearancetags', 'traits'].includes(field)) {
-      const stable = value.split(/[,，;；\n]+/).map((part) => part.trim()).filter(stableTag);
+      const stable = value.split(/[,，;；\\n]+/).map((part) => part.trim()).filter(stableTag);
       if (stable.length) draft.appearanceTags = mergeAppearanceTags(draft.appearanceTags, stable.join(', '));
     }
-    if (draft.visualTextDetails || draft.outfits?.length || draft.appearanceDescriptionZh || draft.appearanceTags !== matched.appearanceTags) {
+    if (draft.visualTextDetails || draft.outfits?.length || draft.appearanceDescriptionZh || draft.appearanceTags !== (matched.appearanceTags || '')) {
       results.set(matched.id, draft);
     }
   }
