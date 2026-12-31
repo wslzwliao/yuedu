@@ -575,6 +575,30 @@ export function parseTwinTailCharacterAppearanceUpdates(
   return [...results.values()];
 }
 
+function mergeAppearanceTags(existing: string, incoming: string): string {
+  const oldTags = existing.split(/[,，]+/).map((part) => part.trim()).filter(Boolean);
+  const newTags = incoming.split(/[,，]+/).map((part) => part.trim()).filter(Boolean);
+  if (!newTags.length) return existing;
+  const merged = [...oldTags];
+  const seen = new Set(oldTags.map((part) => part.toLocaleLowerCase()));
+  newTags.forEach((part) => {
+    if (!seen.has(part.toLocaleLowerCase())) { seen.add(part.toLocaleLowerCase()); merged.push(part); }
+  });
+  return merged.join(', ');
+}
+
+function mergePersistentDetails(existing = '', incoming = ''): string {
+  const oldParts = existing.split(/[；;\n]+/).map((part) => part.trim()).filter(Boolean);
+  const newParts = incoming.split(/[；;\n]+/).map((part) => part.trim()).filter(Boolean);
+  if (!newParts.length) return existing;
+  const merged = [...oldParts];
+  const seen = new Set(oldParts.map((part) => part.toLocaleLowerCase()));
+  newParts.forEach((part) => {
+    if (!seen.has(part.toLocaleLowerCase())) { seen.add(part.toLocaleLowerCase()); merged.push(part); }
+  });
+  return merged.join('；');
+}
+
 export function mergeCharacterDrafts(
   existing: CharacterCard[],
   drafts: ExtractedCharacterDraft[],
@@ -616,29 +640,44 @@ export function mergeCharacterDrafts(
       const mergedAliases = Array.from(new Set([...match.aliases, ...draft.aliases])).filter(
         (a) => a !== match.name && !isGenericCharacterAlias(a)
       );
-      const tagsChanged = draft.appearanceTags.trim() !== match.appearanceTags.trim();
+      const mergedTags = mergeAppearanceTags(match.appearanceTags, draft.appearanceTags);
+      const tagsChanged = mergedTags !== match.appearanceTags;
+      const descriptionZh = draft.appearanceDescriptionZh?.trim() || match.appearanceDescriptionZh || '';
+      const descriptionChanged = descriptionZh !== (match.appearanceDescriptionZh || '');
+      const visualTextDetails = mergePersistentDetails(match.visualTextDetails, draft.visualTextDetails);
+      const visualTextChanged = visualTextDetails !== (match.visualTextDetails || '');
       const aliasesChanged = mergedAliases.length !== match.aliases.length;
       const noteChanged = Boolean(draft.note) && draft.note !== match.note;
       const existingOutfits = match.outfits || [];
       const mergedOutfits = [...existingOutfits];
       for (const incoming of draft.outfits || []) {
-        if (mergedOutfits.length >= 4) break;
-        const duplicate = mergedOutfits.some((outfit) =>
-          outfit.name.trim().toLocaleLowerCase() === incoming.name.trim().toLocaleLowerCase() ||
+        const sameNameIndex = mergedOutfits.findIndex((outfit) =>
+          outfit.name.trim().toLocaleLowerCase() === incoming.name.trim().toLocaleLowerCase()
+        );
+        if (sameNameIndex >= 0) {
+          if (incoming.description.trim().length >= mergedOutfits[sameNameIndex].description.trim().length &&
+              incoming.description.trim() !== mergedOutfits[sameNameIndex].description.trim()) {
+            mergedOutfits[sameNameIndex] = { ...mergedOutfits[sameNameIndex], description: incoming.description.trim() };
+          }
+          continue;
+        }
+        const sameDescription = mergedOutfits.some((outfit) =>
           outfit.description.trim().toLocaleLowerCase() === incoming.description.trim().toLocaleLowerCase()
         );
-        if (!duplicate) mergedOutfits.push(incoming);
+        if (!sameDescription && mergedOutfits.length < 4) mergedOutfits.push(incoming);
       }
-      const outfitsChanged = mergedOutfits.length !== existingOutfits.length;
+      const outfitsChanged = JSON.stringify(mergedOutfits) !== JSON.stringify(existingOutfits);
 
       matchedIds.push(match.id);
-      if (tagsChanged || aliasesChanged || noteChanged || outfitsChanged) {
+      if (tagsChanged || descriptionChanged || visualTextChanged || aliasesChanged || noteChanged || outfitsChanged) {
         next = next.map((c) =>
           c.id === match.id
             ? {
                 ...c,
                 aliases: mergedAliases,
-                appearanceTags: draft.appearanceTags.trim() || c.appearanceTags,
+                appearanceTags: mergedTags,
+                ...(descriptionChanged ? { appearanceDescriptionZh: descriptionZh } : {}),
+                ...(visualTextChanged ? { visualTextDetails } : {}),
                 note: draft.note || c.note,
                 ...(outfitsChanged ? { outfits: mergedOutfits } : {}),
               }
