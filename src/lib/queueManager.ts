@@ -32,6 +32,7 @@ import { compressImageDataUrl } from './imageCompress';
 import { resolveSchemeEndpoint } from './schemeEndpoint';
 import {
   buildCharCaptionsInstruction,
+  CHARACTER_VISUAL_DETAIL_INSTRUCTION,
   combineFullPrompt,
   compilePresetMessages,
   ensureSelectionInMessages,
@@ -592,6 +593,7 @@ class ImageQueueManager {
               role: 'system',
               content: [
                 STRICT_SCENE_BOUNDARY_INSTRUCTION,
+                CHARACTER_VISUAL_DETAIL_INSTRUCTION,
                 `你是轻小说插画提示词师。请严格依此规则输出，${modeHint}。`,
                 ...(userWishText ? [`用户个人喜好：${userWishText}`] : []),
                 '严禁返回空内容或解释。',
