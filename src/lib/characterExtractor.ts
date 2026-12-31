@@ -519,7 +519,7 @@ export function parseTwinTailCharacterAppearanceUpdates(
   raw: string,
   existingCharacters: CharacterCard[]
 ): ExtractedCharacterDraft[] {
-  const stripped = raw.trim().replace(/<thinking>[\\s\\S]*?<\\/thinking>/gi, '').trim();
+  const stripped = raw.trim().replace(/<thinking>[\s\S]*?<\/thinking>/gi, '').trim();
   const start = stripped.indexOf('{');
   const end = stripped.lastIndexOf('}');
   if (start < 0 || end <= start) return [];
@@ -533,8 +533,8 @@ export function parseTwinTailCharacterAppearanceUpdates(
 
   const normalizeName = (value: string) => value
     .normalize('NFKC')
-    .replace(/[\\u200B-\\u200D\\uFEFF]/g, '')
-    .replace(/[\\s·・•「」『』【】［］()（）]/g, '')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/[\s·・•「」『』【】［］()（）]/g, '')
     .toLocaleLowerCase();
   const byName = new Map<string, CharacterCard>();
   for (const character of existingCharacters) {
@@ -542,7 +542,7 @@ export function parseTwinTailCharacterAppearanceUpdates(
     for (const alias of character.aliases || []) byName.set(normalizeName(alias), character);
   }
   const stableTag = (tag: string): boolean => {
-    const value = tag.trim().toLowerCase().replace(/_/g, ' ').replace(/\\s+/g, ' ');
+    const value = tag.trim().toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ');
     if (!value || value.length > 64) return false;
     return /^(?:(?:black|white|red|blue|green|brown|blonde|silver|grey|gray|pink|purple|orange|golden|auburn|platinum blonde|multicolored) hair|(?:long|short|medium|very long|very short|ponytail|twintails|braided|curly|wavy|straight|bob cut|hime cut|hair bun|bun) hair?|(?:red|blue|green|brown|black|grey|gray|purple|pink|amber|golden|violet|heterochromia|two tone) eyes|(?:fair|pale|dark|tan|olive|brown) skin|(?:slim|petite|tall|short stature|muscular|athletic|curvy|slender|toned|large breasts|small breasts|flat chest|freckles|dimples|pointed ears|elf ears|horns|wings|adult woman|adult man))$/.test(value);
   };
@@ -595,15 +595,15 @@ export function parseTwinTailCharacterAppearanceUpdates(
       if (!name || !tag) continue;
       const matched = byName.get(normalizeName(name));
       if (!matched) continue;
-      const tags = tag.split(/[,，;；\\n]+/).map((part) => part.trim()).filter(Boolean);
+      const tags = tag.split(/[,，;；\n]+/).map((part) => part.trim()).filter(Boolean);
       const stable = tags.filter(stableTag);
       const outfitTags = tags.filter((part) => clothing.test(part) && !transient.test(part));
-      const markTags = tags.filter((part) => /\\b(?:tattoo|birthmark|inscription|rune tattoo|permanent mark)\\b/i.test(part));
+      const markTags = tags.filter((part) => /\b(?:tattoo|birthmark|inscription|rune tattoo|permanent mark)\b/i.test(part));
       const draft = getDraft(matched);
       if (markTags.length) {
         draft.visualTextDetails = mergePersistentDetails(
           draft.visualTextDetails || matched.visualTextDetails || '',
-          markTags.join(', ').replace(/\\bglowing\\b/gi, '').trim()
+          markTags.join(', ').replace(/\bglowing\b/gi, '').trim()
         );
       }
       if (stable.length) {
@@ -630,12 +630,12 @@ export function parseTwinTailCharacterAppearanceUpdates(
     if (['tattoo', 'visualtextdetails', 'visual_text_details', 'permanent_mark', 'mark'].includes(field)) {
       draft.visualTextDetails = mergePersistentDetails(draft.visualTextDetails || matched.visualTextDetails || '', value);
     } else if (['clothing', 'outfit', '服装', '衣着'].includes(field)) {
-      addOutfit(draft, matched, value.split(/[,，;；\\n]+/).map((part) => part.trim()).filter(Boolean));
+      addOutfit(draft, matched, value.split(/[,，;；\n]+/).map((part) => part.trim()).filter(Boolean));
     } else if (['appearance_description', 'appearance_description_zh', 'appearance_zh'].includes(field)) {
       const previous = draft.appearanceDescriptionZh || matched.appearanceDescriptionZh || '';
       if (value.length >= Math.max(12, previous.length * 0.7)) draft.appearanceDescriptionZh = value;
     } else if (['appearance', 'appearance_tags', 'appearancetags', 'traits'].includes(field)) {
-      const stable = value.split(/[,，;；\\n]+/).map((part) => part.trim()).filter(stableTag);
+      const stable = value.split(/[,，;；\n]+/).map((part) => part.trim()).filter(stableTag);
       if (stable.length) draft.appearanceTags = mergeAppearanceTags(draft.appearanceTags, stable.join(', '));
     }
     if (draft.visualTextDetails || draft.outfits?.length || draft.appearanceDescriptionZh || draft.appearanceTags !== (matched.appearanceTags || '')) {
