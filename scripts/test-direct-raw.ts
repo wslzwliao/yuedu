@@ -189,6 +189,7 @@ const allParas = [
   '院子里开满了白色的山茶花。',
 ];
 const picked = pickBestFemaleScene({
+  audience: 'male',
   candidates: [{ index: 1, text: allParas[1] }],
   allParagraphs: allParas,
   characters,
@@ -325,6 +326,7 @@ const ctxParas = [
   '樱花花瓣顺着屋檐飘落在石阶上。',
 ];
 const focusedPick = pickBestFemaleScene({
+  audience: 'male',
   candidates: [{ index: 1, text: ctxParas[1] }],
   allParagraphs: ctxParas,
   characters,
@@ -344,6 +346,7 @@ const negNeighborParas = [
   '樱花花瓣顺着屋檐飘落在她的肩头。',
 ];
 const cleanNeighborPick = pickBestFemaleScene({
+  audience: 'male',
   candidates: [{ index: 1, text: negNeighborParas[1] }],
   allParagraphs: negNeighborParas,
   characters,
@@ -356,6 +359,7 @@ assert.ok(!cleanNeighborPick?.text.includes('暧昧'), `negative prev sentence l
 // 14. dedupe via recentTexts & density-centered excerpt
 assert.ok(computeTextSimilarity(ctxParas[1], ctxParas[1]) === 1);
 const dedupedPick = pickBestFemaleScene({
+  audience: 'male',
   candidates: [{ index: 1, text: ctxParas[1] }],
   allParagraphs: ctxParas,
   characters,
