@@ -95,7 +95,9 @@ export function parseExtractedCharacters(
     const rec = item as Record<string, unknown>;
     const name = typeof rec.name === 'string' ? rec.name.trim() : '';
     const appearanceTags = typeof rec.appearanceTags === 'string' ? rec.appearanceTags.trim() : '';
-    if (!name || !hasSpecificAppearance(appearanceTags)) continue;
+    const appearanceDescriptionZh = typeof rec.appearanceDescriptionZh === 'string' ? rec.appearanceDescriptionZh.trim().slice(0, 2400) : '';
+    const visualTextDetails = typeof rec.visualTextDetails === 'string' ? rec.visualTextDetails.trim().slice(0, 2000) : '';
+    if (!name || (!hasSpecificAppearance(appearanceTags) && !appearanceDescriptionZh && !visualTextDetails)) continue;
     const aliases = Array.isArray(rec.aliases)
       ? rec.aliases.map((a) => (typeof a === 'string' ? a.trim() : '')).filter(Boolean)
       : [];
@@ -129,6 +131,8 @@ export function parseExtractedCharacters(
       name,
       aliases: Array.from(new Set(aliases.filter((a) => a !== name))),
       appearanceTags,
+      ...(appearanceDescriptionZh ? { appearanceDescriptionZh } : {}),
+      ...(visualTextDetails ? { visualTextDetails } : {}),
       note,
       ...(gender ? { gender } : {}),
       ...(personality ? { personality } : {}),
@@ -453,7 +457,9 @@ export function parseCharacterUpdatesFromRaw(
     const rec = item as Record<string, unknown>;
     const name = typeof rec.name === 'string' ? rec.name.trim() : '';
     const appearanceTags = typeof rec.appearanceTags === 'string' ? rec.appearanceTags.trim() : '';
-    if (!name || !hasSpecificAppearance(appearanceTags)) continue;
+    const appearanceDescriptionZh = typeof rec.appearanceDescriptionZh === 'string' ? rec.appearanceDescriptionZh.trim().slice(0, 2400) : '';
+    const visualTextDetails = typeof rec.visualTextDetails === 'string' ? rec.visualTextDetails.trim().slice(0, 2000) : '';
+    if (!name || (!hasSpecificAppearance(appearanceTags) && !appearanceDescriptionZh && !visualTextDetails)) continue;
     const aliases = Array.isArray(rec.aliases)
       ? rec.aliases
           .map((a) => (typeof a === 'string' ? a.trim() : ''))
@@ -490,6 +496,8 @@ export function parseCharacterUpdatesFromRaw(
       name,
       aliases: Array.from(new Set(aliases.filter((a) => a !== name))),
       appearanceTags,
+      ...(appearanceDescriptionZh ? { appearanceDescriptionZh } : {}),
+      ...(visualTextDetails ? { visualTextDetails } : {}),
       note,
       ...(gender ? { gender } : {}),
       ...(personality ? { personality } : {}),
