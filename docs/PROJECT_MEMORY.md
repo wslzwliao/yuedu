@@ -414,3 +414,13 @@
 - TwinTail 原始 changes 仍原样保存在分镜/章节记录中；新增同步只构建角色卡草稿，不改写插件原始 JSON，也不把临时状态强行写成永久设定。
 - 队列提示词已要求柏宝绘对明确存在的永久纹身/淫纹等输出 tattoo，服装主体输出 clothing，稳定外貌补充输出 appearance 或中文外貌描述字段。
 - 已增加核心测试覆盖：服装档案、永久淫纹、中文外貌介绍，以及从服装描述中剔除临时掀起状态。
+
+
+## TwinTail 分镜角色卡同步修复（2026-12-31）
+
+- 修复 `parseTwinTailCharacterAppearanceUpdates()` 对分镜人物标签的处理：角色名按 Unicode NFKC、零宽字符及常见标点/空白归一后与现有角色卡姓名/别名匹配，避免格式差异导致漏匹配。
+- `images[].characters[].tag` 不再只提取少量稳定外貌标签；除发色、发型、瞳色、肤色、体貌外，同时从角色标签提取可复用服装主体/结构（如铠甲、胸甲、披风、围裙、制服等）并写入 `CharacterCard.outfits`，动作、表情、临时裸露和穿着状态不进入服装档案。
+- 分镜标签中明确标记为 tattoo、birthmark、inscription、rune tattoo 或 permanent mark 的固定印记可同步到 `visualTextDetails`；TwinTail `changes[]` 的 tattoo/mark、clothing、appearance_description 等字段继续兼容。
+- 新增回归测试：空外貌卡的既有角色应能从玛丽娜分镜标签补入金发、金瞳和铠甲/披风服装，并将明确固定印记保存到独立字段；姿势和表情不得进入服装档案。
+- 增强 TwinTail 兼容提示，要求模型在原生 schema 内明确输出可见固定印记和可复用服装信息，不改变原版 `images/pages`、角色槽位或 `changes[]` schema。
+- 代码提交：`07884390`、`bab08d2a`、`6e72ab7d`、`423a3362`。尚未完成本次提交的 CI 和真实端到端验证；历史生成日志中的固定印记若未进入 JSON 的 characters tag 或 changes 字段，代码无法从不存在的结构化信息中可靠恢复，需靠后续输出约束补齐。
