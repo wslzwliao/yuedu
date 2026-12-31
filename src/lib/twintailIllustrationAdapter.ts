@@ -136,7 +136,7 @@ export function buildTwinTailIllustrationCompatibilityMessage(): string {
     '只描述可见事实：区分实际动作与心理、比喻、假设、否定描述；不要把对白中提及的第三方或回忆内容画入当前镜头。',
     '角色外貌应优先沿用输入中对应角色的固定外貌资料；不得把其他角色的特征混用，也不得臆造未提供的服饰、发色、年龄或身体特征。',
     '优先输出可直接用于生图的精炼英文标签/描述，避免解释性散文、重复标签和与画面无关的元信息。',
-    '若当前任务是柏宝绘分镜任务，必须保留原预设规定的多分镜输出协议：输出单个合法 JSON 对象，包含预设要求的 images/pages 与 changes 字段；不得擅自改成 yuedu 单图 positive/negative JSON，也不得丢弃角色档案变更。',
+    '若当前任务是柏宝绘任务，必须保留原预设规定的 JSON 输出协议与 images/pages、changes 字段；但分镜数量必须严格服从本次 yuedu 任务明确给出的帧数策略：要求单帧时 images/pages 必须且只能包含 1 项，不得因原预设通常支持多帧而扩展数量。不得擅自改成 yuedu 单图 positive/negative JSON，也不得丢弃角色档案变更。',
     '每个分镜的字段、position/P编号、提示词语言、角色槽位和可选说明均以原预设 schema 为准；不得自行改名、合并分镜或把多张图压成一条提示词。不要输出 Markdown 代码围栏。',
     '只有原预设明确要求 yuedu 单图提示词格式时，才使用 positive/positive_prompt、negative/negative_prompt、aspect、index、charCaptions/char_captions 等字段。',
     '不要输出完整思考过程；若原预设要求 thinking 标签，仅保留简短的结构核查摘要。',
@@ -149,13 +149,13 @@ export function buildTwinTailStoryboardTool(): Record<string, unknown> {
     type: 'function',
     function: {
       name: 'submit_story_output',
-      description: 'Submit the complete BaiBai-Image storyboard result. Put the original JSON object, including images/pages and changes, as a JSON string in response. Do not omit or rewrite any storyboard fields.',
+      description: 'Submit the complete BaiBai-Image result while obeying the explicit frame-count policy in the prompt. Put the original JSON object, including images/pages and changes, as a JSON string in response.',
       parameters: {
         type: 'object',
         properties: {
           response: {
             type: 'string',
-            description: 'The complete original storyboard JSON object serialized as a string, including all images/pages and changes fields.',
+            description: 'The complete original preset JSON object serialized as a string, including images/pages and changes fields, with frame count obeying the explicit task policy.',
           },
         },
         required: ['response'],
@@ -174,8 +174,8 @@ export function prepareTwinTailToolTransportMessages(messages: PipelineMessage[]
   }
   const instruction = [
     TWIN_TAIL_TOOL_TRANSPORT_MARKER,
-    '当前请求提供了 submit_story_output 工具。请通过该工具提交完整结果，response 参数必须是原预设要求的完整 JSON 对象字符串。',
-    'response 内部必须原样保留 images/pages、changes 及每个分镜的全部字段；不要改成单图格式，不要省略角色槽位或状态变更。',
+    '当前请求提供了 submit_story_output 工具。请通过该工具提交完整结果，response 参数必须是遵循本次任务帧数策略的原预设 JSON 对象字符串。',
+    'response 内部必须保留原预设的 images/pages、changes 及每个分镜的全部字段；若本次任务明确要求单帧，images/pages 必须且只能包含 1 项。不得改成单图 positive/negative 格式，也不要省略角色槽位或状态变更。',
     '不要在工具外输出分镜正文；如果模型端无法调用该工具，则直接输出原预设要求的 JSON 对象。',
   ].join('\n');
   const systemIndex = messages.findIndex((message) => message.role === 'system' || message.role === 'developer');
