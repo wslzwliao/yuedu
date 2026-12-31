@@ -250,6 +250,12 @@ export interface ImageScheme {
   previewText?: string;
 }
 
+export interface CharacterOutfit {
+  id: string;
+  name: string;
+  description: string;
+}
+
 export interface CharacterCard {
   id: string;
   name: string;
@@ -260,6 +266,8 @@ export interface CharacterCard {
   appearanceDescriptionZh?: string;
   /** Persistent visible lettering, tattoos, runes or marks; exact wording may be Chinese or English. */
   visualTextDetails?: string;
+  /** Reusable outfit templates; current wear state remains in characterMemory.currentOutfit. */
+  outfits?: CharacterOutfit[];
   bookId?: string; // undefined = global
   note?: string;
 }
