@@ -118,6 +118,7 @@ const twinTailResult = twinTailIllustrationRequestHook.beforeRequest!(
 assert.equal(twinTailResult.length, 2);
 assert.ok(String(twinTailResult[0].content).includes('images/pages'));
 assert.ok(String(twinTailResult[0].content).includes('changes'));
+assert.ok(String(twinTailResult[0].content).includes('单帧时 images/pages 必须且只能包含 1 项'), 'TwinTail adapter must respect the explicit single-frame policy');
 
 // Local-model requests bypass the server proxy, so they must receive the same
 // narrowly-scoped TwinTail compatibility instruction before being sent.
@@ -446,6 +447,7 @@ const toolPreparedMessages = prepareTwinTailToolTransportMessages(
   twinTailMessages as unknown as import('../src/lib/requestPipeline').PipelineMessage[],
 );
 assert.ok(String(toolPreparedMessages[0].content).includes('submit_story_output'));
+assert.ok(String(toolPreparedMessages[0].content).includes('若本次任务明确要求单帧，images/pages 必须且只能包含 1 项'), 'tool transport must not override the single-frame policy');
 assert.equal(
   prepareTwinTailToolTransportMessages(toolPreparedMessages).length,
   toolPreparedMessages.length,
