@@ -318,3 +318,9 @@
 - `src/lib/queueManager.ts` 在创建任务前执行归一化，后续仍通过 `validateTwinTailStoryboard()` 校验；因此一个段落最多创建一个生图任务，整章多个段落仍各自单帧。
 - 新增测试覆盖多帧→单帧、顶层元数据保留、空结果、preset 多帧保留及 preset 超帧校验。
 - 最近的 GitHub Actions run 964–966 均失败于既有的 `scripts/test-scheme-aspect-character-sync.ts:47`：断言“temporary clothing-only changes must be ignored”期望 false、实际 true；不是本次分镜适配测试报错。该测试问题仍需单独修复/核查。
+
+
+## CI 测试修正（2026-12-31）
+
+- Actions run 964–966 的实际失败均来自 `scripts/test-scheme-aspect-character-sync.ts:47`，不是分镜适配代码：测试数据同时给林月提供了临时服装变化（`clothing`）和永久外观变化（`traits: 白色翅膀`），却断言林月整个人物不应出现在审核中，和“永久 traits 应进入人工审核”的实现规则矛盾。
+- 修正断言为：林月的“白色翅膀”永久特征应进入审核；“白色连衣裙”临时服装变化不得进入审核。生产逻辑不变。
