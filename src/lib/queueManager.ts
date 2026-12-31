@@ -459,7 +459,7 @@ class ImageQueueManager {
         if (memoryContext.trim()) {
           compiledMessages.push({
             role: 'system',
-            content: '【本书角色连续性记忆】\n' + memoryContext + '\n请保持角色外观、经历和当前状态连续；如正文明确更新，以正文为准。',
+            content: '【本书角色连续性记忆】\n' + memoryContext + '\n请保持角色固定外貌、当前服装、经历和状态连续。当前服装是最近确认的穿着状态；只有正文明确描写换装、脱下、损坏或替换时才更新，角色卡中的初始服装不得覆盖较新的服装记忆。固定纹身、疤痕、胎记、文字和符文按角色卡长期记录处理；衣物遮挡或镜头未拍到不代表它们消失。如正文明确更新，以正文为准。',
           });
         }
 
