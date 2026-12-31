@@ -131,9 +131,6 @@ export function buildChapterMemoryFromIllustrationSelections(
     mergedCharacters.set(item.name, {
       ...existing,
       ...item,
-      // Character-card appearance is the stable source of truth; chapter memory stores a snapshot for this chapter.
-      appearanceTags: item.appearanceTags || existing?.appearanceTags || '',
-      appearanceDescriptionZh: item.appearanceDescriptionZh || existing?.appearanceDescriptionZh || '',
       state: existing?.state,
       relationship: existing?.relationship,
     });
