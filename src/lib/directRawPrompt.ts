@@ -65,7 +65,7 @@ const NON_SCENE_META_RE =
   /^(?:第[一二三四五六七八九十百千万零\d]+[章节卷回]|作者说|作者有话|ps[：:]|PS[：:]|求收藏|求推荐|求月票|感谢.*打赏|【系统|\[系统|叮[！!，,]|经验值|生命值|魔法值|等级\s*[:：]|技能点|属性面板|HP\s*[:：]|MP\s*[:：])/i;
 
 const FEMALE_CARD_HINT_RE =
-  /\b(?:1girl|girls|woman|female|lady|maiden|princess|)\b|女|少女|小姐|姑娘|夫人|姐姐|妹妹|公主|仙子|学姐|学妹|师姐|师妹|妻|母/i;
+  /\b(?:1girl|girls|woman|female|lady|maiden|princess)\b|女|少女|小姐|姑娘|夫人|姐姐|妹妹|公主|仙子|学姐|学妹|师姐|师妹|妻|母/i;
 
 const MALE_ONLY_CARD_HINT_RE =
   /\b(?:1boy|man|male|gentleman|beard|mustache|adam's apple|muscular male)\b|男主|男性|少年|大叔|老者|壮汉|师兄|师弟|公子|少爷|王爷|父亲/i;
