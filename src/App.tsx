@@ -49,6 +49,7 @@ import {
   updateBook,
 } from './lib/db';
 import { imageQueue } from './lib/queueManager';
+import { recordClientDiagnostic } from './lib/clientDiagnostics';
 import { resolveSchemeEndpoint } from './lib/schemeEndpoint';
 import { applyTwinTailCharacterChanges, buildTwinTailCharacterChangeReview, undoTwinTailCharacterChanges, type TwinTailCharacterChangeSelection, type TwinTailCharacterChangeUndoToken } from './lib/twinTailCharacterChanges';
 import { loadRunHistory, saveRunHistory } from './lib/runHistory';
@@ -288,6 +289,7 @@ export default function App() {
         matchedCount: merged.matchedIds.length,
         result: merged.added + merged.updated > 0 ? 'changed' : 'unchanged',
       });
+      recordClientDiagnostic({ source: '角色卡同步', stage: 'merge', outcome: merged.added + merged.updated > 0 ? 'success' : 'empty', bookId, requestId, summary: merged.added + merged.updated > 0 ? '角色卡合并产生变更' : '角色卡无需修改', detail: '候选 ' + drafts.length + '；锁定拦截 ' + (drafts.length - safeDrafts.length) + '；新增 ' + merged.added + '；更新 ' + merged.updated });
       if (merged.added > 0 || merged.updated > 0) {
         charactersRef.current = merged.next;
         setCharacters(merged.next);
@@ -301,6 +303,7 @@ export default function App() {
               updated: merged.updated,
               result: 'saved',
             });
+            recordClientDiagnostic({ source: '角色卡同步', stage: 'persist', requestId, bookId, summary: '角色卡已保存', detail: '新增 ' + merged.added + '；更新 ' + merged.updated });
           })
           .catch((error: unknown) => {
             console.error('[yuedu:character-sync]', {
@@ -312,6 +315,7 @@ export default function App() {
               result: 'failed',
               error: error instanceof Error ? error.message : String(error),
             });
+            recordClientDiagnostic({ source: '角色卡同步', stage: 'persist-failed', outcome: 'error', requestId, bookId, summary: '角色卡保存失败', detail: error instanceof Error ? error.message : String(error) });
           });
       } else {
         console.info('[yuedu:character-sync]', {
@@ -320,6 +324,7 @@ export default function App() {
           requestId,
           result: 'not-needed',
         });
+        recordClientDiagnostic({ source: '角色卡同步', stage: 'persist', outcome: 'empty', requestId, bookId, summary: '角色卡没有需要保存的变化', detail: '没有新增或更新' });
       }
       return merged.matchedIds;
     },
