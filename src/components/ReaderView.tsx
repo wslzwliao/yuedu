@@ -888,6 +888,16 @@ export function ReaderView({
       if (Number.isInteger(index) && index >= 0) excludedIndices.add(index);
     });
 
+    const remainingCount = Math.max(
+      0,
+      clampNumber(Math.round(readerSettings.autoGenChapterCount || 1), 1, 6) -
+        new Set([
+          ...(bookImagesByChapter.get(targetChapter.id)?.keys() || []),
+          ...excludedIndices,
+        ]).size
+    );
+    if (remainingCount <= 0) return;
+
     manualChapterGenLockRef.current.add(targetChapter.id);
     window.setTimeout(() => manualChapterGenLockRef.current.delete(targetChapter.id), 700);
     const payloads = filterAutoPayloadsByMinGap(generateAutoChapterPayloadsWithMemory({
@@ -895,14 +905,7 @@ export function ReaderView({
       memory: readerSettings.chapterMemoryEnabled ? chapterMemories.find((item) => item.chapterId === targetChapter.id) : undefined,
       book,
       chapter: targetChapter,
-      count: Math.max(
-        0,
-        clampNumber(Math.round(readerSettings.autoGenChapterCount || 1), 1, 6) -
-          new Set([
-            ...(bookImagesByChapter.get(targetChapter.id)?.keys() || []),
-            ...excludedIndices,
-          ]).size
-      ),
+      count: remainingCount,
       excludedIndices,
       scheme: resolved.scheme,
       endpoint: resolved.endpoint,
@@ -1417,28 +1420,16 @@ export function ReaderView({
           targetAnchor = fwdMatch.anchor;
           targetExcluded = fwdMatch.excluded;
         } else if (nextChapter) {
-          const nextMatch = findEligibleWindowInChapter(nextChapter, buildOpeningWindow(nextChapter));
-          if (nextMatch) {
-            targetChapter = nextChapter;
-            targetWindow = nextMatch.window;
-            targetAnchor = nextMatch.anchor;
-            targetExcluded = nextMatch.excluded;
-            isNextChapterTarget = true;
-          }
+          targetChapter = nextChapter;
+          isNextChapterTarget = true;
         }
       }
     } else if (nextChapter) {
-      const nextMatch = findEligibleWindowInChapter(nextChapter, buildOpeningWindow(nextChapter));
-      if (nextMatch) {
-        targetChapter = nextChapter;
-        targetWindow = nextMatch.window;
-        targetAnchor = nextMatch.anchor;
-        targetExcluded = nextMatch.excluded;
-        isNextChapterTarget = true;
-      }
+      targetChapter = nextChapter;
+      isNextChapterTarget = true;
     }
 
-    if (!targetChapter || targetWindow.length === 0) return;
+    if (!targetChapter || (!isNextChapterTarget && targetWindow.length === 0)) return;
 
     const resolved = resolveAutoConfig();
     if (!resolved) return;
