@@ -3,13 +3,13 @@ import type { CharacterCard } from '../types';
 export interface CharacterMemoryRevision {
   id: string; at: number; chapterId?: string; chapterIndex?: number;
   source: 'extraction' | 'manual' | 'reader'; summary: string;
-  changes: Partial<Pick<CharacterMemoryRecord, 'appearance' | 'personality' | 'history' | 'status' | 'gender'>>;
+  changes: Partial<Pick<CharacterMemoryRecord, 'appearance' | 'personality' | 'history' | 'status' | 'gender' | 'currentOutfit'>>;
   /** Snapshot before this revision; absent on legacy revisions. */
   before?: Partial<Pick<CharacterMemoryRecord, 'appearance' | 'personality' | 'history' | 'status' | 'gender'>>;
 }
 export interface CharacterMemoryRecord {
   id: string; bookId: string; characterId: string; name: string; aliases: string[];
-  gender?: string; appearance: string; personality: string; history: string; status: string;
+  gender?: string; appearance: string; personality: string; history: string; status: string; currentOutfit: string;
   locked: boolean; firstSeenChapter?: number; lastSeenChapter?: number; lastSeenAt: number;
   revisions: CharacterMemoryRevision[];
 }
@@ -31,7 +31,7 @@ export function normalizeCharacterMemoryStore(input: unknown): CharacterMemorySt
     const revisions = Array.isArray(r.revisions) ? r.revisions.slice(-MAX_REVISIONS).filter(v => !!v && typeof v === 'object' && typeof (v as Record<string,unknown>).id === 'string') as CharacterMemoryRevision[] : [];
     records.push({
       id, bookId, characterId, name, aliases: aliases(r.aliases), gender: clean(r.gender,40) || undefined,
-      appearance:clean(r.appearance), personality:clean(r.personality), history:clean(r.history), status:clean(r.status),
+      appearance:clean(r.appearance), personality:clean(r.personality), history:clean(r.history), status:clean(r.status), currentOutfit:clean(r.currentOutfit, 1000),
       locked:r.locked===true, firstSeenChapter:Number.isFinite(Number(r.firstSeenChapter))?Number(r.firstSeenChapter):undefined,
       lastSeenChapter:Number.isFinite(Number(r.lastSeenChapter))?Number(r.lastSeenChapter):undefined,
       lastSeenAt:Number.isFinite(Number(r.lastSeenAt))?Number(r.lastSeenAt):Date.now(), revisions,
@@ -42,7 +42,7 @@ export function normalizeCharacterMemoryStore(input: unknown): CharacterMemorySt
 export function upsertCharacterMemory(storeInput: CharacterMemoryStore, params: {
   bookId:string; character:CharacterCard; chapterId?:string; chapterIndex?:number;
   source?:CharacterMemoryRevision['source'];
-  changes:Partial<Pick<CharacterMemoryRecord,'appearance'|'personality'|'history'|'status'|'gender'>>;
+  changes:Partial<Pick<CharacterMemoryRecord,'appearance'|'personality'|'history'|'status'|'gender'|'currentOutfit'>>;
   summary?:string;
 }): CharacterMemoryStore {
   const store=normalizeCharacterMemoryStore(storeInput), now=Date.now();
@@ -54,7 +54,7 @@ export function upsertCharacterMemory(storeInput: CharacterMemoryStore, params: 
     aliases:[...new Set([...params.character.aliases,...(old?.aliases||[])])],
     gender:changes.gender??old?.gender, appearance:changes.appearance??old?.appearance??params.character.appearanceTags,
     personality:changes.personality??old?.personality??'', history:changes.history??old?.history??params.character.note??'',
-    status:changes.status??old?.status??'', locked:old?.locked??false,
+    status:changes.status??old?.status??'', currentOutfit:changes.currentOutfit??old?.currentOutfit??'', locked:old?.locked??false,
     firstSeenChapter:old?.firstSeenChapter??params.chapterIndex, lastSeenChapter:params.chapterIndex??old?.lastSeenChapter,
     lastSeenAt:now, revisions:old?.revisions?[...old.revisions]:[],
   };
@@ -62,7 +62,7 @@ export function upsertCharacterMemory(storeInput: CharacterMemoryStore, params: 
     next.revisions.push({id:'rev-'+now+'-'+Math.random().toString(36).slice(2,7),at:now,
       chapterId:params.chapterId,chapterIndex:params.chapterIndex,source:params.source||'reader',
       summary:clean(params.summary,500),
-      before: old ? { appearance: old.appearance, personality: old.personality, history: old.history, status: old.status, gender: old.gender } : {},
+      before: old ? { appearance: old.appearance, personality: old.personality, history: old.history, status: old.status, gender: old.gender, currentOutfit: old.currentOutfit } : {},
       changes:{...changes}});
     next.revisions=next.revisions.slice(-MAX_REVISIONS);
   }
@@ -84,7 +84,7 @@ export function undoLatestCharacterMemoryRevision(
   const record = store.records[index];
   const revision = record.revisions[record.revisions.length - 1];
   if (!revision || !revision.before) return { store, undone: false };
-  const fields = ['appearance', 'personality', 'history', 'status', 'gender'] as const;
+  const fields = ['appearance', 'personality', 'history', 'status', 'gender', 'currentOutfit'] as const;
   const restored = { ...record };
   for (const field of fields) {
     if (Object.prototype.hasOwnProperty.call(revision.before, field)) {
@@ -117,7 +117,7 @@ export function renderCharacterMemoryContext(records:CharacterMemoryRecord[]):st
     '【'+r.name+'】',r.aliases.length?'别名：'+r.aliases.join('、'):'',
     r.gender?'性别：'+r.gender:'',
     r.appearance?'外观：'+r.appearance:'',r.personality?'性格：'+r.personality:'',
-    r.history?'经历：'+r.history:'',r.status?'当前状态：'+r.status:'',
+    r.history?'经历：'+r.history:'',r.status?'当前状态：'+r.status:'',r.currentOutfit?'当前服装（正文未明确换装时沿用）：'+r.currentOutfit:'',
   ].filter(Boolean).join('\n')).join('\n\n');
 }
 
