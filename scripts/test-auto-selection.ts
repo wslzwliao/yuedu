@@ -73,6 +73,23 @@ const ai = generateAutoChapterPayloadsWithMemory({
 assert.equal(ai.length, 1);
 assert.equal(ai[0].paragraphIndex, 2, 'AI mode should use the chapter-memory visual selection');
 
+const clusteredMemory: ChapterMemory = {
+  ...memory,
+  visualMoments: [
+    { paragraphIndex: 2, summary: '连续精彩情节后段' },
+    { paragraphIndex: 1, summary: '连续精彩情节中段' },
+    { paragraphIndex: 0, summary: '较早的候选画面' },
+  ],
+};
+const clustered = generateAutoChapterPayloadsWithMemory({
+  ...base,
+  count: 2,
+  mode: 'ai',
+  memory: clusteredMemory,
+});
+assert.deepEqual(clustered.map((item) => item.paragraphIndex), [1, 2],
+  'AI chapter selection should keep adjacent high-ranked visual moments instead of evenly spreading picks');
+
 const excluded = generateAutoChapterPayloadsWithMemory({
   ...base,
   mode: 'ai',
