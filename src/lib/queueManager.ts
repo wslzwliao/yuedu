@@ -44,7 +44,7 @@ import { applyConversion, stripCustomXmlTags } from './textEngine';
 import { buildDirectRawPrompt } from './directRawPrompt';
 import { translateRawTextForPrompt } from './translator';
 import { fetchAiWithRotation } from './aiEndpointRouter';
-import { isTwinTailBaiBaiImageRequest, parseTwinTailStoryboardOutput, prepareTwinTailIllustrationMessages, validateTwinTailStoryboard } from './twintailIllustrationAdapter';
+import { applyTwinTailStoryboardFramePolicy, isTwinTailBaiBaiImageRequest, parseTwinTailStoryboardOutput, prepareTwinTailIllustrationMessages, validateTwinTailStoryboard } from './twintailIllustrationAdapter';
 import { processTwinTailResponse, prepareTwinTailClientBody } from './twintailClientRequest';
 import { isTwinTailExternalPluginEnabled } from './twintailEmbeddedHost';
 import { recordClientDiagnostic } from './clientDiagnostics';
@@ -741,13 +741,12 @@ class ImageQueueManager {
       );
 
       // Only TwinTail BaiBai-Image requests may fan out into multiple image jobs.
-      const storyboard = twinTailStoryboardEnabled ? parseTwinTailStoryboardOutput(rawOutput, promptMode === 'natural') : null;
+      const parsedStoryboard = twinTailStoryboardEnabled ? parseTwinTailStoryboardOutput(rawOutput, promptMode === 'natural') : null;
+      const storyboard = twinTailStoryboardEnabled
+        ? applyTwinTailStoryboardFramePolicy(parsedStoryboard, storyboardFramePolicy)
+        : null;
       const storyboardValidationError = twinTailStoryboardEnabled
-        ? !storyboard
-          ? validateTwinTailStoryboard(storyboard)
-          : storyboardFramePolicy === 'single' && storyboard.frames.length !== 1
-            ? `手动选中段生图只允许生成 1 张图片，模型返回了 ${storyboard.frames.length} 个分镜；请重试。`
-            : validateTwinTailStoryboard(storyboard)
+        ? validateTwinTailStoryboard(storyboard)
         : null;
       if (storyboardValidationError) throw new Error(storyboardValidationError);
       if (storyboard && storyboard.frames.length > 0) {
