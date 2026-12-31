@@ -1,4 +1,4 @@
-import type { CharacterCard, PromptMode } from '../types';
+import type { CharacterCard, CharacterOutfit, PromptMode } from '../types';
 import { closeTruncatedJson } from './responseRecovery';
 import { isGenericCharacterAlias } from './promptBuilder';
 import type { CharacterMemoryRecord } from './characterMemory';
@@ -13,6 +13,7 @@ export interface ExtractedCharacterDraft {
   history?: string;
   status?: string;
   matchedExistingId?: string;
+  outfits?: CharacterOutfit[];
 }
 
 export function buildCharacterExtractionMessages(params: {
@@ -114,6 +115,7 @@ export function parseExtractedCharacters(
       ...(history ? { history } : {}),
       ...(status ? { status } : {}),
       matchedExistingId: matched?.id,
+      ...(outfits.length ? { outfits } : {}),
     });
   }
 
@@ -346,6 +348,7 @@ function buildCharacterTagUpdateInstruction(formatHint: string, summary: string)
     '图片提示词必须直接采用本次分析得到的最新角色外貌；新外貌与旧角色卡冲突时，以正文明确的新设定为准，同时保留未改变的特征。',
     '每个角色必须独立输出，不能把多名角色合并为 girl/1girl。至少保留正文明确且有辨识度的发色、发型、瞳色、肤色、体型、脸部特征、服装和配饰；未提及的项目不编造。',
     '新角色必须有明确身份及至少一项可辨识外貌依据；只有姓名或泛化性别标签时不新增。专属昵称/头衔可加入 aliases，普通称谓不得加入；关系说明写入 note。',
+    '服装档案自动整理：每个角色可附加可选字段 outfits，仅填写本次正文明确出现、且与已有档案款式/结构明显不同的新服装；不重复输出已有服装。每项格式 {"name":"服装名称","description":"完整且具体的服装描述"}。同款颜色变化、污渍、破损、湿透、敞开/扣上、脱下外套和局部配件变化不新建档案。最多保留四套；已有四套时不再新增、不覆盖旧档案。只有正文明确换装且信息足以识别款式时才加入，不能把模型补充的想象服装存档。',
     'gender、personality、history、status 仅在正文明确提供依据时填写。',
     '格式示例："characters": [{"name":"角色全名","aliases":[],"appearanceTags":"完整英文外貌标签","note":"简短中文说明"}]',
     `已有角色档案参考：\n${summary}`,
@@ -367,7 +370,7 @@ export function buildCharacterSyncInstruction(
       ? ranked
           .map(
             (c) =>
-              `- ${c.name}${c.aliases.length > 0 ? `（别名：${c.aliases.join('/')}）` : ''}：${c.appearanceTags}`
+              `- ${c.name}${c.aliases.length > 0 ? `（别名：${c.aliases.join('/')}）` : ''}：${c.appearanceTags}${(c.outfits || []).length ? `；已有服装：${c.outfits!.map((o) => `${o.name}：${o.description}`).join('；')}` : '；已有服装：无'}`
           )
           .join('\n')
       : '（当前暂无已录入角色）';
@@ -441,6 +444,15 @@ export function parseCharacterUpdatesFromRaw(
     const personality = typeof rec.personality === 'string' ? rec.personality.trim() : '';
     const history = typeof rec.history === 'string' ? rec.history.trim() : '';
     const status = typeof rec.status === 'string' ? rec.status.trim() : '';
+    const outfits: CharacterOutfit[] = Array.isArray(rec.outfits)
+      ? rec.outfits.flatMap((entry, index) => {
+          if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return [];
+          const outfit = entry as Record<string, unknown>;
+          const outfitName = typeof outfit.name === 'string' ? outfit.name.trim().slice(0, 100) : '';
+          const description = typeof outfit.description === 'string' ? outfit.description.trim().slice(0, 2000) : '';
+          return outfitName && description ? [{ id: `outfit-auto-${Date.now().toString(36)}-${index}`, name: outfitName, description }] : [];
+        }).slice(0, 4)
+      : [];
 
     const nameLower = name.toLowerCase();
     const aliasLowers = aliases.map((a) => a.toLowerCase());
@@ -579,9 +591,20 @@ export function mergeCharacterDrafts(
       const tagsChanged = draft.appearanceTags.trim() !== match.appearanceTags.trim();
       const aliasesChanged = mergedAliases.length !== match.aliases.length;
       const noteChanged = Boolean(draft.note) && draft.note !== match.note;
+      const existingOutfits = match.outfits || [];
+      const mergedOutfits = [...existingOutfits];
+      for (const incoming of draft.outfits || []) {
+        if (mergedOutfits.length >= 4) break;
+        const duplicate = mergedOutfits.some((outfit) =>
+          outfit.name.trim().toLocaleLowerCase() === incoming.name.trim().toLocaleLowerCase() ||
+          outfit.description.trim().toLocaleLowerCase() === incoming.description.trim().toLocaleLowerCase()
+        );
+        if (!duplicate) mergedOutfits.push(incoming);
+      }
+      const outfitsChanged = mergedOutfits.length !== existingOutfits.length;
 
       matchedIds.push(match.id);
-      if (tagsChanged || aliasesChanged || noteChanged) {
+      if (tagsChanged || aliasesChanged || noteChanged || outfitsChanged) {
         next = next.map((c) =>
           c.id === match.id
             ? {
@@ -589,6 +612,7 @@ export function mergeCharacterDrafts(
                 aliases: mergedAliases,
                 appearanceTags: draft.appearanceTags.trim() || c.appearanceTags,
                 note: draft.note || c.note,
+                ...(outfitsChanged ? { outfits: mergedOutfits } : {}),
               }
             : c
         );
@@ -602,6 +626,7 @@ export function mergeCharacterDrafts(
         aliases: draft.aliases,
         appearanceTags: draft.appearanceTags,
         note: draft.note || undefined,
+        outfits: (draft.outfits || []).slice(0, 4),
         bookId,
       });
       matchedIds.push(newId);
