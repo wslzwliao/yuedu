@@ -749,7 +749,7 @@ export function ReaderView({
     return () => { cancelled = true; };
   }, [book?.id, chapter?.id]);
 
-  const persistChapterIllustrationMemory = useCallback(async (target: Chapter, payloads: AutoEnqueuePayload[], source: 'auto' | 'manual-selection' = 'auto') => {
+  const persistChapterIllustrationMemory = useCallback(async (target: Chapter, payloads: Array<Pick<AutoEnqueuePayload, 'paragraphIndex' | 'rawSelection' | 'characterIds'>>, source: 'auto' | 'manual-selection' = 'auto') => {
     if (!readerSettings.chapterMemoryEnabled || (source === 'auto' && !readerSettings.autoGenChapter) || !payloads.length) {
       const reason = !readerSettings.chapterMemoryEnabled ? '章节记忆功能未开启' : source === 'auto' && !readerSettings.autoGenChapter ? '自动章节生图未开启' : '没有可保存的选段';
       console.info('[yuedu:chapter-memory]', { stage: 'skipped', bookId: target.bookId, chapterId: target.id, source, reason, payloadCount: payloads.length });
