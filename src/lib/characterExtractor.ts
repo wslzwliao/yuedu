@@ -598,7 +598,14 @@ export function parseTwinTailCharacterAppearanceUpdates(
       const tags = tag.split(/[,，;；\\n]+/).map((part) => part.trim()).filter(Boolean);
       const stable = tags.filter(stableTag);
       const outfitTags = tags.filter((part) => clothing.test(part) && !transient.test(part));
+      const markTags = tags.filter((part) => /\\b(?:tattoo|birthmark|inscription|rune tattoo|permanent mark)\\b/i.test(part));
       const draft = getDraft(matched);
+      if (markTags.length) {
+        draft.visualTextDetails = mergePersistentDetails(
+          draft.visualTextDetails || matched.visualTextDetails || '',
+          markTags.join(', ').replace(/\\bglowing\\b/gi, '').trim()
+        );
+      }
       if (stable.length) {
         draft.appearanceTags = mergeAppearanceTags(draft.appearanceTags, stable.join(', '));
       }
