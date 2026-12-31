@@ -389,7 +389,7 @@ export function generateAutoChapterPayloadsWithMemory(params: {
     .filter((item) => (params.chapter.paragraphs[item.paragraphIndex] || '').trim().length >= 16)
     .filter((item) => !params.chapter.paragraphs[item.paragraphIndex].match(/^第[一二三四五六七八九十百千万零\d]+[章节卷回]/))
     .filter((item, index, all) => all.findIndex((candidate) => candidate.paragraphIndex === item.paragraphIndex) === index)
-    .sort((a, b) => rankMoment(b) - rankMoment(a) || a.paragraphIndex - b.paragraphIndex);
+    .sort((a, b) => rankMoment(b) - rankMoment(a));
   if (moments.length === 0) return generateAutoChapterPayloads(params);
   const buildMemoryPayload = (moment: typeof moments[number]): AutoEnqueuePayload => {
     const index = moment.paragraphIndex;
