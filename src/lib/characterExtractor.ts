@@ -557,7 +557,7 @@ export function parseTwinTailCharacterAppearanceUpdates(
     matchedExistingId: matched.id,
   };
   const addOutfit = (draft: ExtractedCharacterDraft, matched: CharacterCard, tags: string[]) => {
-    const usable = tags.filter((tag) => !transient.test(tag));
+    const usable = tags.map((tag) => tag\n      .replace(/[,，;；]?\\s*(?:lower hem|hem|clothing|fabric)\\s*(?:is\\s*)?(?:partially|slightly)?\\s*(?:lift|lifted|opened|parted|pulled|removed)[^,，;；]*/ig, '')\n      .replace(/\\s+/g, ' ')\n      .trim())\n      .filter((tag) => tag && !transient.test(tag));
     if (!usable.length) return;
     const description = usable.join(', ');
     const lower = description.toLowerCase();
