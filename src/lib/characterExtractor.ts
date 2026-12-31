@@ -374,7 +374,7 @@ function buildCharacterTagUpdateInstruction(formatHint: string, summary: string)
     '新角色必须有明确身份及至少一项可辨识外貌依据；只有姓名或泛化性别标签时不新增。专属昵称/头衔可加入 aliases，普通称谓不得加入；关系说明写入 note。',
     '服装档案允许积极补全：已有服装描述不完整时，结合正文中明确细节完善同一套服装；同名服装直接更新描述，不要因小幅款式、颜色、材质或配件变化而拒绝更新。明确出现不同服装时可新增档案，每角色最多四套；达到上限时仍可更新已有档案。临时穿脱、污渍、破损、湿透等状态记录到 status，不必新建服装档案。',
     'gender、personality、history、status 仅在正文明确提供依据时填写。',
-    '格式示例："characters": [{"name":"角色全名","aliases":[],"appearanceTags":"完整英文外貌标签","note":"简短中文说明"}]',
+    '格式示例："characters": [{"name":"角色全名","aliases":[],"appearanceTags":"完整英文外貌标签","appearanceDescriptionZh":"完整中文外貌介绍","visualTextDetails":"固定淫纹/纹身的位置和图案","outfits":[{"name":"女仆工作服","description":"完整服装细节"}],"note":"简短中文说明"}]',
     `已有角色档案参考：\n${summary}`,
   ].join('\n');
 }
@@ -582,6 +582,7 @@ function mergeAppearanceTags(existing: string, incoming: string): string {
   if (!newTags.length) return existing;
   // The model is instructed to return the complete current tag set. Accept a similarly detailed
   // replacement (so changed hair/eyes do not leave contradictory old tags); otherwise preserve old data.
+  if (newTags.length >= Math.max(2, Math.ceil(oldTags.length * 0.7))) return newTags.join(', ');
   if (newTags.length >= Math.max(2, Math.ceil(oldTags.length * 0.7))) return newTags.join(', ');
   const merged = [...oldTags];
   const seen = new Set(oldTags.map((part) => part.toLocaleLowerCase()));
