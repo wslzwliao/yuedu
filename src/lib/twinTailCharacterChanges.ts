@@ -16,6 +16,9 @@ export interface TwinTailCharacterChangeReviewItem {
   history?: string;
   status?: string;
   note?: string;
+  /** Original native TwinTail field/value payload, retained for transparent review. */
+  changeValue?: string;
+  effective?: string;
   matchStatus: 'matched' | 'new' | 'ambiguous';
   matchedExistingId?: string;
   matchCandidates: Array<{ id: string; name: string }>;
@@ -67,8 +70,56 @@ export function buildTwinTailCharacterChangeReview(
   const rows = (changes as Record<string, unknown>).characters;
   if (!Array.isArray(rows)) return [];
   const scoped = existingCharacters.filter((character) => !character.bookId || character.bookId === bookId);
+  const reviews: TwinTailCharacterChangeReviewItem[] = [];
+  const traitRows = new Map<string, { name: string; aliases: string[]; values: string[]; effective: string[]; character: CharacterCard }>();
 
-  return rows.flatMap((entry): TwinTailCharacterChangeReviewItem[] => {
+  for (const entry of rows) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const field = clean(record.field, 80).toLowerCase().replace(/[\s_-]/g, '');
+    const value = clean(record.value, 2000);
+    // The native field/value format is accepted only for permanent visual traits on a known character.
+    // Transient fields (pose, clothing, expression, state, etc.) are intentionally ignored.
+    if (!['traits', 'appearance', 'appearancetags', 'visualtraits'].includes(field) || !value) continue;
+    const name = clean(record.name, 200);
+    if (!name) continue;
+    const matched = scoped.filter((character) =>
+      [character.name, ...character.aliases].some((known) => normalize(known) === normalize(name))
+    );
+    if (matched.length !== 1) continue;
+    const character = matched[0];
+    const current = traitRows.get(character.id) || { name: character.name, aliases: [...character.aliases], values: [], effective: [], character };
+    if (!current.values.some((item) => normalize(item) === normalize(value))) current.values.push(value);
+    const effective = clean(record.effective, 80);
+    if (effective && !current.effective.includes(effective)) current.effective.push(effective);
+    traitRows.set(character.id, current);
+  }
+
+  for (const row of traitRows.values()) {
+    const oldTags = row.character.appearanceTags.split(/[,，]+/).map((item) => item.trim()).filter(Boolean);
+    const merged = [...oldTags];
+    const seen = new Set(oldTags.map(normalize));
+    row.values.forEach((value) => {
+      if (!seen.has(normalize(value))) { seen.add(normalize(value)); merged.push(value); }
+    });
+    reviews.push({
+      name: row.name,
+      aliases: row.aliases,
+      appearanceTags: merged.join(', '),
+      changeValue: row.values.join('；'),
+      ...(row.effective.length ? { effective: row.effective.join('、') } : {}),
+      matchStatus: 'matched',
+      matchedExistingId: row.character.id,
+      matchCandidates: [{ id: row.character.id, name: row.character.name }],
+    });
+  }
+
+  const standardRows = rows.filter((entry) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false;
+    const record = entry as Record<string, unknown>;
+    return !record.field && !record.value;
+  });
+  for (const entry of standardRows) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return [];
     const record = entry as Record<string, unknown>;
     const name = clean(record.name, 200);
@@ -87,7 +138,7 @@ export function buildTwinTailCharacterChangeReview(
       const value = clean(record[key], max);
       return value ? { [key]: value } : {};
     };
-    return [{
+    reviews.push({
       name, aliases,
       ...optional('appearanceTags'),
       ...optional('gender', 40),
@@ -98,8 +149,9 @@ export function buildTwinTailCharacterChangeReview(
       matchStatus,
       ...(matchStatus === 'matched' ? { matchedExistingId: candidates[0].id } : {}),
       matchCandidates: candidates,
-    }];
-  });
+    });
+  }
+  return reviews;
 }
 
 function sameSnapshot(left: unknown, right: unknown): boolean {
