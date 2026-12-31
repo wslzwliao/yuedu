@@ -125,16 +125,23 @@ export function buildTwinTailCharacterChangeReview(
   }
 
   for (const row of outfitRows.values()) {
-    reviews.push({
-      name: row.name,
-      aliases: row.aliases,
-      currentOutfit: row.value,
-      changeValue: row.value,
-      ...(row.effective.length ? { effective: row.effective.join('、') } : {}),
-      matchStatus: 'matched',
-      matchedExistingId: row.character.id,
-      matchCandidates: [{ id: row.character.id, name: row.character.name }],
-    });
+    const existingReview = reviews.find((item) => item.matchedExistingId === row.character.id);
+    if (existingReview) {
+      existingReview.currentOutfit = row.value;
+      existingReview.changeValue = [existingReview.changeValue, row.value].filter(Boolean).join('；');
+      if (row.effective.length) existingReview.effective = [existingReview.effective, row.effective.join('、')].filter(Boolean).join('、');
+    } else {
+      reviews.push({
+        name: row.name,
+        aliases: row.aliases,
+        currentOutfit: row.value,
+        changeValue: row.value,
+        ...(row.effective.length ? { effective: row.effective.join('、') } : {}),
+        matchStatus: 'matched',
+        matchedExistingId: row.character.id,
+        matchCandidates: [{ id: row.character.id, name: row.character.name }],
+      });
+    }
   }
 
   const standardRows = rows.filter((entry) => {
