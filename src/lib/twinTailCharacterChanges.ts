@@ -11,6 +11,8 @@ export interface TwinTailCharacterChangeReviewItem {
   name: string;
   aliases: string[];
   appearanceTags?: string;
+  /** Current outfit state; stored separately from permanent appearance. */
+  currentOutfit?: string;
   gender?: string;
   personality?: string;
   history?: string;
@@ -72,15 +74,15 @@ export function buildTwinTailCharacterChangeReview(
   const scoped = existingCharacters.filter((character) => !character.bookId || character.bookId === bookId);
   const reviews: TwinTailCharacterChangeReviewItem[] = [];
   const traitRows = new Map<string, { name: string; aliases: string[]; values: string[]; effective: string[]; character: CharacterCard }>();
+  const outfitRows = new Map<string, { name: string; aliases: string[]; value: string; effective: string[]; character: CharacterCard }>();
 
   for (const entry of rows) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
     const record = entry as Record<string, unknown>;
     const field = clean(record.field, 80).toLowerCase().replace(/[\s_-]/g, '');
     const value = clean(record.value, 2000);
-    // The native field/value format is accepted only for permanent visual traits on a known character.
-    // Transient fields (pose, clothing, expression, state, etc.) are intentionally ignored.
-    if (!['traits', 'appearance', 'appearancetags', 'visualtraits'].includes(field) || !value) continue;
+    // Permanent traits and current clothing are separate continuity dimensions.
+    if (!['traits', 'appearance', 'appearancetags', 'visualtraits', 'clothing', 'outfit', 'currentoutfit'].includes(field) || !value) continue;
     const name = clean(record.name, 200);
     if (!name) continue;
     const matched = scoped.filter((character) =>
@@ -88,9 +90,17 @@ export function buildTwinTailCharacterChangeReview(
     );
     if (matched.length !== 1) continue;
     const character = matched[0];
+    const effective = clean(record.effective, 80);
+    if (['clothing', 'outfit', 'currentoutfit'].includes(field)) {
+      const current = outfitRows.get(character.id) || { name: character.name, aliases: [...character.aliases], value: '', effective: [], character };
+      // TwinTail entries are chronological; the last clothing entry is the resulting current outfit.
+      current.value = value;
+      if (effective && !current.effective.includes(effective)) current.effective.push(effective);
+      outfitRows.set(character.id, current);
+      continue;
+    }
     const current = traitRows.get(character.id) || { name: character.name, aliases: [...character.aliases], values: [], effective: [], character };
     if (!current.values.some((item) => normalize(item) === normalize(value))) current.values.push(value);
-    const effective = clean(record.effective, 80);
     if (effective && !current.effective.includes(effective)) current.effective.push(effective);
     traitRows.set(character.id, current);
   }
@@ -107,6 +117,19 @@ export function buildTwinTailCharacterChangeReview(
       aliases: row.aliases,
       appearanceTags: merged.join(', '),
       changeValue: row.values.join('；'),
+      ...(row.effective.length ? { effective: row.effective.join('、') } : {}),
+      matchStatus: 'matched',
+      matchedExistingId: row.character.id,
+      matchCandidates: [{ id: row.character.id, name: row.character.name }],
+    });
+  }
+
+  for (const row of outfitRows.values()) {
+    reviews.push({
+      name: row.name,
+      aliases: row.aliases,
+      currentOutfit: row.value,
+      changeValue: row.value,
       ...(row.effective.length ? { effective: row.effective.join('、') } : {}),
       matchStatus: 'matched',
       matchedExistingId: row.character.id,
@@ -141,6 +164,7 @@ export function buildTwinTailCharacterChangeReview(
     reviews.push({
       name, aliases,
       ...optional('appearanceTags'),
+      ...optional('currentOutfit', 1000),
       ...optional('gender', 40),
       ...optional('personality'),
       ...optional('history'),
@@ -267,6 +291,7 @@ export function applyTwinTailCharacterChanges(params: {
     const memoryChanges = {
       ...(item.gender ? { gender: item.gender } : {}),
       ...(item.appearanceTags ? { appearance: item.appearanceTags } : {}),
+      ...(item.currentOutfit ? { currentOutfit: item.currentOutfit } : {}),
       ...(item.personality ? { personality: item.personality } : {}),
       ...(item.history ? { history: item.history } : {}),
       ...(item.status ? { status: item.status } : {}),
