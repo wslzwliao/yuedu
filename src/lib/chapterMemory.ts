@@ -52,7 +52,7 @@ export function normalizeChapterMemory(input: unknown): ChapterMemory | null {
     chapterTitle: cleanText(row.chapterTitle, 240), version: 1, status,
     summary: cleanText(row.summary, MAX_SUMMARY),
     keyEvents: stringList(row.keyEvents, MAX_ITEMS, 400),
-    characters, scenes, visualMoments, illustrationHistory,
+    characters, scenes, visualMoments, fantasyElements: stringList(row.fantasyElements, 16, 300), illustrationHistory,
     sourceContentHash: cleanText(row.sourceContentHash, 160) || undefined,
     generatedAt: Number(row.generatedAt) || undefined,
     updatedAt: Number(row.updatedAt) || Date.now(),
@@ -64,7 +64,7 @@ export function createEmptyChapterMemory(chapter: Chapter): ChapterMemory {
     id: chapter.id, bookId: chapter.bookId, chapterId: chapter.id,
     chapterIndex: chapter.index, chapterTitle: chapter.title, version: 1,
     status: 'empty', summary: '', keyEvents: [], characters: [], scenes: [],
-    visualMoments: [], illustrationHistory: [], updatedAt: Date.now(),
+    visualMoments: [], fantasyElements: [], illustrationHistory: [], updatedAt: Date.now(),
   };
 }
 
@@ -99,6 +99,11 @@ export function buildChapterMemoryFromIllustrationSelections(
     summary: cleanText(item.rawSelection, 400),
     reason: '本章生图选段',
   }));
+  // Store fantasy phenomena as chapter context, never as permanent character appearance.
+  const fantasyPattern = /[^。！？!?\\n]{0,100}(?:魔法|法术|术式|魔力|灵力|仙术|咒语|咒文|符文|阵法|结界|幻术|幻觉|幻象|幻境|召唤|传送|空间之力|时间之力|异能|超自然|精灵|龙族|魔兽|妖兽|神兽|鬼魂|灵体|能量波动|魔法阵|光柱|雷电|冰霜|火焰|护盾|屏障|投影|分身|领域|魔力光芒)[^。！？!?\\n]{0,100}/g;
+  const extractedFantasy = selected.flatMap((item) => cleanText(item.rawSelection, 1200).match(fantasyPattern) || [])
+    .map((item) => cleanText(item, 300)).filter(Boolean);
+  const fantasyElements = [...new Set([...(previous?.fantasyElements || []), ...extractedFantasy])].slice(-16);
   const names = new Map(characters.map((item) => [item.id, item.name]));
   const selectedCharacterIds = [...new Set(selected.flatMap((item) => item.characterIds))];
   const selectedCharacters = selectedCharacterIds.flatMap((id) => {
@@ -134,6 +139,7 @@ export function buildChapterMemoryFromIllustrationSelections(
     keyEvents,
     characters: [...mergedCharacters.values()].slice(0, MAX_ITEMS),
     visualMoments,
+    fantasyElements,
     illustrationHistory: previous?.illustrationHistory || [],
     sourceContentHash: hashChapterContent(chapter),
     generatedAt: now,
@@ -160,6 +166,7 @@ export function renderChapterMemoryContext(memories: ChapterMemory[], maxChars =
       memory.keyEvents.length ? '事件：' + memory.keyEvents.slice(0, 8).join('；') : '',
       memory.characters.length ? '人物：' + memory.characters.slice(0, 12).map((item) => item.name + (item.state ? '（' + item.state + '）' : '')).join('、') : '',
       memory.scenes.length ? '场景：' + memory.scenes.slice(0, 8).map((item) => item.location + (item.mood ? '（' + item.mood + '）' : '')).join('、') : '',
+      memory.fantasyElements?.length ? '幻想/超自然视觉要素：' + memory.fantasyElements.slice(0, 10).join('；') : '',
     ].filter(Boolean).join('\n');
     if (chunk) chunks.push(chunk);
   }
