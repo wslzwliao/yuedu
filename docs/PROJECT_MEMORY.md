@@ -308,3 +308,13 @@
 - 当 yuedu 任务明确传入 `storyboardFramePolicy: 'single'` 时，`images/pages` 必须且只能包含 1 项。TwinTail 兼容层和工具传输层不得再使用“必须保留多分镜/不得压缩多帧”的通用指令覆盖单帧策略。
 - queueManager 在解析后仍执行硬校验：单帧策略收到非 1 帧结果时直接报错，不创建多张生图任务。
 - 新增 reader-adapter 回归断言，防止插件兼容提示和工具传输提示再次与单帧策略冲突。
+
+
+## 单帧分镜归一化（2026-12-31）
+
+- TwinTail 柏宝绘仍使用原生 `images/pages` JSON、角色槽位、`changes` 和未知扩展字段。
+- `src/lib/twintailIllustrationAdapter.ts` 新增 `applyTwinTailStoryboardFramePolicy()`：解析后、进入队列前按入口策略归一化；`single` 仅保留第一个有效分镜，`preset` 保留原始帧数。
+- 单帧归一化保留分镜对象的原始 `raw` 数据、顶层 `changes` 与 `thinking`，避免丢失角色变化审核所需信息；空结果或无法解析仍失败，不降级成普通提示词。
+- `src/lib/queueManager.ts` 在创建任务前执行归一化，后续仍通过 `validateTwinTailStoryboard()` 校验；因此一个段落最多创建一个生图任务，整章多个段落仍各自单帧。
+- 新增测试覆盖多帧→单帧、顶层元数据保留、空结果、preset 多帧保留及 preset 超帧校验。
+- 最近的 GitHub Actions run 964–966 均失败于既有的 `scripts/test-scheme-aspect-character-sync.ts:47`：断言“temporary clothing-only changes must be ignored”期望 false、实际 true；不是本次分镜适配测试报错。该测试问题仍需单独修复/核查。
