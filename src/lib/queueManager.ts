@@ -15,6 +15,7 @@ import type {
 import {
   buildCharacterSyncInstruction,
   parseCharacterUpdatesFromRaw,
+  parseTwinTailCharacterAppearanceUpdates,
   type ExtractedCharacterDraft,
   parseVisualTextChangesFromRaw,
   type VisualTextChangeDraft,
@@ -645,8 +646,11 @@ class ImageQueueManager {
         this.visualTextChangesHandler(book.id, visualTextDrafts);
       }
 
-      // TwinTail changes.characters is review-only; never route it through the generic auto-sync extractor.
-      const charDrafts = input.previewOnly || twinTailStoryboardEnabled ? [] : parseCharacterUpdatesFromRaw(rawOutput, scopedCharacters);
+      // TwinTail changes.characters remains review-only. Its images[].characters[].tag
+      // is handled by a separate conservative appearance-only adapter.
+      const ordinaryCharDrafts = input.previewOnly || twinTailStoryboardEnabled ? [] : parseCharacterUpdatesFromRaw(rawOutput, scopedCharacters);
+      const twinTailCharDrafts = input.previewOnly || !twinTailStoryboardEnabled ? [] : parseTwinTailCharacterAppearanceUpdates(rawOutput, scopedCharacters);
+      const charDrafts = [...ordinaryCharDrafts, ...twinTailCharDrafts];
       const hasCharacterUpdateField = (() => {
         try {
           const parsed = JSON.parse(rawOutput.slice(rawOutput.indexOf('{'), rawOutput.lastIndexOf('}') + 1));
@@ -659,9 +663,11 @@ class ImageQueueManager {
         stage: 'parsed',
         requestId: task.id,
         bookId: book.id,
-        source: input.previewOnly ? 'preview' : twinTailStoryboardEnabled ? 'twintail-storyboard' : 'ai-extraction',
-        enabled: !input.previewOnly && !twinTailStoryboardEnabled,
+        source: input.previewOnly ? 'preview' : twinTailStoryboardEnabled ? 'twintail-image-characters' : 'ai-extraction',
+        enabled: !input.previewOnly && (twinTailStoryboardEnabled || ordinaryCharDrafts.length >= 0),
         responseHasCharacters: hasCharacterUpdateField,
+        twinTailImageCharacterCandidateCount: twinTailCharDrafts.length,
+        ordinaryCandidateCount: ordinaryCharDrafts.length,
         candidateCount: charDrafts.length,
         rejectedOrAbsent: !hasCharacterUpdateField || charDrafts.length === 0,
       });
