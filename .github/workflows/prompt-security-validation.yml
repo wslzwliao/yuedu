@@ -35,6 +35,8 @@ jobs:
 
       - name: Chapter illustration history tests
         run: npm run test:chapter-memory-history
+      - name: Scheme aspect and character synchronization tests
+        run: npm run test:scheme-aspect-character-sync
       - name: Automatic selection tests
         run: npm run test:auto-selection
 
