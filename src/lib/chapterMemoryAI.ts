@@ -45,9 +45,9 @@ export function buildChapterMemoryMessages(chapter: Chapter, previous?: ChapterM
       content: [
         '你是小说阅读辅助系统的章节记忆整理器。只依据正文记录事实，不推测未写明的信息。',
         '请只返回 JSON 对象，不要 Markdown 或解释。字段：',
-        '{"summary":"本章摘要","keyEvents":["关键事件"],"characters":[{"name":"人物名","aliases":["别名"],"state":"本章结束时状态","relationship":"关系变化"}],"scenes":[{"location":"地点","description":"场景概述","mood":"氛围"}],"visualMoments":[{"paragraphIndex":0,"summary":"可视化瞬间","reason":"适合插图的原因","sceneKey":"稳定场景标识"}]}',
+        '{"summary":"本章摘要","keyEvents":["关键事件"],"characters":[{"name":"人物名","aliases":["别名"],"state":"本章结束时状态","relationship":"关系变化"}],"scenes":[{"location":"地点","description":"场景概述","mood":"氛围"}],"visualMoments":[{"paragraphIndex":0,"summary":"可视化瞬间","reason":"适合插图的原因","sceneKey":"稳定场景标识"}],"fantasyElements":["本章魔法、幻术、幻象、幻想生物、异能、超自然现象及其视觉表现"]}',
         '正文已用 [段落 N] 明确标注原始段落序号。paragraphIndex 必须使用这些标签中的 N，不得猜测或编造序号。只记录值得保留的视觉瞬间，不要为了凑数制造场景。',
-        '摘要简洁，事件最多 12 条，人物最多 20 个，场景最多 12 个，视觉瞬间最多 20 个。',
+        '摘要简洁，事件最多 12 条，人物最多 20 个，场景最多 12 个，视觉瞬间最多 20 个，幻想/超自然要素最多 16 条。魔法、幻术、幻境、召唤、幻想生物、异能、能量与特殊视觉效果属于章节记忆，不得误写成人物永久外貌。',
       ].join('\n'),
     },
     {
@@ -107,6 +107,7 @@ export function parseChapterMemoryResponse(
     id: chapter.id, bookId: chapter.bookId, chapterId: chapter.id, chapterIndex: chapter.index,
     chapterTitle: chapter.title, version: 1, status: 'ready',
     summary: asText(row.summary, 2400), keyEvents, characters, scenes, visualMoments,
+    fantasyElements: list(row.fantasyElements).filter((v): v is string => typeof v === 'string').map((v) => v.trim().slice(0, 300)).filter(Boolean).slice(0, 16),
     illustrationHistory: [],
     sourceContentHash: hashChapterContent(chapter), generatedAt: Date.now(), updatedAt: Date.now(),
   };
