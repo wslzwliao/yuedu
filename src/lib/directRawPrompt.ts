@@ -721,6 +721,20 @@ export function pickBestFemaleScene(params: {
   return null;
 }
 
+export function removeFemaleSpecificSchemeTagsForMaleCharacters<T extends { suffixPrompt: string }>(
+  scheme: T,
+  malePresent: boolean
+): T {
+  if (!malePresent) return scheme;
+  const femaleSpecific = /^(?:curvy|cleavage|breasts|large breasts|detailed breasts|sideboob|underboob|bare thighs|thighhighs|lingerie|lace lingerie|garter straps)$/i;
+  const suffixPrompt = scheme.suffixPrompt
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => part && !femaleSpecific.test(part))
+    .join(', ');
+  return suffixPrompt === scheme.suffixPrompt ? scheme : { ...scheme, suffixPrompt };
+}
+
 export interface DirectRawPromptResult {
   bodyPrompt: string;
   positivePrompt: string;
@@ -789,12 +803,7 @@ export function buildDirectRawPrompt(params: {
       : hasFemaleCharacter
         ? '1girl'
         : '';
-  const femaleSpecificSuffix = /^(?:curvy|cleavage|breasts|large breasts|detailed breasts|sideboob|underboob|bare thighs|thighhighs|lingerie|lace lingerie|garter straps)$/i;
-  const suffixParts = scheme.suffixPrompt.split(',').map((part) => part.trim()).filter(Boolean);
-  const safeSuffix = hasMaleInScene
-    ? suffixParts.filter((part) => !femaleSpecificSuffix.test(part)).join(', ')
-    : scheme.suffixPrompt;
-  const effectiveScheme = safeSuffix === scheme.suffixPrompt ? scheme : { ...scheme, suffixPrompt: safeSuffix };
+  const effectiveScheme = removeFemaleSpecificSchemeTagsForMaleCharacters(scheme, hasMaleInScene);
 
   const charPart = selectedChars
     .map((c) => {
