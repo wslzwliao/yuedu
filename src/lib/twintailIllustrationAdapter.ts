@@ -252,6 +252,22 @@ export interface TwinTailStoryboardResult {
   thinking?: string;
 }
 
+/**
+ * Apply yuedu's per-entry frame policy after parsing TwinTail's native
+ * storyboard envelope. Single-frame entries keep the first valid frame while
+ * preserving the original changes/thinking metadata and each frame's raw data.
+ */
+export function applyTwinTailStoryboardFramePolicy(
+  result: TwinTailStoryboardResult | null,
+  policy: 'single' | 'preset',
+): TwinTailStoryboardResult | null {
+  if (!result || policy === 'preset' || result.frames.length <= 1) return result;
+  return {
+    ...result,
+    frames: result.frames.slice(0, 1),
+  };
+}
+
 export function validateTwinTailStoryboard(result: TwinTailStoryboardResult | null): string | null {
   if (!result || result.frames.length === 0) {
     return '双马尾分镜输出无法解析，请检查模型是否完整返回 images/pages JSON；本次不会降级为单张图片。';
