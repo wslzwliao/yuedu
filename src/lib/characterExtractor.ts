@@ -580,6 +580,9 @@ function mergeAppearanceTags(existing: string, incoming: string): string {
   const oldTags = existing.split(/[,，]+/).map((part) => part.trim()).filter(Boolean);
   const newTags = incoming.split(/[,，]+/).map((part) => part.trim()).filter(Boolean);
   if (!newTags.length) return existing;
+  // The model is instructed to return the complete current tag set. Accept a similarly detailed
+  // replacement (so changed hair/eyes do not leave contradictory old tags); otherwise preserve old data.
+  if (newTags.length >= Math.max(2, Math.ceil(oldTags.length * 0.7))) return newTags.join(', ');
   const merged = [...oldTags];
   const seen = new Set(oldTags.map((part) => part.toLocaleLowerCase()));
   newTags.forEach((part) => {
@@ -643,9 +646,13 @@ export function mergeCharacterDrafts(
       );
       const mergedTags = mergeAppearanceTags(match.appearanceTags, draft.appearanceTags);
       const tagsChanged = mergedTags !== match.appearanceTags;
-      const descriptionZh = draft.appearanceDescriptionZh?.trim() || match.appearanceDescriptionZh || '';
+      const incomingDescriptionZh = draft.appearanceDescriptionZh?.trim() || '';
+      const oldDescriptionZh = match.appearanceDescriptionZh || '';
+      const descriptionZh = incomingDescriptionZh && incomingDescriptionZh.length >= Math.max(24, oldDescriptionZh.length * 0.7) ? incomingDescriptionZh : oldDescriptionZh;
       const descriptionChanged = descriptionZh !== (match.appearanceDescriptionZh || '');
-      const visualTextDetails = mergePersistentDetails(match.visualTextDetails, draft.visualTextDetails);
+      const oldVisualText = match.visualTextDetails || '';
+      const incomingVisualText = draft.visualTextDetails?.trim() || '';
+      const visualTextDetails = incomingVisualText && incomingVisualText.length >= Math.max(12, oldVisualText.length * 0.7) ? incomingVisualText : mergePersistentDetails(oldVisualText, incomingVisualText);
       const visualTextChanged = visualTextDetails !== (match.visualTextDetails || '');
       const aliasesChanged = mergedAliases.length !== match.aliases.length;
       const noteChanged = Boolean(draft.note) && draft.note !== match.note;
@@ -656,8 +663,7 @@ export function mergeCharacterDrafts(
           outfit.name.trim().toLocaleLowerCase() === incoming.name.trim().toLocaleLowerCase()
         );
         if (sameNameIndex >= 0) {
-          if (incoming.description.trim().length >= mergedOutfits[sameNameIndex].description.trim().length &&
-              incoming.description.trim() !== mergedOutfits[sameNameIndex].description.trim()) {
+          if (incoming.description.trim() !== mergedOutfits[sameNameIndex].description.trim()) {
             mergedOutfits[sameNameIndex] = { ...mergedOutfits[sameNameIndex], description: incoming.description.trim() };
           }
           continue;
