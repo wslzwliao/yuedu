@@ -13,6 +13,8 @@ export interface TwinTailCharacterChangeReviewItem {
   appearanceTags?: string;
   /** Current outfit state; stored separately from permanent appearance. */
   currentOutfit?: string;
+  /** Persistent tattoo, inscription, rune or other fixed visible mark. */
+  visualTextDetails?: string;
   gender?: string;
   personality?: string;
   history?: string;
@@ -75,6 +77,7 @@ export function buildTwinTailCharacterChangeReview(
   const reviews: TwinTailCharacterChangeReviewItem[] = [];
   const traitRows = new Map<string, { name: string; aliases: string[]; values: string[]; effective: string[]; character: CharacterCard }>();
   const outfitRows = new Map<string, { name: string; aliases: string[]; value: string; effective: string[]; character: CharacterCard }>();
+  const markRows = new Map<string, { name: string; aliases: string[]; value: string; effective: string[]; character: CharacterCard }>();
 
   for (const entry of rows) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
@@ -82,7 +85,7 @@ export function buildTwinTailCharacterChangeReview(
     const field = clean(record.field, 80).toLowerCase().replace(/[\s_-]/g, '');
     const value = clean(record.value, 2000);
     // Permanent traits and current clothing are separate continuity dimensions.
-    if (!['traits', 'appearance', 'appearancetags', 'visualtraits', 'clothing', 'outfit', 'currentoutfit'].includes(field) || !value) continue;
+    if (!['traits', 'appearance', 'appearancetags', 'visualtraits', 'clothing', 'outfit', 'currentoutfit', 'tattoo', 'mark', 'inscription', 'rune', 'visualtextdetails', 'visualmark'].includes(field) || !value) continue;
     const name = clean(record.name, 200);
     if (!name) continue;
     const matched = scoped.filter((character) =>
@@ -91,6 +94,13 @@ export function buildTwinTailCharacterChangeReview(
     if (matched.length !== 1) continue;
     const character = matched[0];
     const effective = clean(record.effective, 80);
+    if (['tattoo', 'mark', 'inscription', 'rune', 'visualtextdetails', 'visualmark'].includes(field)) {
+      const current = markRows.get(character.id) || { name: character.name, aliases: [...character.aliases], value: '', effective: [], character };
+      current.value = value;
+      if (effective && !current.effective.includes(effective)) current.effective.push(effective);
+      markRows.set(character.id, current);
+      continue;
+    }
     if (['clothing', 'outfit', 'currentoutfit'].includes(field)) {
       const current = outfitRows.get(character.id) || { name: character.name, aliases: [...character.aliases], value: '', effective: [], character };
       // TwinTail entries are chronological; the last clothing entry is the resulting current outfit.
@@ -144,6 +154,19 @@ export function buildTwinTailCharacterChangeReview(
     }
   }
 
+  for (const row of markRows.values()) {
+    const existingReview = reviews.find((item) => item.matchedExistingId === row.character.id);
+    if (existingReview) {
+      existingReview.visualTextDetails = row.value;
+      existingReview.changeValue = [existingReview.changeValue, row.value].filter(Boolean).join('；');
+      if (row.effective.length) existingReview.effective = [existingReview.effective, row.effective.join('、')].filter(Boolean).join('、');
+    } else {
+      reviews.push({ name: row.name, aliases: row.aliases, visualTextDetails: row.value, changeValue: row.value,
+        ...(row.effective.length ? { effective: row.effective.join('、') } : {}), matchStatus: 'matched',
+        matchedExistingId: row.character.id, matchCandidates: [{ id: row.character.id, name: row.character.name }] });
+    }
+  }
+
   const standardRows = rows.filter((entry) => {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false;
     const record = entry as Record<string, unknown>;
@@ -172,6 +195,7 @@ export function buildTwinTailCharacterChangeReview(
       name, aliases,
       ...optional('appearanceTags'),
       ...optional('currentOutfit', 1000),
+      ...optional('visualTextDetails', 2000),
       ...optional('gender', 40),
       ...optional('personality'),
       ...optional('history'),
@@ -280,6 +304,7 @@ export function applyTwinTailCharacterChanges(params: {
           name: item.name,
           aliases: [...item.aliases],
           appearanceTags: item.appearanceTags || '',
+          ...(item.visualTextDetails ? { visualTextDetails: item.visualTextDetails } : {}),
           bookId: params.bookId,
           ...(item.note ? { note: item.note } : {}),
         }
@@ -287,6 +312,7 @@ export function applyTwinTailCharacterChanges(params: {
           ...beforeCharacter!,
           aliases: [...new Set([...beforeCharacter!.aliases, ...item.aliases, ...(normalize(item.name) !== normalize(beforeCharacter!.name) ? [item.name] : [])])],
           ...(item.appearanceTags ? { appearanceTags: item.appearanceTags } : {}),
+          ...(item.visualTextDetails ? { visualTextDetails: item.visualTextDetails } : {}),
           ...(item.note ? { note: item.note } : {}),
         };
 
