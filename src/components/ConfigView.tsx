@@ -2528,16 +2528,16 @@ export function ConfigView(props: ConfigViewProps) {
                       </button>
                     </div>
                     <label className="block">
-                      <span className="text-xs text-[var(--text-muted)] block mb-1">多套服装档案（每行一套，格式：名称：完整服装描述）</span>
+                      <span className="text-xs text-[var(--text-muted)] block mb-1">服装档案（最多四套；每行一套，格式：名称：完整服装描述）</span>
                       <textarea rows={4} value={characterOutfitDrafts[char.id] ?? (char.outfits || []).map((outfit) => outfit.name + '：' + outfit.description).join('\\n')} onChange={(e) => setCharacterOutfitDrafts((previous) => ({ ...previous, [char.id]: e.target.value }))} placeholder={'日常服：白色衬衫、深蓝百褶裙……\\n战斗服：黑色贴身皮甲、银色护肩……'} className="w-full p-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs" />
                       <div className="mt-1 flex items-center justify-between gap-2">
-                        <p className="text-[10px] text-[var(--text-muted)]">同款只保留一条；污渍、破损、湿透和配件变化不另建档。约 8–12 套时优先合并相似款式。</p>
+                        <p className="text-[10px] text-[var(--text-muted)]">最多四套；同款只保留一条，污渍、破损、湿透和配件变化不另建档。</p>
                         <button type="button" onClick={() => {
                           const seen = new Set<string>();
                           const outfits = (characterOutfitDrafts[char.id] || '').split(/\\r?\\n/).map((line) => line.trim()).filter(Boolean).map((line) => {
                             const splitAt = line.search(/[：:]/); const name = (splitAt >= 0 ? line.slice(0, splitAt) : line).trim(); const description = (splitAt >= 0 ? line.slice(splitAt + 1) : line).trim(); const key = name.toLowerCase();
                             if (!name || !description || seen.has(key)) return null; seen.add(key); const old = (char.outfits || []).find((item) => item.name.toLowerCase() === key); return { id: old?.id || makeId('outfit'), name, description };
-                          }).filter((item): item is NonNullable<typeof item> => item !== null);
+                          }).filter((item): item is NonNullable<typeof item> => item !== null).slice(0, 4);
                           onSetCharacters(characters.map((item) => item.id === char.id ? { ...item, outfits } : item));
                           setCharacterOutfitDrafts((previous) => { const next = { ...previous }; delete next[char.id]; return next; }); notify('服装档案已保存');
                         }} disabled={characterOutfitDrafts[char.id] === undefined} className="h-8 px-3 rounded-lg bg-[var(--accent)] text-white text-xs font-medium disabled:opacity-40 shrink-0">保存服装档案</button>
