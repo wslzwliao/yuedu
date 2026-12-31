@@ -27,6 +27,13 @@ assert.equal(derived.status, 'ready', 'chapter illustration selection should cre
 assert.equal(derived.visualMoments[0].paragraphIndex, 1);
 assert.equal(derived.characters[0].name, '小夏');
 assert.match(derived.summary, /小夏站在窗边/);
+const fantasyDerived = buildChapterMemoryFromIllustrationSelections(
+  { ...chapter, paragraphs: ['夜色降临。', '小夏施展幻术，蓝色魔法阵在空中展开，召唤出一条银龙。'] },
+  [{ paragraphIndex: 1, rawSelection: '小夏施展幻术，蓝色魔法阵在空中展开，召唤出一条银龙。', characterIds: ['char-1'] }],
+  [character]
+);
+assert.ok(fantasyDerived.fantasyElements?.some((item) => item.includes('幻术')));
+assert.ok(fantasyDerived.fantasyElements?.some((item) => item.includes('银龙')));
 assert.ok(derived.sourceContentHash, 'derived memory should carry a source fingerprint');
 
 const empty = createEmptyChapterMemory(chapter);
