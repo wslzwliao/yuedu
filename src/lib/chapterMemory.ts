@@ -19,7 +19,7 @@ export function normalizeChapterMemory(input: unknown): ChapterMemory | null {
     if (!item || typeof item !== 'object') return [];
     const character = item as Record<string, unknown>;
     const name = cleanText(character.name, 120);
-    return name ? [{ name, aliases: stringList(character.aliases, 8, 80), appearanceTags: cleanText(character.appearanceTags, 1200), state: cleanText(character.state, 300), relationship: cleanText(character.relationship, 300) }] : [];
+    return name ? [{ name, aliases: stringList(character.aliases, 8, 80), appearanceTags: cleanText(character.appearanceTags, 1200), appearanceDescriptionZh: cleanText(character.appearanceDescriptionZh, 1200), state: cleanText(character.state, 300), relationship: cleanText(character.relationship, 300) }] : [];
   }) : [];
   const scenes = Array.isArray(row.scenes) ? row.scenes.slice(0, MAX_ITEMS).flatMap((item) => {
     if (!item || typeof item !== 'object') return [];
@@ -105,10 +105,17 @@ export function buildChapterMemoryFromIllustrationSelections(
     .map((item) => cleanText(item, 300)).filter(Boolean);
   const fantasyElements = [...new Set([...(previous?.fantasyElements || []), ...extractedFantasy])].slice(-16);
   const cardsById = new Map(characters.map((item) => [item.id, item]));
-  const selectedCharacterIds = [...new Set(selected.flatMap((item) => item.characterIds))];
+  const explicitCharacterIds = selected.flatMap((item) => item.characterIds);
+  const inferredCharacterIds = selected.flatMap((selection) => characters
+    .filter((card) => [card.name, ...card.aliases].some((label) => {
+      const normalized = cleanText(label, 80);
+      return normalized.length >= 2 && selection.rawSelection.includes(normalized);
+    }))
+    .map((card) => card.id));
+  const selectedCharacterIds = [...new Set([...explicitCharacterIds, ...inferredCharacterIds])];
   const selectedCharacters = selectedCharacterIds.flatMap((id) => {
     const card = cardsById.get(id);
-    return card ? [{ name: card.name, aliases: [...card.aliases], appearanceTags: card.appearanceTags }] : [];
+    return card ? [{ name: card.name, aliases: [...card.aliases], appearanceTags: card.appearanceTags, appearanceDescriptionZh: card.appearanceDescriptionZh || '' }] : [];
   });
   const visualMoments = [
     ...(previous?.visualMoments || []).filter((item) => !moments.some((next) => next.paragraphIndex === item.paragraphIndex)),
@@ -126,6 +133,7 @@ export function buildChapterMemoryFromIllustrationSelections(
       ...item,
       // Character-card appearance is the stable source of truth; chapter memory stores a snapshot for this chapter.
       appearanceTags: item.appearanceTags || existing?.appearanceTags || '',
+      appearanceDescriptionZh: item.appearanceDescriptionZh || existing?.appearanceDescriptionZh || '',
       state: existing?.state,
       relationship: existing?.relationship,
     });
