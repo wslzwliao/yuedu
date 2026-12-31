@@ -255,3 +255,19 @@ assert.equal(parseTwinTailCharacterAppearanceUpdates(JSON.stringify({
   images: [{ characters: [{ name: '艾希莉', tag: 'nude, standing, wet hair, smiling' }] }],
   changes: [{ characters: [{ name: '艾希莉', appearance: 'review only' }] }],
 }), [twinTailCharacter]).length, 0, 'temporary image states and native changes must not enter persistent appearance tags');
+
+const twinTailNativeChanges = parseTwinTailCharacterAppearanceUpdates(JSON.stringify({
+  images: [{ characters: [{ name: '艾希莉', tag: 'platinum blonde hair, long hair, emerald eyes, glowing tattoo, ahegao, clothes lift' }] }],
+  changes: [
+    { name: '艾希莉', field: 'clothing', value: 'thick combat maid apron with armored chest, lower hem partially lifted to reveal the lower abdomen' },
+    { name: '艾希莉', field: 'tattoo', value: '下腹部永久存在黑色淫纹，呈复杂花纹。' },
+    { name: '艾希莉', field: 'appearance_description', value: '白金色长发束在脑后，翡翠色眼睛，白皙肌肤。' },
+  ],
+}), [twinTailCharacter]);
+assert.equal(twinTailNativeChanges.length, 1, 'explicit TwinTail native changes should create one card draft');
+assert.match(twinTailNativeChanges[0].visualTextDetails || '', /淫纹/);
+assert.match(twinTailNativeChanges[0].appearanceDescriptionZh || '', /翡翠色眼睛/);
+assert.equal(twinTailNativeChanges[0].outfits?.length, 1);
+assert.match(twinTailNativeChanges[0].outfits?.[0].description || '', /armored chest/);
+assert.doesNotMatch(twinTailNativeChanges[0].outfits?.[0].description || '', /partially lifted/);
+
