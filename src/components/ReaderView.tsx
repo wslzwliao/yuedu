@@ -1379,16 +1379,6 @@ export function ReaderView({
       return null;
     };
 
-    const buildOpeningWindow = (targetCh: Chapter): number[] => {
-      const out: number[] = [];
-      let total = 0;
-      for (let i = 0; i < targetCh.paragraphs.length && out.length < 14 && total < (readerSettings.autoGenPageMaxSearchChars ?? 2200); i += 1) {
-        out.push(i);
-        total += targetCh.paragraphs[i].length;
-      }
-      return out;
-    };
-
     let targetChapter: Chapter | null = null;
     let targetWindow: number[] = [];
     let targetAnchor = 0;
