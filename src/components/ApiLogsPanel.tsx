@@ -28,7 +28,7 @@ const ACTION_LABELS: Record<ApiLogEntry['action'], string> = {
   test: '连接测试',
   lifecycle: '插件生命周期',
   prepare: '插件请求改写',
-  diagnostic: '插件诊断',
+  diagnostic: '功能诊断',
 };
 
 const CATEGORY_LABELS: Record<ApiLogCategory, string> = {
