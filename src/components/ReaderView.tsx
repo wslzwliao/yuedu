@@ -34,6 +34,7 @@ import { compressBackgroundImageFile } from '../lib/imageCompress';
 import { deleteChapterMemory, getChapterMemoriesByBook, hasChapterGeneratedImage, saveChapterMemory } from '../lib/db';
 import { buildChapterMemoryFromIllustrationSelections } from '../lib/chapterMemory';
 import { recordClientDiagnostic } from '../lib/clientDiagnostics';
+import { matchCharactersInText } from '../lib/promptBuilder';
 import { applyConversion, CONVERSION_LABELS } from '../lib/textEngine';
 import type {
   Book,
@@ -4231,8 +4232,9 @@ export function ReaderView({
                   onClick={() => {
                     const pref = (readerSettings.manualGenPreference || '').trim();
                     const pickedText = effectiveText;
+                    const matchedCharacterIds = matchCharactersInText(pickedText, characters, book.id).map((character) => character.id);
                     closeSelectionModal();
-                    void persistChapterIllustrationMemory(chapter, [{ paragraphIndex: anchorParaIdx, rawSelection: pickedText, characterIds: [] }], 'manual-selection');
+                    void persistChapterIllustrationMemory(chapter, [{ paragraphIndex: anchorParaIdx, rawSelection: pickedText, characterIds: matchedCharacterIds }], 'manual-selection');
                     onEnqueueFromSelection(chapter, anchorParaIdx, pickedText, pref || undefined);
                     showAutoToast(usingFreeSel ? '已按划选文字转入后台生成' : '已转入后台自动生成');
                   }}
