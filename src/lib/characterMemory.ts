@@ -9,7 +9,7 @@ export interface CharacterMemoryRevision {
 }
 export interface CharacterMemoryRecord {
   id: string; bookId: string; characterId: string; name: string; aliases: string[];
-  gender?: string; appearance: string; personality: string; history: string; status: string; currentOutfit: string;
+  gender?: string; appearance: string; personality: string; history: string; status: string; currentOutfit?: string;
   locked: boolean; firstSeenChapter?: number; lastSeenChapter?: number; lastSeenAt: number;
   revisions: CharacterMemoryRevision[];
 }
