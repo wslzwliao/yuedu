@@ -365,10 +365,11 @@ class ImageQueueManager {
     let twinTailStoryboardEnabled = false;
 
     try {
-      // Respect configured context window (capped so surrounding paragraphs do not drown out rawSelection)
+      // Manual selection uses roughly 300 characters of nearby text on each side.
+      // Keep the configured paragraph window, but clip the outermost paragraph when needed.
       const beforeLimit = Math.min(Math.max(0, openaiConfig?.contextBefore ?? 2), 4);
       const afterLimit = Math.min(Math.max(0, openaiConfig?.contextAfter ?? 1), 3);
-      const MAX_SIDE_CHARS = 700;
+      const MAX_SIDE_CHARS = 300;
       const stripTags = openaiConfig?.customStripTags ?? DEFAULT_STRIP_TAGS;
       const beforeLines: string[] = [];
       let usedBefore = 0;
@@ -378,8 +379,9 @@ class ImageQueueManager {
           stripTags
         ).trim();
         if (!t || rawSelection.includes(t)) continue;
-        beforeLines.unshift(t);
-        usedBefore += t.length;
+        const remaining = MAX_SIDE_CHARS - usedBefore;
+        beforeLines.unshift(t.length > remaining ? t.slice(-remaining) : t);
+        usedBefore += Math.min(t.length, remaining);
       }
       const afterLines: string[] = [];
       let usedAfter = 0;
@@ -389,8 +391,9 @@ class ImageQueueManager {
           stripTags
         ).trim();
         if (!t || rawSelection.includes(t)) continue;
-        afterLines.push(t);
-        usedAfter += t.length;
+        const remaining = MAX_SIDE_CHARS - usedAfter;
+        afterLines.push(t.length > remaining ? t.slice(0, remaining) : t);
+        usedAfter += Math.min(t.length, remaining);
       }
       const hasNeighborScope = beforeLimit > 0 || afterLimit > 0;
       const contextSnippet =
