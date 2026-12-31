@@ -691,7 +691,9 @@ export function ImageLightbox({
                               {!characterLocksReady && <p className="text-[11px] text-[var(--text-muted)]">{characterLocksLoadFailed ? '读取角色记忆锁定状态失败，请关闭并重新打开图片详情后重试。' : '正在读取角色记忆锁定状态，读取完成前不能应用变更。'}</p>}
                               {locked && <p className="text-[11px] text-amber-600">连续性记忆已锁定，请先到「配置 → 角色卡 → 当前小说 → 连续性记忆」解锁。</p>}
                               {item.aliases.length > 0 && <p className="text-[11px] text-[var(--text-secondary)]">别名：{item.aliases.join('、')}</p>}
-                              {item.appearanceTags && <p className="text-[11px] break-words">外貌：{item.appearanceTags}</p>}
+                              {item.changeValue && <p className="text-[11px] break-words">本次特征变化：{item.changeValue}</p>}
+                              {item.effective && <p className="text-[11px]">适用分镜：{item.effective}</p>}
+                              {item.appearanceTags && <p className="text-[11px] break-words">审核后完整外貌：{item.appearanceTags}</p>}
                               {item.gender && <p className="text-[11px]">性别：{item.gender}</p>}
                               {item.personality && <p className="text-[11px] break-words">性格：{item.personality}</p>}
                               {item.history && <p className="text-[11px] break-words">经历：{item.history}</p>}
