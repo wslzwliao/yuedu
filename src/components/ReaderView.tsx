@@ -795,9 +795,9 @@ export function ReaderView({
     const parseLines = (value: string) => value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
     const existingCharacters = new Map(memory.characters.map((item) => [item.name, item]));
     const characters = parseLines(editingMemoryCharacters).flatMap((line) => {
-      const [name = '', state = '', relationship = '', appearanceTags = ''] = line.split('｜').map((part) => part.trim());
+      const [name = '', state = '', relationship = ''] = line.split('｜').map((part) => part.trim());
       if (!name) return [];
-      return [{ name, aliases: existingCharacters.get(name)?.aliases || [], state, relationship, appearanceTags, appearanceDescriptionZh: existingCharacters.get(name)?.appearanceDescriptionZh || '' }];
+      return [{ name, aliases: existingCharacters.get(name)?.aliases || [], state, relationship }];
     }).slice(0, 40);
     const scenes = parseLines(editingMemoryScenes).flatMap((line) => {
       const [location = '', description = '', mood = ''] = line.split('｜').map((part) => part.trim());
@@ -3660,7 +3660,7 @@ export function ReaderView({
                               <div className="space-y-2">
                                 <label className="block text-[11px] text-[var(--text-muted)]">章节摘要</label>
                                 <textarea value={editingMemorySummary} onChange={(event) => setEditingMemorySummary(event.target.value)} rows={3} className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-panel)] p-2 text-xs" />
-                                <label className="block text-[11px] text-[var(--text-muted)]">人物（每行：姓名｜状态｜关系｜固定外貌标签）</label>
+                                <label className="block text-[11px] text-[var(--text-muted)]">人物（每行：姓名｜本章状态｜本章关系）</label>
                                 <textarea value={editingMemoryCharacters} onChange={(event) => setEditingMemoryCharacters(event.target.value)} rows={4} placeholder="艾希莉｜女仆｜与尤利相识｜platinum blonde hair, long hair, green eyes" className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-panel)] p-2 text-xs" />
                                 <label className="block text-[11px] text-[var(--text-muted)]">场景（每行：地点｜描述｜氛围）</label>
                                 <textarea value={editingMemoryScenes} onChange={(event) => setEditingMemoryScenes(event.target.value)} rows={3} placeholder="教室｜靠窗座位与课桌｜安静" className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-panel)] p-2 text-xs" />
@@ -3695,7 +3695,7 @@ export function ReaderView({
                                 <button type="button" onClick={() => {
                                   setEditingMemoryId(memory.chapterId);
                                   setEditingMemorySummary(memory.summary);
-                                  setEditingMemoryCharacters(memory.characters.map((item) => [item.name, item.state || '', item.relationship || '', item.appearanceTags || ''].join('｜')).join('\n'));
+                                  setEditingMemoryCharacters(memory.characters.map((item) => [item.name, item.state || '', item.relationship || ''].join('｜')).join('\n'));
                                   setEditingMemoryScenes(memory.scenes.map((item) => [item.location, item.description || '', item.mood || ''].join('｜')).join('\n'));
                                   setEditingMemoryVisualMoments(memory.visualMoments.map((item) => [item.paragraphIndex, item.summary, item.reason || '', item.sceneKey || ''].join('｜')).join('\n'));
                                 }} className="text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border-hairline)]">编辑记忆</button>
