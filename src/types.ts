@@ -90,6 +90,8 @@ export interface ChapterMemory {
   characters: Array<{ name: string; aliases?: string[]; state?: string; relationship?: string }>;
   scenes: Array<{ location: string; description?: string; mood?: string }>;
   visualMoments: Array<{ paragraphIndex: number; summary: string; reason?: string; sceneKey?: string }>;
+  /** Chapter-specific magic, illusion, supernatural and fantastical visual phenomena. */
+  fantasyElements?: string[];
   illustrationHistory: Array<{ illustrationId: string; paragraphIndex: number; summary: string; sceneKey?: string; createdAt: number }>;
   sourceContentHash?: string;
   generatedAt?: number;
