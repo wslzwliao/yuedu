@@ -218,7 +218,7 @@ const built = buildDirectRawPrompt({
   matchedChars: [characters[0], characters[1]],
   scheme,
   promptMode: 'natural',
-  femaleFocus: true,
+  audience: 'male',
   lexicon: lex,
 });
 assert.ok(built.positivePrompt.includes('best quality'), 'prefix missing');
@@ -226,8 +226,21 @@ assert.ok(built.positivePrompt.includes('very aesthetic'), 'suffix missing');
 assert.ok(built.positivePrompt.includes('detailed character illustration'), 'Danbooru tag lead missing in Tag+NL mode');
 assert.ok(!built.positivePrompt.includes('轻小说插画风格'), 'old pure natural prose lead should be gone');
 assert.ok(built.positivePrompt.includes('long silver hair'), 'female char tags missing');
-assert.ok(!built.positivePrompt.includes('short black hair'), 'male-only card should be excluded in femaleFocus');
+assert.ok(built.positivePrompt.includes('short black hair'), 'male character must remain in mixed scene even when preferring women');
 assert.ok(built.positivePrompt.length <= MAX_DIRECT_PROMPT_CHARS, `prompt too long: ${built.positivePrompt.length}`);
+
+const maleOnlyPrompt = buildDirectRawPrompt({
+  rawText: '他穿着深色长裤和长靴，站在窗边望向远处。',
+  matchedChars: [characters[1]],
+  scheme: { ...scheme, suffixPrompt: 'curvy, cleavage, breasts, bare thighs, thighhighs, lingerie, lace lingerie, garter straps, cinematic lighting' },
+  promptMode: 'tags',
+  audience: 'neutral',
+  lexicon: lex,
+});
+assert.ok(maleOnlyPrompt.positivePrompt.includes('1boy'), 'male-only scene should use male subject count');
+assert.ok(!maleOnlyPrompt.positivePrompt.includes('bare thighs'), 'female-coded bare-thigh suffix must not affect male-only scene');
+assert.ok(!maleOnlyPrompt.positivePrompt.includes('thighhighs'), 'female-coded stockings suffix must not affect male-only scene');
+assert.ok(maleOnlyPrompt.negativePrompt.includes('thighhighs'), 'female-coded clothing must be blocked for male-only scene');
 assert.equal(built.truncated, true);
 
 // 9. Every prohibited group is sexual/safety-related, pure Simplified Chinese, zero duplicates, non-sexual groups removed
@@ -287,7 +300,7 @@ const builtNoDialogue = buildDirectRawPrompt({
   matchedChars: [characters[0]],
   scheme,
   promptMode: 'tags',
-  femaleFocus: true,
+  audience: 'male',
   lexicon: lex,
 });
 assert.ok(!builtNoDialogue.positivePrompt.includes('明天见'));
@@ -367,7 +380,7 @@ const fallbackNeg = buildDirectRawPrompt({
   matchedChars: [characters[0]],
   scheme: { ...scheme, negativePrompt: '' },
   promptMode: 'tags',
-  femaleFocus: true,
+  audience: 'male',
   lexicon: lex,
 });
 assert.ok(fallbackNeg.negativePrompt.includes('watermark') && fallbackNeg.negativePrompt.includes('speech bubble'));
@@ -458,7 +471,7 @@ const strippedPrompt = buildDirectRawPrompt({
   matchedChars: [],
   scheme,
   promptMode: 'tags',
-  femaleFocus: true,
+  audience: 'male',
   lexicon: lex,
 });
 assert.ok(!strippedPrompt.bodyPrompt.includes('狐狸'), `simile vehicle leaked: ${strippedPrompt.bodyPrompt}`);
@@ -476,7 +489,7 @@ const onlyNegPrompt = buildDirectRawPrompt({
   matchedChars: [],
   scheme,
   promptMode: 'natural',
-  femaleFocus: true,
+  audience: 'male',
   lexicon: lex,
 });
 assert.ok(!onlyNegPrompt.bodyPrompt.includes('裙子'));
