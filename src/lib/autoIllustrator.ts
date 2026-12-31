@@ -409,7 +409,7 @@ export function generateAutoChapterPayloadsWithMemory(params: {
     });
   };
   if (mode === 'ai') {
-    const chosen = moments.length <= targetCount ? moments : Array.from({ length: targetCount }, (_, i) => moments[Math.round(i * (moments.length - 1) / Math.max(1, targetCount - 1))]);
+    const chosen = moments.slice(0, targetCount);
     return chosen.map(buildMemoryPayload).sort((a, b) => a.paragraphIndex - b.paragraphIndex);
   }
   // Hybrid: the lexicon supplies eligible candidates; chapter memory ranks those candidates.
