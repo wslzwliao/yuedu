@@ -211,6 +211,8 @@ export interface OpenAiConfig {
   jsonMode?: boolean;
   /** Use submit_story_output only for detected TwinTail BaiBai-Image requests. */
   twinTailToolTransportEnabled?: boolean;
+  /** Minimum output-token budget for detected BaiBai-Image Tag requests on Gemini 4 profiles; defaults to the original 2400-token request budget. */
+  twinTailBaiBaiImageMaxTokens?: number;
 }
 
 export interface PromptBlock {
