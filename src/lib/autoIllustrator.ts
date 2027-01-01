@@ -391,7 +391,9 @@ function attachOutfitTimeline<T extends AutoEnqueuePayload>(payload: T | null, m
   const timelineContext = renderOutfitTimelineAt(memory, payload.paragraphIndex, matched, previousMemories, { bookId: payload.bookId, chapterIndex: payload.chapterIndex, chapterTitle: payload.chapterTitle });
   if (!timelineContext) return payload;
   return { ...payload, contextSnippet: [payload.contextSnippet, timelineContext].filter(Boolean).join('\n\n').slice(0, 3800) };
-}\n\nexport function generateAutoChapterPayloadsWithMemory(params: {
+}
+
+export function generateAutoChapterPayloadsWithMemory(params: {
   mode: 'visual' | 'ai' | 'hybrid';
   memory?: ChapterMemory;
   previousMemories?: ChapterMemory[];
