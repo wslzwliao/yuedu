@@ -1371,6 +1371,18 @@ export function ReaderView({
           if (Number.isFinite(parsed)) set.add(parsed);
         }
       });
+      // Expand occupied paragraphs by the configured spacing so both visual
+      // and AI/hybrid selectors avoid too-close candidates before selection.
+      const minGap = Math.max(0, Math.round(readerSettings.autoGenMinImageGap ?? 0));
+      if (minGap > 1) {
+        const occupied = Array.from(set);
+        for (const index of occupied) {
+          for (let offset = 1; offset < minGap; offset += 1) {
+            set.add(index - offset);
+            set.add(index + offset);
+          }
+        }
+      }
       return set;
     };
 
