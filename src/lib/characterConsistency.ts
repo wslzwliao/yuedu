@@ -7,10 +7,10 @@ export interface CharacterConsistencyReference {
 }
 
 const AGE_PATTERNS = [
-  /(?:\\d{1,2}\\s*(?:岁|周岁)|\\b\\d{1,2}[- ]year[- ]old\\b|\\b(?:child|kid| 어린이|teenager|teenage|adolescent|adult|young adult|middle-aged|elderly)\\b|幼儿|儿童|小孩|孩子|少年|少女|青少年|未成年|成年|中年|老年)/i,
+  /(?:\d{1,2}\s*(?:岁|周岁)|\b\d{1,2}[- ]year[- ]old\b|\b(?:child|kid| 어린이|teenager|teenage|adolescent|adult|young adult|middle-aged|elderly)\b|幼儿|儿童|小孩|孩子|少年|少女|青少年|未成年|成年|中年|老年)/i,
 ];
 const BODY_PATTERNS = [
-  /\\b(?:petite|slender|slim|thin|lean|skinny|curvy|voluptuous|buxom|muscular|athletic|stocky|broad-shouldered|large build|small frame|tall|short stature)\\b|娇小|纤细|瘦削|消瘦|丰满|丰腴|健壮|壮硕|肌肉发达|高挑|矮小|身材高大|身形瘦弱|宽肩|窄肩/i,
+  /\b(?:petite|slender|slim|thin|lean|skinny|curvy|voluptuous|buxom|muscular|athletic|stocky|broad-shouldered|large build|small frame|tall|short stature)\b|娇小|纤细|瘦削|消瘦|丰满|丰腴|健壮|壮硕|肌肉发达|高挑|矮小|身材高大|身形瘦弱|宽肩|窄肩/i,
 ];
 
 function escapeRegExp(value: string): string {
@@ -18,11 +18,11 @@ function escapeRegExp(value: string): string {
 }
 
 function sourceSentences(text: string, names: string[]): string[] {
-  const candidates = text.split(/(?<=[。！？!?；;\\n])/).map((item) => item.trim()).filter(Boolean);
+  const candidates = text.split(/(?<=[。！？!?；;\n])/).map((item) => item.trim()).filter(Boolean);
   const needles = names.filter(Boolean);
   return candidates.filter((sentence) => needles.some((name) => {
     const escaped = escapeRegExp(name);
-    return new RegExp(escaped, /[\\u4e00-\\u9fff]/.test(name) ? 'i' : 'i').test(sentence);
+    return new RegExp(escaped, /[\u4e00-\u9fff]/.test(name) ? 'i' : 'i').test(sentence);
   })).slice(0, 8);
 }
 
@@ -57,7 +57,7 @@ export function buildCharacterConsistencyReference(
       '角色卡/连续性外貌资料：' + (profile || '暂无明确资料'),
       '可识别的年龄证据：' + (ageEvidence.join(' | ') || '没有明确年龄/年龄阶段证据，保持未知，不得自行补成年或幼龄设定。'),
       '可识别的体型证据：' + (bodyEvidence.join(' | ') || '没有明确体型证据，不得自行编造或改变既定体型。'),
-    ].join('\\n'));
+    ].join('\n'));
   }
   return {
     text: [
@@ -65,8 +65,8 @@ export function buildCharacterConsistencyReference(
       '以下资料是生成前建立的逐角色基准。正文明确设定优先，其次是角色卡与本书连续性记忆；不同角色的资料不得互相套用。',
       '年龄或体型没有明确证据时必须标记为未知，不得推测成年、未成年、成熟外观或具体身材。',
       '不得为了通过内容审核而改变角色年龄，也不得把未成年角色改写成成年人；本校验不用于规避任何服务商安全规则。',
-      rows.join('\\n\\n'),
-    ].join('\\n\\n'),
+      rows.join('\n\n'),
+    ].join('\n\n'),
     hasExplicitAgeOrBodyFacts,
   };
 }
@@ -179,11 +179,11 @@ export function buildCharacterConsistencyAuditMessages(
         '只修改必要的年龄/体型词句，保留动作、姿势、镜头、服装、画风、光影、场景、分镜顺序和所有无关标签。',
         '严格保留输入 JSON 的顶层结构、字段名称、分镜数量、分镜顺序、角色名称、changes、服装字段、负面提示词和所有元数据。不要添加说明或 Markdown 围栏。',
         '如果没有明确冲突，原样返回输入 JSON。输出必须是完整 JSON。',
-      ].join('\\n'),
+      ].join('\n'),
     },
     {
       role: 'user',
-      content: reference + '\\n\\n【待复核的原始模型输出 JSON】\\n' + originalOutput,
+      content: reference + '\n\n【待复核的原始模型输出 JSON】\n' + originalOutput,
     },
   ];
 }
