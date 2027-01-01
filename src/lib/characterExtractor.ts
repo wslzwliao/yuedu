@@ -1,4 +1,4 @@
-import type { CharacterCard, CharacterOutfit, PromptMode } from '../types';
+import type { CharacterCard, CharacterOutfit, CharacterVisualMark, PromptMode } from '../types';
 import { closeTruncatedJson } from './responseRecovery';
 import { isGenericCharacterAlias } from './promptBuilder';
 import type { CharacterMemoryRecord } from './characterMemory';
@@ -9,6 +9,7 @@ export interface ExtractedCharacterDraft {
   appearanceTags: string;
   appearanceDescriptionZh?: string;
   visualTextDetails?: string;
+  visualMark?: CharacterVisualMark;
   note: string;
   gender?: string;
   personality?: string;
@@ -27,7 +28,7 @@ export function buildCharacterExtractionMessages(params: {
   const existingSummary =
     existingCharacters.length > 0
       ? existingCharacters
-          .map((c) => `- ${c.name}（别名：${c.aliases.join('、') || '无'}）：英文提示词=${c.appearanceTags || '空'}；中文外貌介绍=${c.appearanceDescriptionZh || '空'}；固定视觉特征=${c.visualTextDetails || '空'}；服装档案=${(c.outfits || []).map((o) => `${o.name}：${o.description}`).join('；') || '空'}`)
+          .map((c) => `- ${c.name}（别名：${c.aliases.join('、') || '无'}）：英文提示词=${c.appearanceTags || '空'}；中文外貌介绍=${c.appearanceDescriptionZh || '空'}；固定视觉特征=${c.visualTextDetails || '空'}；结构化印记=${c.visualMark ? JSON.stringify(c.visualMark) : '空'}；服装档案=${(c.outfits || []).map((o) => `${o.name}：${o.description}`).join('；') || '空'}`)
           .join('\n')
       : '（当前暂无已录入角色）';
 
@@ -46,7 +47,7 @@ export function buildCharacterExtractionMessages(params: {
         '必须逐项检查已有角色卡是否完整：英文提示词、中文自然语言外貌介绍、固定视觉特征（纹身/淫纹/胎记/符文等）、服装档案分别检查，不能因为其中一个字段有内容就视为完整。旧角色卡字段为空时，只要本次正文或可靠的已有章节资料能确认，就补齐缺失字段。',
         '已有角色即使本次没有外貌变化，只要某个字段缺失且正文提供了依据，也要返回该角色的补全结果。只有姓名、性别标签或泛化词不构成有效外貌资料。',
         '中文外貌介绍 appearanceDescriptionZh 使用自然中文完整描述稳定外貌；appearanceTags 使用英文生图标签。两者应互相对应，但不得为了凑完整度编造正文未提供的细节。',
-        'visualTextDetails 保存角色长期存在的纹身、淫纹、胎记、符文、身体印记等，需写明位置、形状/图案、颜色及可确认的细节。只要正文明确说明角色已经具有该固定特征，即使不是本章新出现，也要补录。衣物遮挡或本章未提及不能视为消失；只有正文明确永久去除才可清空。',
+        'visualTextDetails 保存兼容旧版的完整固定印记描述；新增/更新时同时输出 visualMark 结构化对象，字段为 type、location、silhouette、internalStructure、extensions、colors、activationState、originalDescription，未知字段省略。visualMark 只描述一个可确认的印记；不同印记分别处理，不得把多个旧标签拼成同一图案。只要正文明确说明角色已有该固定特征，即使本章未提及也可补录；遮挡或未提及不代表消失。',
         '服装档案允许灵活补充和完善：已有服装同名时直接完善描述；发现另一套明确服装时可新增，最多四套。颜色、材质、款式、配件等明确细节可以更新原档案；不要因为轻微状态变化而拒绝更新。',
         '如果旧角色卡已有信息比本次输出更详细，不得用简短内容覆盖。已有资料与本次正文冲突时，仅修改正文明确发生变化的部分。',
         '请严格返回 JSON 数组（不要包含多余说明），每项格式：',
@@ -97,7 +98,9 @@ export function parseExtractedCharacters(
     const appearanceTags = typeof rec.appearanceTags === 'string' ? rec.appearanceTags.trim() : '';
     const appearanceDescriptionZh = typeof rec.appearanceDescriptionZh === 'string' ? rec.appearanceDescriptionZh.trim().slice(0, 2400) : '';
     const visualTextDetails = typeof rec.visualTextDetails === 'string' ? rec.visualTextDetails.trim().slice(0, 2000) : '';
-    if (!name || (!hasSpecificAppearance(appearanceTags) && !appearanceDescriptionZh && !visualTextDetails && !Array.isArray(rec.outfits))) continue;
+    const rawVisualMark = rec.visualMark && typeof rec.visualMark === 'object' && !Array.isArray(rec.visualMark) ? rec.visualMark as Record<string, unknown> : undefined;
+    const visualMark = rawVisualMark ? Object.fromEntries(['type','location','silhouette','internalStructure','extensions','colors','activationState','originalDescription'].flatMap((key) => typeof rawVisualMark[key] === 'string' && (rawVisualMark[key] as string).trim() ? [[key, (rawVisualMark[key] as string).trim().slice(0, 600)]] : [])) as CharacterVisualMark : undefined;
+    if (!name || (!hasSpecificAppearance(appearanceTags) && !appearanceDescriptionZh && !visualTextDetails && !visualMark && !Array.isArray(rec.outfits))) continue;
     const aliases = Array.isArray(rec.aliases)
       ? rec.aliases.map((a) => (typeof a === 'string' ? a.trim() : '')).filter(Boolean)
       : [];
@@ -133,6 +136,7 @@ export function parseExtractedCharacters(
       appearanceTags,
       ...(appearanceDescriptionZh ? { appearanceDescriptionZh } : {}),
       ...(visualTextDetails ? { visualTextDetails } : {}),
+      ...(visualMark ? { visualMark } : {}),
       note,
       ...(gender ? { gender } : {}),
       ...(personality ? { personality } : {}),
@@ -374,7 +378,8 @@ function buildCharacterTagUpdateInstruction(formatHint: string, summary: string)
     '新角色必须有明确身份及至少一项可辨识外貌依据；只有姓名或泛化性别标签时不新增。专属昵称/头衔可加入 aliases，普通称谓不得加入；关系说明写入 note。',
     '服装档案必须是可复用的具体款式描述，不能只写“铠甲”“制服”“女仆装”等类别词。依据正文/已有可靠资料，尽量记录整体版型、实际存在的衣物与护甲部件、覆盖范围、内外层顺序、领口/袖型/衣摆、开合与固定方式、主辅颜色、材质纹理、装饰配件及准确位置；例如铠甲只列出确实有依据的胸甲/肩甲/护臂/腰甲/护腿，披风记录已知长度、颜色、肩部或其他固定点及垂落方式，围裙记录本体、肩带/腰带和覆盖范围。不得为了补全而臆造部件、颜色、材质或配件；未知项省略，不用猜测填满。',
     '同名服装直接更新，并补充正文明确的新细节，但不能把模型猜测的细节写成事实；不得因小幅状态变化另建款式。明确出现结构明显不同的新服装时可新增档案，每角色最多四套；达到上限时仍可更新已有档案。临时穿脱、敞开/松开、掀起、污渍、破损、湿透等记录到当前状态，不新建服装档案。',
-    '固定视觉特征必须尽可能具体记录身体位置（含角色自身左右侧）、外轮廓、内部图案/构成元素、数量与排列关系、颜色、尺寸/延伸方向及可辨认文字。正文只说“纹章/符印/魔法印记”时，不得擅自推断为纹身或设计成特定器官形状；crest、sigil、tattoo 等概念必须按正文含义区分。没有依据的形状、颜色、位置和文字一律不编造，已有文字逐字保留。',
+    '固定印记按一个印记一个规范对象输出：visualMark.type（原始性质，如纹身/符印/契约印记/纹章）、location（准确身体位置及左右侧）、silhouette（整体轮廓）、internalStructure（内部元素、数量、排列、镂空/留白、线条层次）、extensions（向外/向内延伸、弯曲、末端形态）、colors（固定颜色与渐变）、activationState（仅记录明确的激活/发光状态）、originalDescription（原文）。未知字段省略，不得猜测。visualTextDetails 同时保留兼容旧字段的自然语言完整描述。',
+    '同一个印记只允许一个规范名称和一套结构描述；不得把 tattoo、pubic tattoo、womb tattoo、crest、sigil、covenant mark 等同义或互相矛盾的旧标签全部累积。只有原文明确确认是同一个印记时才归并；含义或是否同一印记不确定时保留原文并等待审核。不得把普通魔法印记擅自设计成子宫形、私密部位纹身或其他特定形状。',
     '输出前分别检查服装档案与固定印记：是否包含可确认的结构信息、是否混入临时状态、是否把未知内容当事实、是否与旧档案冲突。只补充有依据的缺失信息；若正文未提供更多细节，保留原描述，不要用冗长重复词制造“更详细”的假象。',
     'gender、personality、history、status 仅在正文明确提供依据时填写。',
     '格式示例："characters": [{"name":"角色全名","aliases":[],"appearanceTags":"完整英文外貌标签","appearanceDescriptionZh":"完整中文外貌介绍","visualTextDetails":"固定淫纹/纹身的位置和图案","outfits":[{"name":"女仆工作服","description":"完整服装细节"}],"note":"简短中文说明"}]',
@@ -397,7 +402,7 @@ export function buildCharacterSyncInstruction(
       ? ranked
           .map(
             (c) =>
-              `- ${c.name}${c.aliases.length > 0 ? `（别名：${c.aliases.join('/')}）` : ''}：英文提示词=${c.appearanceTags || '空'}；中文外貌介绍=${c.appearanceDescriptionZh || '空'}；固定视觉特征=${c.visualTextDetails || '空'}；服装档案=${(c.outfits || []).map((o) => `${o.name}：${o.description}`).join('；') || '空'}`
+              `- ${c.name}${c.aliases.length > 0 ? `（别名：${c.aliases.join('/')}）` : ''}：英文提示词=${c.appearanceTags || '空'}；中文外貌介绍=${c.appearanceDescriptionZh || '空'}；固定视觉特征=${c.visualTextDetails || '空'}；结构化印记=${c.visualMark ? JSON.stringify(c.visualMark) : '空'}；服装档案=${(c.outfits || []).map((o) => `${o.name}：${o.description}`).join('；') || '空'}`
           )
           .join('\n')
       : '（当前暂无已录入角色）';
@@ -694,6 +699,9 @@ export function mergeCharacterDrafts(
       const descriptionZh = incomingDescriptionZh && (!oldDescriptionZh || incomingDescriptionZh.length >= Math.max(12, oldDescriptionZh.length * 0.7)) ? incomingDescriptionZh : oldDescriptionZh;
       const descriptionChanged = descriptionZh !== (match.appearanceDescriptionZh || '');
       const oldVisualText = match.visualTextDetails || '';
+      const incomingVisualMark = draft.visualMark;
+      const visualMark = incomingVisualMark ? { ...(match.visualMark || {}), ...Object.fromEntries(Object.entries(incomingVisualMark).filter(([, value]) => typeof value === 'string' && value.trim())) } : match.visualMark;
+      const visualMarkChanged = JSON.stringify(visualMark || {}) !== JSON.stringify(match.visualMark || {});
       const incomingVisualText = draft.visualTextDetails?.trim() || '';
       const visualTextDetails = incomingVisualText && incomingVisualText.length >= Math.max(12, oldVisualText.length * 0.7) ? incomingVisualText : mergePersistentDetails(oldVisualText, incomingVisualText);
       const visualTextChanged = visualTextDetails !== (match.visualTextDetails || '');
@@ -719,7 +727,7 @@ export function mergeCharacterDrafts(
       const outfitsChanged = JSON.stringify(mergedOutfits) !== JSON.stringify(existingOutfits);
 
       matchedIds.push(match.id);
-      if (tagsChanged || descriptionChanged || visualTextChanged || aliasesChanged || noteChanged || outfitsChanged) {
+      if (tagsChanged || descriptionChanged || visualTextChanged || visualMarkChanged || aliasesChanged || noteChanged || outfitsChanged) {
         next = next.map((c) =>
           c.id === match.id
             ? {
@@ -728,6 +736,7 @@ export function mergeCharacterDrafts(
                 appearanceTags: mergedTags,
                 ...(descriptionChanged ? { appearanceDescriptionZh: descriptionZh } : {}),
                 ...(visualTextChanged ? { visualTextDetails } : {}),
+                ...(visualMarkChanged ? { visualMark } : {}),
                 note: draft.note || c.note,
                 ...(outfitsChanged ? { outfits: mergedOutfits } : {}),
               }
@@ -746,6 +755,7 @@ export function mergeCharacterDrafts(
         outfits: (draft.outfits || []).slice(0, 4),
         ...(draft.appearanceDescriptionZh ? { appearanceDescriptionZh: draft.appearanceDescriptionZh } : {}),
         ...(draft.visualTextDetails ? { visualTextDetails: draft.visualTextDetails } : {}),
+        ...(draft.visualMark ? { visualMark: draft.visualMark } : {}),
         bookId,
       });
       matchedIds.push(newId);
