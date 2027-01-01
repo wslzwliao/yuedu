@@ -607,3 +607,14 @@
 - 同时记录处理前后的思考配置摘要（`reasoning_effort`、`reasoning`、`thinking`，以及 Gemini `thinkingConfig`），并标记输出上限是否发生变化。日志不记录正文、完整提示词、API 密钥或完整请求体。
 - 该诊断只观测、不修改 TwinTail 原版策略。现有回归夹具已验证手动 4H 档位下，TwinTail 将 OpenAI 兼容请求的 `max_tokens` 从 4096 调整为 65536，并移除不兼容的温度/推理字段；新断言检查日志准确记录调整前后数值。
 - 日志中的“处理后”指 yuedu 适配器完成协议归一化、准备交给网络层的请求体，不代表上游服务商最终接受的预算；需结合服务商返回的 `finishReason` 与 usage 判断是否截断。真实 4H 请求仍需用新日志验证是否命中相同策略。
+
+
+## 4H 柏宝绘任务输出上限策略审计（2027-01-02）
+
+- TwinTail v5.6.31 原版源码位于 `vendor/twintail/source/part-01.txt` 至 `part-08.txt`；请求参数策略在 part-03 的 `transformOutgoingRequestBody()`，模型思考计划在 `resolveThinkingPlan()` / `resolvePolicyForRequest()`。
+- 对 OpenAI 兼容 `messages` 请求，原版先按模型档位计算 `minMaxTokens = matchedProf ? 65536 : 32768`，但只对 `tier === 'story'` 的 Gemini 请求强制提升到该下限。非正文插件 tier（例如 `baibai_image_tag`）若已有正数 `max_tokens`，原版只检查无效/非正数并限制超过 65536 的值，不会把 2400 自动提高到 65536。因此本次日志 `baibai_image_tag + 4h + max_tokens=2400` 保持 2400 是原版策略的预期结果，不是 yuedu 序列化覆盖。
+- 原版将柏宝绘 Tag 识别为插件 tier 的条件包括 system/developer 消息含 `[COMPANION ILLUSTRATION METADATA MODE`；本次真实日志已显示 `tier=baibai_image_tag`，因此准确命中该分支。
+- 思考配置方面，`nativeThinkingModeApplied=preset` 表示 TwinTail 的思考计划采用“跟随预设/透传”模式（`keepExisting=true`），不主动注入或清理请求体思考字段。诊断中的 `thinking=(none)` 仅表示请求体没有显式的 `reasoning_effort` / `reasoning` / `thinking` / Gemini `thinkingConfig` 字段；不能据此判断模型内部没有思考，也不能把它当作输出上限未提升的原因。
+- 现有 `scripts/test-twintail-client-request.ts` 使用模拟的 `prepareRequest`，并对所有 Hydrogen fixture 无条件设置 `max_tokens=65536`、删除 temperature/reasoning_effort；它没有执行 TwinTail 原版 tier 分支，不能证明真实 `baibai_image_tag` 插件请求会提升到 65536。后续调整测试时必须区分普通 story 与柏宝绘插件 tier，并分别模拟 preset/forbid 思考设置。
+- 当前尚未改变原版输出预算策略。若希望 4H 柏宝绘任务也获得更高输出预算，应在 yuedu 侧新增明确、可控的“柏宝绘任务输出上限”策略/设置，或仅对该任务在请求进入 TwinTail 前提供更高的 maxTokens；不要修改 TwinTail 原版 tier 策略，也不要把所有插件请求一律提升到 65536。需另行决定合理上限并验证服务商实际支持值。
+- 本次审计未将 HTTP 504 归因于 2400 Token 截断：504 表示 60 秒内未收到成功响应；需要服务商返回的 finish reason/usage 才能确认是否发生输出截断。
