@@ -2,10 +2,11 @@ import type { ImageEndpoint, ImageScheme } from '../types';
 
 /**
  * Resolve the endpoint assigned to a style scheme.
- * A configured scheme endpoint is a strict binding: if it is missing, disabled,
- * or has no URL, return undefined instead of silently borrowing another endpoint.
- * Schemes without a binding follow the caller's preferred endpoint, then the
- * first enabled endpoint.
+ * Keep a usable explicit binding as the first choice. If that endpoint was
+ * removed, disabled, or lost its URL, recover gracefully by trying the caller's
+ * preferred endpoint and then the first usable endpoint. This does not mutate
+ * the scheme's saved endpointId, so restoring the original endpoint restores
+ * the original preference automatically.
  */
 export function resolveSchemeEndpoint(
   scheme: Pick<ImageScheme, 'endpointId'> | undefined,
@@ -15,9 +16,10 @@ export function resolveSchemeEndpoint(
   const isUsable = (endpoint: ImageEndpoint | undefined): endpoint is ImageEndpoint =>
     Boolean(endpoint && endpoint.enabled && endpoint.url.trim());
 
-  if (scheme?.endpointId?.trim()) {
-    return endpoints.find((endpoint) => endpoint.id === scheme.endpointId && isUsable(endpoint));
-  }
+  const bound = scheme?.endpointId?.trim()
+    ? endpoints.find((endpoint) => endpoint.id === scheme.endpointId && isUsable(endpoint))
+    : undefined;
+  if (bound) return bound;
 
   const preferred = endpoints.find(
     (endpoint) => endpoint.id === preferredEndpointId && isUsable(endpoint)
