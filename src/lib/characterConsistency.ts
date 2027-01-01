@@ -7,7 +7,7 @@ export interface CharacterConsistencyReference {
 }
 
 const AGE_PATTERNS = [
-  /(?:\d{1,2}\s*(?:岁|周岁)|\b\d{1,2}[- ]year[- ]old\b|\b(?:child|kid| 어린이|teenager|teenage|adolescent|adult|young adult|middle-aged|elderly)\b|幼儿|儿童|小孩|孩子|少年|少女|青少年|未成年|成年|中年|老年)/i,
+  /(?:\d{1,2}\s*(?:岁|周岁)|\b\d{1,2}[- ]year[- ]old\b|\b(?:child|children|kid|teenager|teenage|adolescent|adult|young adult|middle-aged|elderly)\b|幼儿|儿童|小孩|孩子|少年|少女|青少年|未成年|成年|中年|老年)/i,
 ];
 const BODY_PATTERNS = [
   /\b(?:petite|slender|slim|thin|lean|skinny|curvy|voluptuous|buxom|muscular|athletic|stocky|broad-shouldered|large build|small frame|tall|short stature)\b|娇小|纤细|瘦削|消瘦|丰满|丰腴|健壮|壮硕|肌肉发达|高挑|矮小|身材高大|身形瘦弱|宽肩|窄肩/i,
@@ -22,7 +22,7 @@ function sourceSentences(text: string, names: string[]): string[] {
   const needles = names.filter(Boolean);
   return candidates.filter((sentence) => needles.some((name) => {
     const escaped = escapeRegExp(name);
-    return new RegExp(escaped, /[\u4e00-\u9fff]/.test(name) ? 'i' : 'i').test(sentence);
+    return new RegExp(escaped, 'i').test(sentence);
   })).slice(0, 8);
 }
 
