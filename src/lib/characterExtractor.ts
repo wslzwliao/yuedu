@@ -51,7 +51,7 @@ export function buildCharacterExtractionMessages(params: {
         '服装档案允许灵活补充和完善：已有服装同名时直接完善描述；发现另一套明确服装时可新增，最多四套。颜色、材质、款式、配件等明确细节可以更新原档案；不要因为轻微状态变化而拒绝更新。',
         '如果旧角色卡已有信息比本次输出更详细，不得用简短内容覆盖。已有资料与本次正文冲突时，仅修改正文明确发生变化的部分。',
         '请严格返回 JSON 数组（不要包含多余说明），每项格式：',
-        '[{"name":"角色全名","aliases":["常见简称"],"appearanceTags":"完整英文生图标签","appearanceDescriptionZh":"完整中文固定外貌介绍","visualTextDetails":"固定纹身/淫纹/胎记/符文等，含位置和图案","outfits":[{"name":"服装名称","description":"详细服装描述"}],"gender":"明确时填写","personality":"正文明确体现的稳定性格","history":"正文明确交代的经历背景","status":"本次正文结束时的状态","note":"简短中文说明"}]',
+        '[{"name":"角色全名","aliases":["常见简称"],"appearanceTags":"完整英文生图标签","appearanceDescriptionZh":"完整中文固定外貌介绍","visualTextDetails":"兼容旧版的固定印记完整描述","visualMark":{"type":"印记性质","location":"准确身体位置","silhouette":"整体轮廓","internalStructure":"内部元素、排列、镂空和层次","extensions":"延伸方向、弯曲与末端形态","colors":"固定颜色或渐变","activationState":"明确的激活/发光状态","originalDescription":"原文"},"outfits":[{"name":"服装名称","description":"详细服装描述"}],"gender":"明确时填写","personality":"正文明确体现的稳定性格","history":"正文明确交代的经历背景","status":"本次正文结束时的状态","note":"简短中文说明"}]',
         'gender、personality、history、status 均为可选字段；正文没有明确依据时留空或省略，不要推测、补写。',
       ].join('\n'),
     },
