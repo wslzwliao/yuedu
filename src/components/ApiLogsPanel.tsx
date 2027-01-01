@@ -22,7 +22,7 @@ interface ApiLogsPanelProps {
 }
 
 const ACTION_LABELS: Record<ApiLogEntry['action'], string> = {
-  chat: '提炼提示词',
+  chat: '模型请求',
   models: '拉取模型',
   generate: '生成图片',
   test: '连接测试',
@@ -269,8 +269,8 @@ export function ApiLogsPanel({ compact = false, onCountsChange }: ApiLogsPanelPr
           {(
             [
               { id: 'all', label: '全部' },
-              { id: 'openai', label: 'AI 接口' },
-              { id: 'image', label: '生图' },
+              { id: 'openai', label: 'AI 请求' },
+              { id: 'image', label: '生图接口' },
               { id: 'plugin', label: '插件' },
             ] as const
           ).map((tab) => {
@@ -419,7 +419,7 @@ export function ApiLogsPanel({ compact = false, onCountsChange }: ApiLogsPanelPr
       ) : displayMode === 'stream' ? (
         <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] overflow-hidden">
           <div className="flex items-center justify-between px-3.5 py-2 border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)]/50 text-[11px] text-[var(--text-muted)]">
-            <span>完整连续日志（按时间倒序，可直接全选或拖动复制，密钥已脱敏）</span>
+            <span>完整请求日志（按时间倒序；来源字段可区分提炼、翻译等用途；密钥已脱敏）</span>
             <span className="font-mono-tabular">{logs.length} 条 · {fullStreamText.length} 字符</span>
           </div>
           <pre className="p-3.5 text-[11px] sm:text-xs font-mono leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap break-words select-text max-h-[68vh] overflow-auto">
