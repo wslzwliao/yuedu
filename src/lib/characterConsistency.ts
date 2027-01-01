@@ -7,10 +7,10 @@ export interface CharacterConsistencyReference {
 }
 
 const AGE_PATTERNS = [
-  /(?:\d{1,2}\s*(?:岁|周岁)|\b\d{1,2}[- ]year[- ]old\b|\b(?:child|children|kid|teenager|teenage|adolescent|adult|young adult|middle-aged|elderly)\b|幼儿|儿童|小孩|孩子|少年|少女|青少年|未成年|成年|中年|老年|年仅[一二三四五六七八九十百\\d]{1,4}|年方[一二三四五六七八九十百\\d]{1,4})/i,
+  /(?:\d{1,2}\s*(?:岁|周岁)|\b\d{1,2}[- ]year[- ]old\b|\b(?:child|children|kid|teenager|teenage|adolescent|adult|young adult|middle-aged|elderly)\b|幼儿|儿童|小孩|孩子|少年|少女|青少年|未成年|成年|中年|老年|年仅[一二三四五六七八九十百\d]{1,4}|年方[一二三四五六七八九十百\d]{1,4})/i,
 ];
 const BODY_PATTERNS = [
-  /\b(?:petite|slender|slim|thin|lean|skinny|curvy|voluptuous|buxom|muscular|athletic|stocky|broad-shouldered|large build|small frame|tall|short stature)\b|娇小|纤细|瘦削|消瘦|丰满|丰腴|健壮|壮硕|肌肉发达|高挑|矮小|身材高大|身形瘦弱|宽肩|窄肩|苗条|纤瘦|壮实|魁梧|骨感|匀称|矮胖|身高\\s*\\d{2,3}\\s*(?:cm|厘米)?|体重\\s*\\d{2,3}\\s*(?:kg|公斤)?|height\\s*\\d{2,3}\\s*cm|weight\\s*\\d{2,3}\\s*kg/i,
+  /\b(?:petite|slender|slim|thin|lean|skinny|curvy|voluptuous|buxom|muscular|athletic|stocky|broad-shouldered|large build|small frame|tall|short stature)\b|娇小|纤细|瘦削|消瘦|丰满|丰腴|健壮|壮硕|肌肉发达|高挑|矮小|身材高大|身形瘦弱|宽肩|窄肩|苗条|纤瘦|壮实|魁梧|骨感|匀称|矮胖|身高\s*\d{2,3}\s*(?:cm|厘米)?|体重\s*\d{2,3}\s*(?:kg|公斤)?|height\s*\d{2,3}\s*cm|weight\s*\d{2,3}\s*kg/i,
 ];
 
 function escapeRegExp(value: string): string {
