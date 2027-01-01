@@ -3213,6 +3213,34 @@ export function ConfigView(props: ConfigViewProps) {
           </section>
 
           <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3">
+            <div>
+              <h3 className="text-sm font-semibold">柏宝绘 Gemini 4 输出上限</h3>
+              <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                只对识别到的柏宝绘 Tag 任务、且当前模型为 Gemini 4 档位时生效。该值是输出 Token 的最低预算；不会改变普通正文、其他插件或 TwinTail 原版策略。默认 2400 保持原有行为。
+              </p>
+            </div>
+            <label className="block space-y-1.5">
+              <span className="text-xs text-[var(--text-secondary)]">柏宝绘任务最低输出预算</span>
+              <select
+                value={String(openaiConfig.twinTailBaiBaiImageMaxTokens ?? 2400)}
+                disabled={!twinTailEnabled || !twinTailExternalEnabled}
+                onChange={(event) => onSetOpenaiConfig({
+                  ...openaiConfig,
+                  twinTailBaiBaiImageMaxTokens: Number(event.target.value),
+                })}
+                className="w-full h-10 px-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] disabled:opacity-50"
+              >
+                <option value="2400">2400（原有行为）</option>
+                <option value="8192">8192</option>
+                <option value="16384">16384</option>
+                <option value="32768">32768</option>
+                <option value="65536">65536（Gemini 4 上限）</option>
+              </select>
+              <span className="block text-[11px] text-[var(--text-muted)]">如果模型或服务商有更低限制，实际可用输出仍由服务商决定；提高预算不代表一定会生成更多内容，也不能解决单纯的网络超时。</span>
+            </label>
+          </section>
+
+          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3">
             <h3 className="text-sm font-semibold">在本地 yuedu 中使用</h3>
             <ol className="list-decimal pl-5 space-y-2 text-sm text-[var(--text-secondary)]">
               <li>在「接口与队列」配置用于提示词规划的模型接口。</li>
