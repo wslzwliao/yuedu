@@ -2099,6 +2099,39 @@ export function ConfigView(props: ConfigViewProps) {
             <p className="text-sm text-[var(--text-secondary)]">
               将模型、画师串/质量词、负面词、采样参数与画幅打包成方案，按小说一键切换
             </p>
+
+            <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 space-y-3">
+              <div>
+                <h3 className="text-sm font-semibold">服装风格倾向</h3>
+                <p className="text-xs text-[var(--text-muted)] mt-1">仅在正文和角色档案没有明确服装细节、需要 AI 补充设计时生效。不会覆盖角色已有服装或当前穿着记忆。</p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {([
+                  { value: 'conservative', label: '保守', description: '端庄、覆盖度较高，减少暴露设计' },
+                  { value: 'moderate', label: '适中', description: '兼顾角色设定、剧情和服装美感' },
+                  { value: 'open', label: '开放', description: '偏向性感、开放式和较高露肤度设计' },
+                ] as const).map((option) => {
+                  const selected = (readerSettings.clothingStylePreference || 'moderate') === option.value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      onClick={() => onSetReaderSettings({ clothingStylePreference: option.value })}
+                      aria-pressed={selected}
+                      className={`rounded-lg border p-3 text-left transition-colors ${
+                        selected
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                          : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] hover:border-[var(--accent)]'
+                      }`}
+                    >
+                      <span className="block text-sm font-medium">{option.label}{selected ? ' · 当前' : ''}</span>
+                      <span className="block text-xs text-[var(--text-muted)] mt-1">{option.description}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] text-[var(--text-muted)]">优先级：正文明确要求 → 角色服装档案/当前穿着记忆 → 此全局倾向。此设置不改变画面尺度或剧情内容。</p>
+            </section>
             <button
               type="button"
               onClick={() => {
