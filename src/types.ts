@@ -309,6 +309,8 @@ export interface ReaderSettings {
   bgImageOpacity?: number;
   bgImageTextTone?: 'auto' | 'dark' | 'light';
   manualGenPreference?: string;
+  /** Novel-scoped default clothing style; individual character cards may override it. */
+  bookClothingStylePreferences?: Record<string, 'conservative' | 'moderate' | 'open'>;
   inlineIllustrationWidth?: number;
   inlineIllustrationMaxHeight?: number;
   imageRoutingMode?: ImageRoutingMode;
