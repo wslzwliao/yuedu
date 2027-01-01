@@ -1,0 +1,189 @@
+import type { CharacterCard } from '../types';
+import type { CharacterMemoryRecord } from './characterMemory';
+
+export interface CharacterConsistencyReference {
+  text: string;
+  hasExplicitAgeOrBodyFacts: boolean;
+}
+
+const AGE_PATTERNS = [
+  /(?:\\d{1,2}\\s*(?:岁|周岁)|\\b\\d{1,2}[- ]year[- ]old\\b|\\b(?:child|kid| 어린이|teenager|teenage|adolescent|adult|young adult|middle-aged|elderly)\\b|幼儿|儿童|小孩|孩子|少年|少女|青少年|未成年|成年|中年|老年)/i,
+];
+const BODY_PATTERNS = [
+  /\\b(?:petite|slender|slim|thin|lean|skinny|curvy|voluptuous|buxom|muscular|athletic|stocky|broad-shouldered|large build|small frame|tall|short stature)\\b|娇小|纤细|瘦削|消瘦|丰满|丰腴|健壮|壮硕|肌肉发达|高挑|矮小|身材高大|身形瘦弱|宽肩|窄肩/i,
+];
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function sourceSentences(text: string, names: string[]): string[] {
+  const candidates = text.split(/(?<=[。！？!?；;\\n])/).map((item) => item.trim()).filter(Boolean);
+  const needles = names.filter(Boolean);
+  return candidates.filter((sentence) => needles.some((name) => {
+    const escaped = escapeRegExp(name);
+    return new RegExp(escaped, /[\\u4e00-\\u9fff]/.test(name) ? 'i' : 'i').test(sentence);
+  })).slice(0, 8);
+}
+
+function profileText(character: CharacterCard, memory?: CharacterMemoryRecord): string {
+  return [
+    character.appearanceDescriptionZh,
+    character.appearanceTags,
+    character.note,
+    memory?.appearance,
+  ].filter((value): value is string => typeof value === 'string' && value.trim().length > 0).join('；');
+}
+
+/** Build an evidence-only reference. Unknown age/body facts are deliberately left unknown. */
+export function buildCharacterConsistencyReference(
+  targetText: string,
+  characters: CharacterCard[],
+  memoryRecords: CharacterMemoryRecord[] = [],
+): CharacterConsistencyReference {
+  const rows: string[] = [];
+  let hasExplicitAgeOrBodyFacts = false;
+  for (const character of characters) {
+    const aliases = [character.name, ...(character.aliases || [])].map((name) => name.trim()).filter(Boolean);
+    const sentences = sourceSentences(targetText, aliases);
+    const memory = memoryRecords.find((record) => record.characterId === character.id);
+    const profile = profileText(character, memory);
+    const ageEvidence = [...sentences, profile].filter((value) => AGE_PATTERNS.some((pattern) => pattern.test(value)));
+    const bodyEvidence = [profile, ...sentences].filter((value) => BODY_PATTERNS.some((pattern) => pattern.test(value)));
+    if (ageEvidence.length || bodyEvidence.length) hasExplicitAgeOrBodyFacts = true;
+    rows.push([
+      '角色：' + character.name,
+      '正文中与该角色直接关联的原文：' + (sentences.join(' | ') || '本段未找到直接点名句；不得仅凭其他角色线索推断。'),
+      '角色卡/连续性外貌资料：' + (profile || '暂无明确资料'),
+      '可识别的年龄证据：' + (ageEvidence.join(' | ') || '没有明确年龄/年龄阶段证据，保持未知，不得自行补成年或幼龄设定。'),
+      '可识别的体型证据：' + (bodyEvidence.join(' | ') || '没有明确体型证据，不得自行编造或改变既定体型。'),
+    ].join('\\n'));
+  }
+  return {
+    text: [
+      '【本次生成的角色年龄与体型基准｜只依据明确证据】',
+      '以下资料是生成前建立的逐角色基准。正文明确设定优先，其次是角色卡与本书连续性记忆；不同角色的资料不得互相套用。',
+      '年龄或体型没有明确证据时必须标记为未知，不得推测成年、未成年、成熟外观或具体身材。',
+      '不得为了通过内容审核而改变角色年龄，也不得把未成年角色改写成成年人；本校验不用于规避任何服务商安全规则。',
+      rows.join('\\n\\n'),
+    ].join('\\n\\n'),
+    hasExplicitAgeOrBodyFacts,
+  };
+}
+
+function parseJsonObject(raw: string): Record<string, unknown> | null {
+  const start = raw.indexOf('{');
+  const end = raw.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  try {
+    const value: unknown = JSON.parse(raw.slice(start, end + 1));
+    return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+  } catch {
+    return null;
+  }
+}
+
+function promptFields(record: Record<string, unknown>): string[] {
+  return ['positive_prompt', 'positive', 'prompt', 'tag', 'danbooru', 'nl'];
+}
+
+/**
+ * Merge only prompt text from the audit response. Frame counts, changes, clothing,
+ * metadata, character identities and every other original field remain untouched.
+ */
+export function mergeCharacterConsistencyCorrection(
+  originalRaw: string,
+  correctedRaw: string,
+  storyboard: boolean,
+): string | null {
+  const original = parseJsonObject(originalRaw);
+  const corrected = parseJsonObject(correctedRaw);
+  if (!original || !corrected) return null;
+
+  if (storyboard) {
+    const collectionKey = Array.isArray(original.images) ? 'images' : Array.isArray(original.pages) ? 'pages' : '';
+    if (!collectionKey || !Array.isArray(corrected[collectionKey])) return null;
+    const sourceFrames = original[collectionKey] as unknown[];
+    const revisedFrames = corrected[collectionKey] as unknown[];
+    if (sourceFrames.length === 0 || sourceFrames.length !== revisedFrames.length) return null;
+    if (JSON.stringify(original.changes ?? null) !== JSON.stringify(corrected.changes ?? null)) return null;
+    const mergedFrames = sourceFrames.map((source, index) => {
+      if (!source || typeof source !== 'object' || Array.isArray(source)) return source;
+      const revised = revisedFrames[index];
+      if (!revised || typeof revised !== 'object' || Array.isArray(revised)) return source;
+      const next = { ...(source as Record<string, unknown>) };
+      const revisedRecord = revised as Record<string, unknown>;
+      for (const key of promptFields(next)) {
+        if (typeof revisedRecord[key] === 'string') next[key] = revisedRecord[key];
+      }
+      if (next.prompts && typeof next.prompts === 'object' && revisedRecord.prompts && typeof revisedRecord.prompts === 'object') {
+        const prompts = { ...(next.prompts as Record<string, unknown>) };
+        const revisedPrompts = revisedRecord.prompts as Record<string, unknown>;
+        for (const key of promptFields(prompts)) if (typeof revisedPrompts[key] === 'string') prompts[key] = revisedPrompts[key];
+        next.prompts = prompts;
+      }
+      if (Array.isArray(next.characters) && Array.isArray(revisedRecord.characters)) {
+        const revisedCharacters = revisedRecord.characters as unknown[];
+        next.characters = (next.characters as unknown[]).map((character) => {
+          if (!character || typeof character !== 'object' || Array.isArray(character)) return character;
+          const current = character as Record<string, unknown>;
+          const match = revisedCharacters.find((candidate) => candidate && typeof candidate === 'object' && !Array.isArray(candidate) &&
+            String((candidate as Record<string, unknown>).name || '') === String(current.name || ''));
+          if (!match || typeof (match as Record<string, unknown>).tag !== 'string') return character;
+          return { ...current, tag: (match as Record<string, unknown>).tag };
+        });
+      }
+      return next;
+    });
+    return JSON.stringify({ ...original, [collectionKey]: mergedFrames });
+  }
+
+  const next = { ...original };
+  const keys = ['positive', 'positive_prompt', 'prompt', 'tag', 'nl'];
+  let changedField = false;
+  for (const key of keys) {
+    if (typeof corrected[key] === 'string' && typeof original[key] === 'string') {
+      next[key] = corrected[key];
+      changedField = true;
+    }
+  }
+  if (Array.isArray(original.charCaptions) && Array.isArray(corrected.charCaptions) &&
+      original.charCaptions.length === corrected.charCaptions.length) {
+    next.charCaptions = (original.charCaptions as unknown[]).map((item, index) => {
+      const revised = (corrected.charCaptions as unknown[])[index];
+      if (!item || typeof item !== 'object' || Array.isArray(item) || !revised || typeof revised !== 'object' || Array.isArray(revised)) return item;
+      const current = item as Record<string, unknown>;
+      const update = revised as Record<string, unknown>;
+      if (String(current.name || '') !== String(update.name || '')) return item;
+      if (typeof update.caption !== 'string') return item;
+      changedField = true;
+      return { ...current, caption: update.caption };
+    });
+  }
+  if (!changedField) return null;
+  return JSON.stringify(next);
+}
+
+export function buildCharacterConsistencyAuditMessages(
+  reference: string,
+  originalOutput: string,
+): { role: 'system' | 'user'; content: string }[] {
+  return [
+    {
+      role: 'system',
+      content: [
+        '你是插图提示词的角色设定一致性复核器，不负责重新创作画面。',
+        '只检查并修正每个角色的年龄/年龄阶段、身高和体型描述是否违背给定基准。仅在基准有明确证据且输出存在明确冲突时修改。',
+        '不得推测未知年龄或体型；不得把儿童、青少年或其他未成年角色改成成年人，也不得把成年人改成未成年人。',
+        '不得为了通过审核改变年龄、身体发育阶段或外貌；不得新增裸露、性行为或任何性化内容；不得弱化、隐藏或规避服务商安全审核。',
+        '只修改必要的年龄/体型词句，保留动作、姿势、镜头、服装、画风、光影、场景、分镜顺序和所有无关标签。',
+        '严格保留输入 JSON 的顶层结构、字段名称、分镜数量、分镜顺序、角色名称、changes、服装字段、负面提示词和所有元数据。不要添加说明或 Markdown 围栏。',
+        '如果没有明确冲突，原样返回输入 JSON。输出必须是完整 JSON。',
+      ].join('\\n'),
+    },
+    {
+      role: 'user',
+      content: reference + '\\n\\n【待复核的原始模型输出 JSON】\\n' + originalOutput,
+    },
+  ];
+}
