@@ -272,6 +272,7 @@ export function compilePresetMessages(params: {
   chapterCastHint?: string;
   scheme: ImageScheme;
   novelClothingStylePreference?: 'conservative' | 'moderate' | 'open';
+  spatialRelationGuidanceEnabled?: boolean;
 }): CompiledMessage[] {
   const {
     preset,
@@ -283,6 +284,7 @@ export function compilePresetMessages(params: {
     chapterCastHint = '',
     scheme,
     novelClothingStylePreference = 'moderate',
+    spatialRelationGuidanceEnabled = true,
   } = params;
 
   const sections: string[] = [];
@@ -401,27 +403,29 @@ export function compilePresetMessages(params: {
     content: AGE_CONSISTENCY_INSTRUCTION,
   });
 
-  compiled.push({
-    role: 'system',
-    content: CHARACTER_SPATIAL_RELATION_INSTRUCTION,
-  });
-
-  const spatialCharacterProfiles = matchedCharacters
-    .map((character) => {
-      const profile = [character.appearanceDescriptionZh, character.appearanceTags, character.note]
-        .filter((value): value is string => typeof value === 'string' && value.trim()).join('；');
-      return profile ? `- ${character.name}：${profile}` : '';
-    })
-    .filter(Boolean);
-  if (spatialCharacterProfiles.length > 0) {
+  if (spatialRelationGuidanceEnabled) {
     compiled.push({
-      role: 'user',
-      content: [
-        '【本段角色体型与比例依据｜仅限已明确资料】',
-        '以下资料用于区分各角色自己的身高、体格和外观比例；只提取明确描述，不得推测或互换角色。多人同框时按这些资料保持相对比例，正文当前动作与站位仍优先。',
-        ...spatialCharacterProfiles,
-      ].join('\\n'),
+      role: 'system',
+      content: CHARACTER_SPATIAL_RELATION_INSTRUCTION,
     });
+
+    const spatialCharacterProfiles = matchedCharacters
+      .map((character) => {
+        const profile = [character.appearanceDescriptionZh, character.appearanceTags, character.note]
+          .filter((value): value is string => typeof value === 'string' && value.trim()).join('；');
+        return profile ? `- ${character.name}：${profile}` : '';
+      })
+      .filter(Boolean);
+    if (spatialCharacterProfiles.length > 0) {
+      compiled.push({
+        role: 'user',
+        content: [
+          '【本段角色体型与比例依据｜仅限已明确资料】',
+          '以下资料用于区分各角色自己的身高、体格和外观比例；只提取明确描述，不得推测或互换角色。多人同框时按这些资料保持相对比例，正文当前动作与站位仍优先。',
+          ...spatialCharacterProfiles,
+        ].join('\\n'),
+      });
+    }
   }
 
   return compiled;
