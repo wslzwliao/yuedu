@@ -347,7 +347,31 @@ export function generateAutoChapterPayloads(params: {
   return payloads;
 }
 
-function renderOutfitTimelineAt(memory: ChapterMemory | undefined, paragraphIndex: number, matchedCharacters: CharacterCard[]): string {\n  const timeline = memory?.outfitTimeline || [];\n  if (!timeline.length) return '';\n  const names = new Set(matchedCharacters.flatMap((card) => [card.name, ...card.aliases]));\n  const latest = new Map<string, typeof timeline[number]>();\n  for (const item of timeline) {\n    if (item.paragraphIndex > paragraphIndex) break;\n    if (names.size && !names.has(item.characterName)) continue;\n    latest.set(item.characterName, item);\n  }\n  if (!latest.size) return '';\n  return '【本章截至当前段落的服装连续性状态；不得把后续变化提前】\\n' + [...latest.values()].map((item) => item.characterName + '：' + (item.outfit || '正文未明确完整穿着') + (item.change ? '；状态变化：' + item.change : '')).join('\\n');\n}\n\nexport function generateAutoChapterPayloadsWithMemory(params: {
+export function renderOutfitTimelineAt(memory: ChapterMemory | undefined, paragraphIndex: number, matchedCharacters: CharacterCard[]): string {
+  const timeline = memory?.outfitTimeline || [];
+  if (!timeline.length) return '';
+  const normalize = (value: string) => value.toLocaleLowerCase().replace(/[\\s\\p{P}\\p{S}]+/gu, '');
+  const names = new Set(matchedCharacters.flatMap((card) => [card.name, ...card.aliases]).map(normalize).filter(Boolean));
+  if (!names.size) return '';
+  const latest = new Map<string, typeof timeline[number]>();
+  for (const item of timeline) {
+    if (item.paragraphIndex > paragraphIndex) break;
+    const itemName = normalize(item.characterName);
+    if (![...names].some((name) => name === itemName || (name.length >= 2 && itemName.length >= 2 && (name.includes(itemName) || itemName.includes(name))))) continue;
+    latest.set(item.characterName, item);
+  }
+  if (!latest.size) return '';
+  return '【本章截至当前段落的服装连续性状态；仅适用于对应角色，不得把后续变化提前】\\n' +
+    [...latest.values()].map((item) => item.characterName + '：' + (item.outfit || '正文未明确完整穿着') + (item.change ? '；状态变化：' + item.change : '')).join('\\n');
+}
+
+function attachOutfitTimeline<T extends AutoEnqueuePayload>(payload: T | null, memory: ChapterMemory | undefined, characters: CharacterCard[]): T | null {
+  if (!payload) return null;
+  const matched = characters.filter((card) => payload.characterIds.includes(card.id));
+  const timelineContext = renderOutfitTimelineAt(memory, payload.paragraphIndex, matched);
+  if (!timelineContext) return payload;
+  return { ...payload, contextSnippet: [payload.contextSnippet, timelineContext].filter(Boolean).join('\\n\\n').slice(0, 3800) };
+}\n\nexport function generateAutoChapterPayloadsWithMemory(params: {
   mode: 'visual' | 'ai' | 'hybrid';
   memory?: ChapterMemory;
   book: Book;
@@ -374,7 +398,7 @@ function renderOutfitTimelineAt(memory: ChapterMemory | undefined, paragraphInde
   };
   const targetCount = Math.max(1, Math.min(6, Math.round(count)));
   if (mode === 'visual' || !memory || memory.status !== 'ready' || memory.visualMoments.length === 0) {
-    return generateAutoChapterPayloads(params);
+    return generateAutoChapterPayloads(params).map((payload) => attachOutfitTimeline(payload, memory, params.characters)!).filter(Boolean);
   }
   const maxChars = Math.max(1000, Math.min(100000, Math.round(params.maxSearchChars || 12000)));
   let consumed = 0;
@@ -402,9 +426,10 @@ function renderOutfitTimelineAt(memory: ChapterMemory | undefined, paragraphInde
       .map((value) => stripCustomXmlTags(applyConversion(value, params.book.conversionMode), params.stripTags || DEFAULT_STRIP_TAGS).trim())
       .filter(Boolean).join('\n').slice(0, 1200);
     const matched = matchCharactersInText(raw, params.characters, params.book.id);
+    const timelineContext = renderOutfitTimelineAt(memory, index, matched);
     return buildLocalAutoPayload({
       book: params.book, chapter: params.chapter, paragraphIndex: index,
-      rawSelection: raw, contextSnippet: [context, timelineContext].filter(Boolean).join('\\n\\n').slice(0, 2600), matchedChars: matched,
+      rawSelection: raw, contextSnippet: [context, timelineContext].filter(Boolean).join('\\n\\n').slice(0, 3800), matchedChars: matched,
       scheme: params.scheme, endpoint: params.endpoint,
       defaultPromptMode: params.defaultPromptMode, customFocus: params.customFocus, audience: params.audience,
     });
@@ -424,7 +449,7 @@ function renderOutfitTimelineAt(memory: ChapterMemory | undefined, paragraphInde
       if (b.rank === undefined) return -1;
       return a.rank - b.rank;
     });
-  return ranked.slice(0, targetCount).map((item) => item.payload).sort((a, b) => a.paragraphIndex - b.paragraphIndex);
+  return ranked.slice(0, targetCount).map((item) => attachOutfitTimeline(item.payload, memory, params.characters)!).filter(Boolean).sort((a, b) => a.paragraphIndex - b.paragraphIndex);
 }
 
 /**
