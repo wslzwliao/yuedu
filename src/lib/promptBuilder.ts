@@ -412,7 +412,7 @@ export function compilePresetMessages(params: {
     const spatialCharacterProfiles = matchedCharacters
       .map((character) => {
         const profile = [character.appearanceDescriptionZh, character.appearanceTags, character.note]
-          .filter((value): value is string => typeof value === 'string' && value.trim()).join('；');
+          .filter((value): value is string => typeof value === 'string' && value.trim().length > 0).join('；');
         return profile ? `- ${character.name}：${profile}` : '';
       })
       .filter(Boolean);
