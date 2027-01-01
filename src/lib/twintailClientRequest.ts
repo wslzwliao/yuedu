@@ -88,6 +88,8 @@ export interface TwinTailClientRequestInput {
   caller?: string;
   requestId?: string;
   twinTailToolTransport?: boolean;
+  /** Internal consistency-audit calls must not pass through TwinTail's native request transformer. */
+  bypassTwinTail?: boolean;
 }
 
 export function reportTwinTailRequestSkipped(input: {
@@ -133,7 +135,7 @@ export function reportTwinTailRequestSkipped(input: {
 export function prepareTwinTailClientBody(
   input: TwinTailClientRequestInput,
 ): { endpoint: string; body?: Record<string, unknown>; result?: Record<string, unknown>; requestId: string } {
-  const twinTailEnabled = isTwinTailExternalPluginEnabled();
+  const twinTailEnabled = isTwinTailExternalPluginEnabled() && input.bypassTwinTail !== true;
   const storyboardToolTransport = twinTailEnabled && input.twinTailToolTransport === true &&
     isTwinTailBaiBaiImageRequest(input.messages as unknown as PipelineMessage[], input.model);
   const sourceMessages = storyboardToolTransport
