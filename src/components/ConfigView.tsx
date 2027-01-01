@@ -2548,7 +2548,7 @@ export function ConfigView(props: ConfigViewProps) {
                       <button
                         type="button"
                         onClick={() => void translateCharacterAppearanceToEnglish(char)}
-                        disabled={translatingCharacterId === char.id || !appearanceDraft.appearanceDescriptionZh.trim()}
+                        disabled={batchTranslationLoading || translatingCharacterId === char.id || !appearanceDraft.appearanceDescriptionZh.trim()}
                         className="h-8 px-3 rounded-lg border border-[var(--border-hairline)] text-xs font-medium text-[var(--accent)] disabled:opacity-40"
                       >
                         {translatingCharacterId === char.id ? '翻译中…' : '中文翻译为英文'}
@@ -2628,7 +2628,7 @@ export function ConfigView(props: ConfigViewProps) {
                         <button
                           type="button"
                           onClick={() => void translateCharacterAppearance(char)}
-                          disabled={translatingCharacterId === char.id || !appearanceDraft.appearanceTags.trim()}
+                          disabled={batchTranslationLoading || translatingCharacterId === char.id || !appearanceDraft.appearanceTags.trim()}
                           className="h-8 px-3 rounded-lg border border-[var(--border-hairline)] text-xs font-medium text-[var(--accent)] disabled:opacity-40"
                         >
                           {translatingCharacterId === char.id ? '翻译中…' : '英文翻译为中文'}
