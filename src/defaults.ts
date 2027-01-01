@@ -39,7 +39,6 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   bgImageOpacity: 0.72,
   bgImageTextTone: 'auto',
   manualGenPreference: '',
-  clothingStylePreference: 'moderate',
   imageRoutingMode: 'round-robin',
   shushanSpecEnabled: false,
   shushanSpecMode: 'map',
