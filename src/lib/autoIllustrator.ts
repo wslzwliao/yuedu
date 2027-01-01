@@ -501,6 +501,8 @@ export function filterAutoPayloadsByMinGap<T extends { paragraphIndex: number }>
 export function generateAutoParagraphPayloadWithMemory(params: {
   mode: 'visual' | 'ai' | 'hybrid';
   memory?: ChapterMemory;
+  previousMemories?: ChapterMemory[];
+  currentChapter?: { id: string; chapterIndex: number; title?: string };
   book: Book;
   chapter: Chapter;
   paragraphIndex: number;
