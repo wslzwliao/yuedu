@@ -4276,7 +4276,7 @@ export function ReaderView({
                     const matchedCharacters = matchCharactersInText(pickedText, characters, book.id);
                     const matchedCharacterIds = matchedCharacters.map((character) => character.id);
                     const outfitContext = readerSettings.chapterMemoryEnabled
-                      ? renderOutfitTimelineAt(chapterMemories.find((item) => item.chapterId === chapter.id), anchorParaIdx, matchedCharacters, chapterMemories)
+                      ? renderOutfitTimelineAt(chapterMemories.find((item) => item.chapterId === chapter.id), anchorParaIdx, matchedCharacters, chapterMemories, { bookId: book.id, chapterIndex: chapter.index, chapterTitle: chapter.title })
                       : '';
                     closeSelectionModal();
                     void persistChapterIllustrationMemory(chapter, [{ paragraphIndex: anchorParaIdx, rawSelection: pickedText, characterIds: matchedCharacterIds }], 'manual-selection');
