@@ -618,3 +618,13 @@
 - 现有 `scripts/test-twintail-client-request.ts` 使用模拟的 `prepareRequest`，并对所有 Hydrogen fixture 无条件设置 `max_tokens=65536`、删除 temperature/reasoning_effort；它没有执行 TwinTail 原版 tier 分支，不能证明真实 `baibai_image_tag` 插件请求会提升到 65536。后续调整测试时必须区分普通 story 与柏宝绘插件 tier，并分别模拟 preset/forbid 思考设置。
 - 当前尚未改变原版输出预算策略。若希望 4H 柏宝绘任务也获得更高输出预算，应在 yuedu 侧新增明确、可控的“柏宝绘任务输出上限”策略/设置，或仅对该任务在请求进入 TwinTail 前提供更高的 maxTokens；不要修改 TwinTail 原版 tier 策略，也不要把所有插件请求一律提升到 65536。需另行决定合理上限并验证服务商实际支持值。
 - 本次审计未将 HTTP 504 归因于 2400 Token 截断：504 表示 60 秒内未收到成功响应；需要服务商返回的 finish reason/usage 才能确认是否发生输出截断。
+
+
+## 柏宝绘 Gemini 4 输出预算设置（2027-01-02）
+
+- 在「设置 → 双马尾接入」新增「柏宝绘 Gemini 4 输出上限」独立设置，可选 2400、8192、16384、32768、65536；默认 2400，保持原有行为。
+- 设置只在 TwinTail 外部插件启用、请求被识别为 `baibai_image_tag`、且实际模型名为 Gemini 4 或手动模型档位选择为 4A/4H/He/4C/4N 时生效。普通正文、角色外貌转换、ComfyUI 工作流、其他插件及非 Gemini 4 模型不受影响。
+- 该数值作为输出 Token 最低预算：yuedu 仅在当前请求预算低于所选值时提高，不会降低已有更高预算；最大限制 65536。请求在进入 TwinTail 原版 `prepareRequest` 前设置预算，原版插件 tier 按原策略保留正数上限，不修改 TwinTail 源码或原生策略。
+- 诊断事件在符合条件时增加 `baiBaiImageOutputLimitConfigured` 和 `baiBaiImageOutputLimitApplied`，用于核对设置值和实际送入 TwinTail 的预算；原有 before/after 输出上限字段仍用于记录 TwinTail 处理前后变化。
+- 测试夹具现在区分原版 story tier 与 `baibai_image_tag` 插件 tier：普通 4H 正文仍模拟原版 65536 下限，柏宝绘插件任务保留输入预算；另验证设置为 8192 时在 TwinTail 处理前应用且原版插件 tier 不会覆盖。
+- 服务商可能施加更低的实际输出限制；提高预算不保证模型一定生成更多内容，也不代表可解决 HTTP 504 等网络超时。
