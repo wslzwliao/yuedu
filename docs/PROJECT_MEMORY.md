@@ -78,7 +78,6 @@
 - 复核规则明确禁止为通过审核而更改年龄、把未成年角色改写成成年人、添加性化内容或规避服务商审核。它是角色设定一致性检查，不是审核绕过功能。
 - 测试脚本：`npm run test:character-consistency`；`npm run test:twintail-client-request` 增加了复核请求不经过 TwinTail 原生 `prepareRequest` 的旁路测试。
 - 本轮尚未取得实际测试通过结果：GitHub Actions 对本轮提交没有返回 workflow run；当前执行环境无法连接 GitHub 克隆仓库，因此尚未运行本地 lint/build/测试。不要将其标记为已通过。
-- 本轮尚未取得实际测试通过结果：GitHub Actions 对本轮提交没有返回 workflow run；当前执行环境无法连接 GitHub 克隆仓库，因此尚未运行本地 lint/build/测试。不要将其标记为已通过。
 - 回滚方式：切换到 `backup/age-body-check-2027-01-01` 即可恢复本轮修改前的完整仓库状态；当前 feature 分支与 main 隔离。
 
 ## TwinTail 适配要点
