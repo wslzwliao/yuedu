@@ -906,6 +906,7 @@ export function ReaderView({
     const payloads = filterAutoPayloadsByMinGap(generateAutoChapterPayloadsWithMemory({
       mode: readerSettings.autoGenSelectionMode || 'visual',
       memory: readerSettings.chapterMemoryEnabled ? chapterMemories.find((item) => item.chapterId === targetChapter.id) : undefined,
+      previousMemories: readerSettings.chapterMemoryEnabled ? chapterMemories : undefined,
       book,
       chapter: targetChapter,
       count: remainingCount,
@@ -1015,6 +1016,7 @@ export function ReaderView({
     const payloads = filterAutoPayloadsByMinGap(generateAutoChapterPayloadsWithMemory({
       mode: readerSettings.autoGenSelectionMode || 'visual',
       memory: readerSettings.chapterMemoryEnabled ? chapterMemories.find((item) => item.chapterId === chapter.id) : undefined,
+      previousMemories: readerSettings.chapterMemoryEnabled ? chapterMemories : undefined,
       book,
       chapter,
       count: targetCount,
@@ -1446,6 +1448,7 @@ export function ReaderView({
     const selectedPayload = generateAutoParagraphPayloadWithMemory({
       mode: readerSettings.autoGenSelectionMode || 'visual',
       memory: readerSettings.chapterMemoryEnabled ? chapterMemories.find((item) => item.chapterId === finalChapter.id) : undefined,
+      previousMemories: readerSettings.chapterMemoryEnabled ? chapterMemories : undefined,
       book,
       chapter: finalChapter,
       paragraphIndex: finalAnchor,
@@ -4273,7 +4276,7 @@ export function ReaderView({
                     const matchedCharacters = matchCharactersInText(pickedText, characters, book.id);
                     const matchedCharacterIds = matchedCharacters.map((character) => character.id);
                     const outfitContext = readerSettings.chapterMemoryEnabled
-                      ? renderOutfitTimelineAt(chapterMemories.find((item) => item.chapterId === chapter.id), anchorParaIdx, matchedCharacters)
+                      ? renderOutfitTimelineAt(chapterMemories.find((item) => item.chapterId === chapter.id), anchorParaIdx, matchedCharacters, chapterMemories)
                       : '';
                     closeSelectionModal();
                     void persistChapterIllustrationMemory(chapter, [{ paragraphIndex: anchorParaIdx, rawSelection: pickedText, characterIds: matchedCharacterIds }], 'manual-selection');
