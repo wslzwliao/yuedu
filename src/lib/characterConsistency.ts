@@ -17,13 +17,24 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function sourceSentences(text: string, names: string[]): string[] {
+function sourceSentences(text: string, names: string[], otherNames: string[] = []): string[] {
   const candidates = text.split(/(?<=[。！？!?；;\n])/).map((item) => item.trim()).filter(Boolean);
   const needles = names.filter(Boolean);
-  return candidates.filter((sentence) => needles.some((name) => {
-    const escaped = escapeRegExp(name);
-    return new RegExp(escaped, 'i').test(sentence);
-  })).slice(0, 8);
+  const matchedIndexes = candidates.flatMap((sentence, index) =>
+    needles.some((name) => new RegExp(escapeRegExp(name), 'i').test(sentence)) ? [index] : []
+  );
+  const selected = new Set<number>();
+  matchedIndexes.forEach((index) => {
+    selected.add(index);
+    for (const adjacent of [index - 1, index + 1]) {
+      const sentence = candidates[adjacent];
+      if (!sentence || otherNames.some((name) => name && new RegExp(escapeRegExp(name), 'i').test(sentence))) continue;
+      if (AGE_PATTERNS.some((pattern) => pattern.test(sentence)) || BODY_PATTERNS.some((pattern) => pattern.test(sentence))) {
+        selected.add(adjacent);
+      }
+    }
+  });
+  return [...selected].sort((a, b) => a - b).map((index) => candidates[index]).slice(0, 8);
 }
 
 function profileText(character: CharacterCard, memory?: CharacterMemoryRecord): string {
@@ -44,9 +55,11 @@ export function buildCharacterConsistencyReference(
   if (characters.length === 0) return { text: '', hasExplicitAgeOrBodyFacts: false };
   const rows: string[] = [];
   let hasExplicitAgeOrBodyFacts = false;
+  const allNames = characters.flatMap((character) => [character.name, ...(character.aliases || [])]).filter(Boolean);
   for (const character of characters) {
     const aliases = [character.name, ...(character.aliases || [])].map((name) => name.trim()).filter(Boolean);
-    const sentences = sourceSentences(targetText, aliases);
+    const otherNames = allNames.filter((name) => !aliases.includes(name));
+    const sentences = sourceSentences(targetText, aliases, otherNames);
     const memory = memoryRecords.find((record) => record.characterId === character.id);
     const profile = profileText(character, memory);
     const ageEvidence = [...sentences, profile].filter((value) => AGE_PATTERNS.some((pattern) => pattern.test(value)));
