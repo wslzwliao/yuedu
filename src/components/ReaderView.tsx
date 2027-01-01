@@ -453,6 +453,8 @@ export function ReaderView({
   const forwardPageCountByChapterRef = useRef<Map<string, number>>(new Map());
   const furthestPageByChapterRef = useRef<Map<string, number>>(new Map());
   const pendingPageAutoGenRef = useRef(false);
+  const pendingPageTraceByChapterRef = useRef<Map<string, { id: string; currentPage: number; count: number; threshold: number }>>(new Map());
+  const autoPageTraceByParagraphRef = useRef<Map<string, { id: string; startedAt: number; taskId?: string; lastStatus?: string }>>(new Map());
 
   const isPaginated = readerSettings.pageTurnMode === 'slide';
   const fontClassName =
@@ -995,7 +997,14 @@ export function ReaderView({
     const chKey = `ch:${chapter.id}`;
     if (autoTriggeredKeysRef.current.has(chKey)) return;
     const usesChapterMemory = readerSettings.chapterMemoryEnabled && (readerSettings.autoGenSelectionMode === 'ai' || readerSettings.autoGenSelectionMode === 'hybrid');
-    if (usesChapterMemory && chapterMemoryLoadedKey !== book.id) return;
+    if (usesChapterMemory && chapterMemoryLoadedKey !== book.id) {
+      recordClientDiagnostic({
+        source: '自动翻页生图', stage: '章节记忆等待', outcome: 'pending',
+        summary: '章节记忆尚未加载，保留本次触发等待重试',
+        requestId: traceId, bookId: book.id, chapterId: finalChapter.id,
+      });
+      return;
+    }
 
     // Wait for the persistent record lookup for this exact chapter; never use
     // the previous chapter's result during a chapter transition.
@@ -1346,14 +1355,38 @@ export function ReaderView({
     scheduleProgressSave(chapterIndex, visiblePara);
 
     if (!pendingPageAutoGenRef.current) return;
-    if (!book || !chapter) { pendingPageAutoGenRef.current = false; return; }
+    if (!book || !chapter) return;
+    const trace = pendingPageTraceByChapterRef.current.get(chapter.id);
+    const traceId = trace?.id || `page-auto-recovered-${Date.now().toString(36)}`;
     // Let chapter-level generation and its queued image tasks finish first.
-    if (queueTasks.some((task) => task.chapterId === chapter.id && task.status !== 'done' && task.status !== 'error')) return;
-    pendingPageAutoGenRef.current = false;
-    if (!readerSettings.autoGenEnabled || !readerSettings.autoGenPageIntervalEnabled) return;
+    if (queueTasks.some((task) => task.chapterId === chapter.id && task.status !== 'done' && task.status !== 'error')) {
+      recordClientDiagnostic({
+        source: '自动翻页生图', stage: '等待队列', outcome: 'pending',
+        summary: '当前章节仍有生图任务，自动翻页触发暂缓',
+        requestId: traceId, bookId: book.id, chapterId: chapter.id,
+      });
+      return;
+    }
+    if (!readerSettings.autoGenEnabled || !readerSettings.autoGenPageIntervalEnabled) {
+      pendingPageAutoGenRef.current = false;
+      pendingPageTraceByChapterRef.current.delete(chapter.id);
+      recordClientDiagnostic({
+        source: '自动翻页生图', stage: '触发取消', outcome: 'empty',
+        summary: '自动翻页生图已关闭，取消本次待处理触发',
+        requestId: traceId, bookId: book.id, chapterId: chapter.id,
+      });
+      return;
+    }
 
     const leadPages = clampNumber(Math.round(readerSettings.autoGenPageLead ?? 2), 1, 12);
     const rawTargetPage = pageIndex + leadPages;
+    recordClientDiagnostic({
+      source: '自动翻页生图', stage: '目标定位', outcome: 'success',
+      summary: '已计算自动生图目标页',
+      requestId: traceId,
+      detail: `当前页=${pageIndex + 1}；目标页=${rawTargetPage + 1}；提前页数=${leadPages}`,
+      bookId: book.id, chapterId: chapter.id,
+    });
 
     const getExcludedSet = (targetCh: Chapter): Set<number> => {
       const set = new Set<number>();
@@ -1442,19 +1475,62 @@ export function ReaderView({
       isNextChapterTarget = true;
     }
 
-    if (!targetChapter || (!isNextChapterTarget && targetWindow.length === 0)) return;
-
-    const resolved = resolveAutoConfig();
-    if (!resolved) return;
-    if ('error' in resolved) {
-      showAutoToast(resolved.error || '自动生图配置不完整', true);
+    if (isNextChapterTarget && targetChapter) {
+      // Crossing a chapter boundary still produces one lookahead illustration,
+      // not a whole-chapter batch. Search the opening paragraphs of that chapter.
+      const nextChapterCandidates = targetChapter.paragraphs.slice(0, 12).map((_, index) => index);
+      const nextMatch = findEligibleWindowInChapter(targetChapter, nextChapterCandidates);
+      if (nextMatch) {
+        targetWindow = nextMatch.window;
+        targetAnchor = nextMatch.anchor;
+        targetExcluded = nextMatch.excluded;
+      } else {
+        recordClientDiagnostic({
+          source: '自动翻页生图', stage: '正文筛选', outcome: 'empty',
+          summary: '下一章开头没有符合条件的候选段落',
+          requestId: traceId,
+          detail: `扫描段落数=${nextChapterCandidates.length}；排除段落数=${nextChapterCandidates.filter((i) => getExcludedSet(targetChapter as Chapter).has(i)).length}`,
+          bookId: book.id, chapterId: targetChapter.id,
+        });
+        pendingPageAutoGenRef.current = false;
+        pendingPageTraceByChapterRef.current.delete(chapter.id);
+        return;
+      }
+    }
+    if (!targetChapter || targetWindow.length === 0) {
+      recordClientDiagnostic({
+        source: '自动翻页生图', stage: '目标定位', outcome: 'empty',
+        summary: '没有找到可用的目标章节或正文窗口',
+        requestId: traceId, bookId: book.id, chapterId: chapter.id,
+      });
+      pendingPageAutoGenRef.current = false;
+      pendingPageTraceByChapterRef.current.delete(chapter.id);
       return;
     }
+    recordClientDiagnostic({
+      source: '自动翻页生图', stage: '正文筛选', outcome: 'success',
+      summary: '已完成候选正文筛选',
+      requestId: traceId,
+      detail: `扫描段落数=${targetWindow.length}；排除段落数=${targetWindow.filter((i) => targetExcluded.has(i)).length}；目标段落索引=${targetAnchor}`,
+      bookId: book.id, chapterId: targetChapter.id,
+    });
 
-    // Crossing the chapter boundary switches to chapter-level generation.
-    // Do not run the page-local paragraph selector against the next chapter.
-    if (isNextChapterTarget) {
-      enqueueManualChapterIllustrations(targetChapter);
+    const resolved = resolveAutoConfig();
+    if (!resolved) {
+      recordClientDiagnostic({
+        source: '自动翻页生图', stage: '配置等待', outcome: 'pending',
+        summary: '生图配置暂不可用，保留本次触发等待后续重试',
+        requestId: traceId, bookId: book.id, chapterId: targetChapter.id,
+      });
+      return;
+    }
+    if ('error' in resolved) {
+      showAutoToast(resolved.error || '自动生图配置不完整', true);
+      recordClientDiagnostic({
+        source: '自动翻页生图', stage: '配置错误', outcome: 'error',
+        summary: resolved.error || '自动生图配置不完整',
+        requestId: traceId, bookId: book.id, chapterId: targetChapter.id,
+      });
       return;
     }
 
@@ -1487,11 +1563,38 @@ export function ReaderView({
     // The candidate selector already checks spacing; do not discard the trigger
     // in a final filter after a suitable nearby paragraph has been selected.
     const payload = selectedPayload || null;
-    if (!payload) return;
+    if (!payload) {
+      recordClientDiagnostic({
+        source: '自动翻页生图', stage: '场景选择', outcome: 'empty',
+        summary: '候选窗口内没有选出符合条件的场景',
+        requestId: traceId,
+        detail: `候选段落数=${targetWindow.length}；排除段落数=${targetWindow.filter((i) => targetExcluded.has(i)).length}`,
+        bookId: book.id, chapterId: finalChapter.id,
+      });
+      pendingPageAutoGenRef.current = false;
+      pendingPageTraceByChapterRef.current.delete(chapter.id);
+      return;
+    }
+    recordClientDiagnostic({
+      source: '自动翻页生图', stage: '场景选择', outcome: 'success',
+      summary: '已选中自动生图段落',
+      requestId: traceId,
+      detail: `目标段落索引=${payload.paragraphIndex}；正文长度=${payload.rawSelection.length}`,
+      bookId: book.id, chapterId: finalChapter.id,
+    });
     const useAi = Boolean(readerSettings.autoGenUseAiPrompt);
     const focusWish = readerSettings.autoGenCustomFocus.trim() || undefined;
     autoTriggeredKeysRef.current.add(`p:${finalChapter.id}:${payload.paragraphIndex}`);
     recentAutoTextsRef.current.set(finalChapter.id, [...recentTexts.slice(-9), payload.rawSelection]);
+    const traceKey = `${finalChapter.id}:${payload.paragraphIndex}`;
+    autoPageTraceByParagraphRef.current.set(traceKey, { id: traceId, startedAt: Date.now() });
+    recordClientDiagnostic({
+      source: '自动翻页生图', stage: '队列提交', outcome: 'pending',
+      summary: '已将自动翻页生图请求交给队列入口',
+      requestId: traceId,
+      detail: `目标段落索引=${payload.paragraphIndex}；模式=${useAi ? 'AI 提炼' : '直接提示词'}`,
+      bookId: book.id, chapterId: finalChapter.id,
+    });
     if (useAi) {
 
       const sceneWish = [focusWish, payload.requiresContextualInference ? "【自动选段剧情推断模式】结合目标正文及紧邻前后文，优先围绕所选偏向对应的角色推断其当前合理状态，但偏向仅决定画面优先级，绝不改变角色身份、性别、年龄、体型或服装风格。若画面实际出现异性角色，必须按正文和角色卡准确绘制其性别特征、体型、发型及服装，不得把男性女性化或把女性男性化；男性角色不得无依据出现裙装、吊带袜、腿环、裸露大腿或女性化服饰，优先完整保留角色原有裤装、长袍、护腿及衣摆结构。不得只复述原文，也不得创造新事件、改变地点或改写事件结果。" : ''].filter(Boolean).join('\n');
@@ -1500,6 +1603,16 @@ export function ReaderView({
     } else {
       onEnqueueImage(payload);
     }
+    pendingPageAutoGenRef.current = false;
+    pendingPageTraceByChapterRef.current.delete(chapter.id);
+    recordClientDiagnostic({
+      source: '自动翻页生图', stage: '队列提交',
+      outcome: 'success',
+      summary: '自动翻页生图请求已提交',
+      requestId: traceId,
+      detail: `章节=${finalChapter.title}；段落索引=${payload.paragraphIndex}`,
+      bookId: book.id, chapterId: finalChapter.id,
+    });
     // Automatic page-turn generation stays silent unless an actual error occurs.
   }, [
     isPaginated,
@@ -1532,6 +1645,38 @@ export function ReaderView({
     enqueueManualChapterIllustrations,
     showAutoToast,
   ]);
+
+  // Correlate queued task lifecycle with the originating page-turn trigger.
+  useEffect(() => {
+    for (const [key, trace] of autoPageTraceByParagraphRef.current) {
+      const [chapterId, paragraphRaw] = key.split(':');
+      const paragraphIndex = Number(paragraphRaw);
+      const task = queueTasks.find((item) =>
+        item.chapterId === chapterId &&
+        item.paragraphIndex === paragraphIndex &&
+        item.createdAt >= trace.startedAt
+      );
+      if (!task) continue;
+      if (trace.taskId !== task.id || trace.lastStatus !== task.status) {
+        trace.taskId = task.id;
+        trace.lastStatus = task.status;
+        recordClientDiagnostic({
+          source: '自动翻页生图',
+          stage: task.status === 'done' ? '生图结果' : task.status === 'error' ? '生图失败' : '队列状态',
+          outcome: task.status === 'done' ? 'success' : task.status === 'error' ? 'error' : 'pending',
+          summary: task.status === 'done' ? '自动翻页图片生成成功' : task.status === 'error' ? '自动翻页图片生成失败' : `自动翻页任务状态：${task.status}`,
+          requestId: trace.id,
+          detail: `队列任务=${task.id}；接口=${task.endpointName || '尚未分配'}；模型=${task.model || '未知'}${task.error ? `；错误=${task.error}` : ''}`,
+          bookId: task.bookId,
+          chapterId: task.chapterId,
+          model: task.model,
+        });
+      }
+      if (task.status === 'done' || task.status === 'error') {
+        autoPageTraceByParagraphRef.current.delete(key);
+      }
+    }
+  }, [queueTasks]);
 
   const measurePrevChapter = useCallback(() => {
     if (!isPaginated || !prevChapter || pageSize.width <= 0) return;
@@ -1765,7 +1910,35 @@ export function ReaderView({
           },
         };
         onUpdateReaderSettings({ autoGenPageProgress: progress });
-        if (completed) pendingPageAutoGenRef.current = true;
+        recordClientDiagnostic({
+          source: '自动翻页生图',
+          stage: '翻页计数',
+          outcome: 'success',
+          summary: `章节翻页累计：${forwardCount}/${threshold}`,
+          detail: `当前页=${nextPage + 1}；本次推进计数=${nextCount}；触发阈值=${threshold}`,
+          bookId: book.id,
+          chapterId,
+        });
+        if (completed) {
+          const trace = {
+            id: `page-auto-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+            currentPage: nextPage,
+            count: nextCount,
+            threshold,
+          };
+          pendingPageTraceByChapterRef.current.set(chapterId, trace);
+          pendingPageAutoGenRef.current = true;
+          recordClientDiagnostic({
+            source: '自动翻页生图',
+            stage: '达到触发阈值',
+            outcome: 'pending',
+            summary: '自动翻页生图已触发，开始定位目标画面',
+            requestId: trace.id,
+            detail: `当前页=${nextPage + 1}；累计次数=${nextCount}；阈值=${threshold}`,
+            bookId: book.id,
+            chapterId,
+          });
+        }
       };
 
       if (delta === 1) {
