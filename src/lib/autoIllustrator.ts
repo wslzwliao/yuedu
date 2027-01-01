@@ -347,33 +347,53 @@ export function generateAutoChapterPayloads(params: {
   return payloads;
 }
 
-export function renderOutfitTimelineAt(memory: ChapterMemory | undefined, paragraphIndex: number, matchedCharacters: CharacterCard[]): string {
-  const timeline = memory?.outfitTimeline || [];
-  if (!timeline.length) return '';
+export function renderOutfitTimelineAt(
+  memory: ChapterMemory | undefined,
+  paragraphIndex: number,
+  matchedCharacters: CharacterCard[],
+  previousMemories: ChapterMemory[] = []
+): string {
   const normalize = (value: string) => value.toLocaleLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
   const names = new Set(matchedCharacters.flatMap((card) => [card.name, ...card.aliases]).map(normalize).filter(Boolean));
   if (!names.size) return '';
-  const latest = new Map<string, typeof timeline[number]>();
-  for (const item of timeline) {
-    if (item.paragraphIndex > paragraphIndex) break;
-    const itemName = normalize(item.characterName);
-    if (![...names].some((name) => name === itemName || (name.length >= 2 && itemName.length >= 2 && (name.includes(itemName) || itemName.includes(name))))) continue;
-    latest.set(item.characterName, item);
+  const matchesCharacter = (name: string) => {
+    const itemName = normalize(name);
+    return [...names].some((candidate) => candidate === itemName || (candidate.length >= 2 && itemName.length >= 2 && (candidate.includes(itemName) || itemName.includes(candidate))));
+  };
+  const latest = new Map<string, { characterName: string; outfit: string; change: string; chapterTitle: string; paragraphIndex: number; current: boolean }>();
+  // Carry forward the latest confirmed state from up to five earlier chapters.
+  const prior = previousMemories
+    .filter((item) => item.bookId === memory?.bookId && item.chapterIndex < (memory?.chapterIndex ?? Number.MAX_SAFE_INTEGER) && item.status === 'ready')
+    .sort((a, b) => b.chapterIndex - a.chapterIndex)
+    .slice(0, 5);
+  for (const chapterMemory of prior) {
+    for (const item of [...(chapterMemory.outfitTimeline || [])].sort((a, b) => b.paragraphIndex - a.paragraphIndex)) {
+      if (!matchesCharacter(item.characterName)) continue;
+      const key = normalize(item.characterName);
+      if (!latest.has(key)) latest.set(key, { ...item, chapterTitle: chapterMemory.chapterTitle, current: false });
+    }
+  }
+  // Current chapter always overrides carried state, but never looks beyond the target paragraph.
+  for (const item of [...(memory?.outfitTimeline || [])].filter((entry) => entry.paragraphIndex <= paragraphIndex).sort((a, b) => a.paragraphIndex - b.paragraphIndex)) {
+    if (!matchesCharacter(item.characterName)) continue;
+    latest.set(normalize(item.characterName), { ...item, chapterTitle: memory?.chapterTitle || '本章', current: true });
   }
   if (!latest.size) return '';
-  return '【本章截至当前段落的服装连续性状态；仅适用于对应角色，不得把后续变化提前】\n' +
-    [...latest.values()].map((item) => item.characterName + '：' + (item.outfit || '正文未明确完整穿着') + (item.change ? '；状态变化：' + item.change : '')).join('\n');
+  return '【跨章节服装连续性；仅适用于对应角色】\n' +
+    [...latest.values()].map((item) => item.characterName + '：' + item.outfit + (item.change ? '；状态变化：' + item.change : '') + (item.current ? '（本章截至当前段落）' : '（承接前章：' + item.chapterTitle + '）')).join('\n') +
+    '\n正文当前明确描述优先；前章状态仅作为当前尚未出现新变化时的连续性基准，不得覆盖正文明确换装。';
 }
 
-function attachOutfitTimeline<T extends AutoEnqueuePayload>(payload: T | null, memory: ChapterMemory | undefined, characters: CharacterCard[]): T | null {
+function attachOutfitTimeline<T extends AutoEnqueuePayload>(payload: T | null, memory: ChapterMemory | undefined, characters: CharacterCard[], previousMemories: ChapterMemory[] = []): T | null {
   if (!payload) return null;
   const matched = characters.filter((card) => payload.characterIds.includes(card.id));
-  const timelineContext = renderOutfitTimelineAt(memory, payload.paragraphIndex, matched);
+  const timelineContext = renderOutfitTimelineAt(memory, payload.paragraphIndex, matched, previousMemories);
   if (!timelineContext) return payload;
   return { ...payload, contextSnippet: [payload.contextSnippet, timelineContext].filter(Boolean).join('\n\n').slice(0, 3800) };
 }\n\nexport function generateAutoChapterPayloadsWithMemory(params: {
   mode: 'visual' | 'ai' | 'hybrid';
   memory?: ChapterMemory;
+  previousMemories?: ChapterMemory[];
   book: Book;
   chapter: Chapter;
   count: number;
@@ -398,7 +418,7 @@ function attachOutfitTimeline<T extends AutoEnqueuePayload>(payload: T | null, m
   };
   const targetCount = Math.max(1, Math.min(6, Math.round(count)));
   if (mode === 'visual' || !memory || memory.status !== 'ready' || memory.visualMoments.length === 0) {
-    return generateAutoChapterPayloads(params).map((payload) => attachOutfitTimeline(payload, memory, params.characters)!).filter(Boolean);
+    return generateAutoChapterPayloads(params).map((payload) => attachOutfitTimeline(payload, memory, params.characters, params.previousMemories)!).filter(Boolean);
   }
   const maxChars = Math.max(1000, Math.min(100000, Math.round(params.maxSearchChars || 12000)));
   let consumed = 0;
@@ -426,7 +446,7 @@ function attachOutfitTimeline<T extends AutoEnqueuePayload>(payload: T | null, m
       .map((value) => stripCustomXmlTags(applyConversion(value, params.book.conversionMode), params.stripTags || DEFAULT_STRIP_TAGS).trim())
       .filter(Boolean).join('\n').slice(0, 1200);
     const matched = matchCharactersInText(raw, params.characters, params.book.id);
-    const timelineContext = renderOutfitTimelineAt(memory, index, matched);
+    const timelineContext = renderOutfitTimelineAt(memory, index, matched, params.previousMemories);
     return buildLocalAutoPayload({
       book: params.book, chapter: params.chapter, paragraphIndex: index,
       rawSelection: raw, contextSnippet: [context, timelineContext].filter(Boolean).join('\n\n').slice(0, 3800), matchedChars: matched,
@@ -449,7 +469,7 @@ function attachOutfitTimeline<T extends AutoEnqueuePayload>(payload: T | null, m
       if (b.rank === undefined) return -1;
       return a.rank - b.rank;
     });
-  return ranked.slice(0, targetCount).map((item) => attachOutfitTimeline(item.payload, memory, params.characters)!).filter(Boolean).sort((a, b) => a.paragraphIndex - b.paragraphIndex);
+  return ranked.slice(0, targetCount).map((item) => attachOutfitTimeline(item.payload, memory, params.characters, params.previousMemories)!).filter(Boolean).sort((a, b) => a.paragraphIndex - b.paragraphIndex);
 }
 
 /**
@@ -499,7 +519,7 @@ export function generateAutoParagraphPayloadWithMemory(params: {
   const targetCue = params.audience === 'neutral' ? null : params.audience === 'female' ? /他|男孩|少年|男人|男子|男修|男弟子|丈夫|父亲|哥哥|弟弟|师兄|师弟/ : /她|女孩|少女|女人|女子|姑娘|女修|女弟子|女仆|妻子|母亲|姐姐|妹妹|夫人|公主|仙子|学姐|学妹|师姐|师妹/;
   const rankMoment = (item: { paragraphIndex: number }) => targetCue && targetCue.test(params.chapter.paragraphs[item.paragraphIndex] || '') ? 2 : 0;
   if (mode === 'visual' || !memory || memory.status !== 'ready' || memory.visualMoments.length === 0) {
-    return attachOutfitTimeline(generateAutoParagraphPayload(params), memory, params.characters);
+    return attachOutfitTimeline(generateAutoParagraphPayload(params), memory, params.characters, params.previousMemories);
   }
   if (mode === 'hybrid') {
     // Rank only moments inside the active page window and its own character budget.
@@ -521,7 +541,7 @@ export function generateAutoParagraphPayloadWithMemory(params: {
       .sort((a, b) => rankMoment(b) - rankMoment(a) || a.paragraphIndex - b.paragraphIndex);
     for (const item of candidates) {
       const candidate = generateAutoParagraphPayload({ ...params, windowIndices: [item.paragraphIndex] });
-      if (candidate) return attachOutfitTimeline(candidate, memory, params.characters);
+      if (candidate) return attachOutfitTimeline(candidate, memory, params.characters, params.previousMemories);
     }
     return attachOutfitTimeline(generateAutoParagraphPayload(params), memory, params.characters);
   }
@@ -550,7 +570,7 @@ export function generateAutoParagraphPayloadWithMemory(params: {
     .filter(Boolean).join('\n').slice(0, 1200);
   return buildLocalAutoPayload({
     book: params.book, chapter: params.chapter, paragraphIndex: index,
-    rawSelection: raw, contextSnippet: [context, renderOutfitTimelineAt(memory, index, matchCharactersInText(raw, params.characters, params.book.id))].filter(Boolean).join('\n\n').slice(0, 3800),
+    rawSelection: raw, contextSnippet: [context, renderOutfitTimelineAt(memory, index, matchCharactersInText(raw, params.characters, params.book.id), params.previousMemories)].filter(Boolean).join('\n\n').slice(0, 3800),
     matchedChars: matchCharactersInText(raw, params.characters, params.book.id),
     scheme: params.scheme, endpoint: params.endpoint,
     defaultPromptMode: params.defaultPromptMode, customFocus: params.customFocus, audience: params.audience,
