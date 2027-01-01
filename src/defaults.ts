@@ -80,6 +80,7 @@ export const DEFAULT_OPENAI_CONFIG: OpenAiConfig = {
   reasoningEffort: '',
   jsonMode: false,
   twinTailToolTransportEnabled: false,
+  twinTailBaiBaiImageMaxTokens: 2400,
 };
 
 export const DEFAULT_ENDPOINTS: ImageEndpoint[] = [
