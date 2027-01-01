@@ -638,7 +638,7 @@ class ImageQueueManager {
           throw new Error(parsed.rejectedReason);
         }
 
-        if (characterConsistencyReference.hasExplicitAgeOrBodyFacts && rawOutput.trim()) {
+        if (input.readerSettings?.ageBodyConsistencyEnabled !== false && characterConsistencyReference.hasExplicitAgeOrBodyFacts && rawOutput.trim()) {
           try {
             const auditMessages = buildCharacterConsistencyAuditMessages(characterConsistencyReference.text, rawOutput);
             const auditedOutput = await callProxy(
