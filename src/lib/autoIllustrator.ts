@@ -361,8 +361,8 @@ export function renderOutfitTimelineAt(memory: ChapterMemory | undefined, paragr
     latest.set(item.characterName, item);
   }
   if (!latest.size) return '';
-  return '【本章截至当前段落的服装连续性状态；仅适用于对应角色，不得把后续变化提前】\\n' +
-    [...latest.values()].map((item) => item.characterName + '：' + (item.outfit || '正文未明确完整穿着') + (item.change ? '；状态变化：' + item.change : '')).join('\\n');
+  return '【本章截至当前段落的服装连续性状态；仅适用于对应角色，不得把后续变化提前】\n' +
+    [...latest.values()].map((item) => item.characterName + '：' + (item.outfit || '正文未明确完整穿着') + (item.change ? '；状态变化：' + item.change : '')).join('\n');
 }
 
 function attachOutfitTimeline<T extends AutoEnqueuePayload>(payload: T | null, memory: ChapterMemory | undefined, characters: CharacterCard[]): T | null {
@@ -370,7 +370,7 @@ function attachOutfitTimeline<T extends AutoEnqueuePayload>(payload: T | null, m
   const matched = characters.filter((card) => payload.characterIds.includes(card.id));
   const timelineContext = renderOutfitTimelineAt(memory, payload.paragraphIndex, matched);
   if (!timelineContext) return payload;
-  return { ...payload, contextSnippet: [payload.contextSnippet, timelineContext].filter(Boolean).join('\\n\\n').slice(0, 3800) };
+  return { ...payload, contextSnippet: [payload.contextSnippet, timelineContext].filter(Boolean).join('\n\n').slice(0, 3800) };
 }\n\nexport function generateAutoChapterPayloadsWithMemory(params: {
   mode: 'visual' | 'ai' | 'hybrid';
   memory?: ChapterMemory;
@@ -429,7 +429,7 @@ function attachOutfitTimeline<T extends AutoEnqueuePayload>(payload: T | null, m
     const timelineContext = renderOutfitTimelineAt(memory, index, matched);
     return buildLocalAutoPayload({
       book: params.book, chapter: params.chapter, paragraphIndex: index,
-      rawSelection: raw, contextSnippet: [context, timelineContext].filter(Boolean).join('\\n\\n').slice(0, 3800), matchedChars: matched,
+      rawSelection: raw, contextSnippet: [context, timelineContext].filter(Boolean).join('\n\n').slice(0, 3800), matchedChars: matched,
       scheme: params.scheme, endpoint: params.endpoint,
       defaultPromptMode: params.defaultPromptMode, customFocus: params.customFocus, audience: params.audience,
     });
@@ -550,7 +550,7 @@ export function generateAutoParagraphPayloadWithMemory(params: {
     .filter(Boolean).join('\n').slice(0, 1200);
   return buildLocalAutoPayload({
     book: params.book, chapter: params.chapter, paragraphIndex: index,
-    rawSelection: raw, contextSnippet: [context, renderOutfitTimelineAt(memory, index, matchCharactersInText(raw, params.characters, params.book.id))].filter(Boolean).join('\\n\\n').slice(0, 3800),
+    rawSelection: raw, contextSnippet: [context, renderOutfitTimelineAt(memory, index, matchCharactersInText(raw, params.characters, params.book.id))].filter(Boolean).join('\n\n').slice(0, 3800),
     matchedChars: matchCharactersInText(raw, params.characters, params.book.id),
     scheme: params.scheme, endpoint: params.endpoint,
     defaultPromptMode: params.defaultPromptMode, customFocus: params.customFocus, audience: params.audience,
