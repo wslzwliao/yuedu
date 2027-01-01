@@ -198,7 +198,7 @@ export function prepareTwinTailClientBody(
     } catch { /* Diagnostics must never affect request delivery. */ }
   };
   if (!twinTailEnabled) {
-    diagnostic('bypass', 'external-plugin-disabled');
+    diagnostic('bypass', input.bypassTwinTail === true ? 'consistency-audit-bypass' : 'external-plugin-disabled');
     return { endpoint: provider.endpoint, body: provider.body, requestId };
   }
   if (!host) {
