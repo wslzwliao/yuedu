@@ -68,9 +68,11 @@ const twinTailResult = parseTwinTailCharacterAppearanceUpdates(JSON.stringify({
 assert.equal(twinTailResult.length, 1, 'existing character with empty appearance card must produce a sync candidate');
 assert.match(twinTailResult[0].appearanceTags, /blonde hair/, 'stable hair details must be synchronized');
 assert.match(twinTailResult[0].appearanceTags, /golden eyes/, 'stable eye details must be synchronized');
-assert.equal(twinTailResult[0].outfits?.length, 1, 'reusable clothing from storyboard tags must create an outfit template');
-assert.match(twinTailResult[0].outfits?.[0].description || '', /golden armor/, 'outfit template must retain armor details');
+assert.equal(
+  twinTailResult[0].outfits?.length,
+  undefined,
+  'storyboard clothing tags must not be persisted as permanent outfit templates'
+);
 assert.match(twinTailResult[0].visualTextDetails || '', /permanent magical tattoo crest/, 'explicit fixed marks must be synchronized');
-assert.doesNotMatch(twinTailResult[0].outfits?.[0].description || '', /standing|confident smile/, 'pose and expression must not enter outfit archive');
 
 console.log('Scheme aspect and character sync tests passed.');
