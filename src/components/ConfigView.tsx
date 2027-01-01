@@ -2100,38 +2100,6 @@ export function ConfigView(props: ConfigViewProps) {
               将模型、画师串/质量词、负面词、采样参数与画幅打包成方案，按小说一键切换
             </p>
 
-            <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 space-y-3">
-              <div>
-                <h3 className="text-sm font-semibold">服装风格倾向</h3>
-                <p className="text-xs text-[var(--text-muted)] mt-1">仅在正文和角色档案没有明确服装细节、需要 AI 补充设计时生效。不会覆盖角色已有服装或当前穿着记忆。</p>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                {([
-                  { value: 'conservative', label: '保守', description: '端庄、覆盖度较高，减少暴露设计' },
-                  { value: 'moderate', label: '适中', description: '兼顾角色设定、剧情和服装美感' },
-                  { value: 'open', label: '开放', description: '偏向性感、开放式和较高露肤度设计' },
-                ] as const).map((option) => {
-                  const selected = (readerSettings.clothingStylePreference || 'moderate') === option.value;
-                  return (
-                    <button
-                      key={option.value}
-                      type="button"
-                      onClick={() => onSetReaderSettings({ clothingStylePreference: option.value })}
-                      aria-pressed={selected}
-                      className={`rounded-lg border p-3 text-left transition-colors ${
-                        selected
-                          ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
-                          : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] hover:border-[var(--accent)]'
-                      }`}
-                    >
-                      <span className="block text-sm font-medium">{option.label}{selected ? ' · 当前' : ''}</span>
-                      <span className="block text-xs text-[var(--text-muted)] mt-1">{option.description}</span>
-                    </button>
-                  );
-                })}
-              </div>
-              <p className="text-[11px] text-[var(--text-muted)]">优先级：正文明确要求 → 角色服装档案/当前穿着记忆 → 此全局倾向。此设置不改变画面尺度或剧情内容。</p>
-            </section>
             <button
               type="button"
               onClick={() => {
@@ -2576,6 +2544,42 @@ export function ConfigView(props: ConfigViewProps) {
                         }} disabled={characterOutfitDrafts[char.id] === undefined} className="h-8 px-3 rounded-lg bg-[var(--accent)] text-white text-xs font-medium disabled:opacity-40 shrink-0">保存服装档案</button>
                       </div>
                     </label>
+                    <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 space-y-2">
+                      <div>
+                        <span className="text-xs font-medium text-[var(--text-primary)]">该角色的服装风格倾向</span>
+                        <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">只影响这名角色在正文和服装档案未说明时的补充设计；不会覆盖已有服装或当前穿着。</p>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        {([
+                          { value: 'conservative', label: '保守', description: '端庄、覆盖度较高' },
+                          { value: 'moderate', label: '适中', description: '兼顾设定与美感' },
+                          { value: 'open', label: '开放', description: '更性感、较高露肤度' },
+                        ] as const).map((option) => {
+                          const selected = (char.clothingStylePreference || 'moderate') === option.value;
+                          return (
+                            <button
+                              key={option.value}
+                              type="button"
+                              onClick={() => updateChar({ clothingStylePreference: option.value })}
+                              aria-pressed={selected}
+                              className={`min-w-0 flex items-start gap-2 rounded-lg border p-3 text-left transition-colors ${
+                                selected
+                                  ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                                  : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[var(--accent)]'
+                              }`}
+                            >
+                              <span className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
+                                selected ? 'border-[var(--accent)] bg-[var(--accent)] text-white' : 'border-[var(--text-muted)]'
+                              }`}>{selected ? <Check className="h-3 w-3" /> : null}</span>
+                              <span className="min-w-0">
+                                <span className="block text-xs font-medium">{option.label}</span>
+                                <span className="mt-0.5 block text-[11px] leading-snug text-[var(--text-muted)]">{option.description}</span>
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </section>
                     <label className="block">
                       <span className="text-xs text-[var(--text-muted)] block mb-1">固定视觉文字 / 纹身 / 印记（中文或英文）</span>
                       <textarea
