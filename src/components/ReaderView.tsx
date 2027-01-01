@@ -450,7 +450,7 @@ export function ReaderView({
   const autoTriggeredKeysRef = useRef<Set<string>>(new Set());
   const manualChapterGenLockRef = useRef<Set<string>>(new Set());
   const recentAutoTextsRef = useRef<Map<string, string[]>>(new Map());
-  const forwardPageCountRef = useRef(0);
+  const forwardPageCountByChapterRef = useRef<Map<string, number>>(new Map());
   const furthestPageByChapterRef = useRef<Map<string, number>>(new Map());
   const pendingPageAutoGenRef = useRef(false);
 
@@ -972,17 +972,21 @@ export function ReaderView({
     onEnqueueImage,
   ]);
 
-  // Reset forward page counter & visited page watermark when switching books or changing interval settings
+  // Restore independent reading watermarks and unfinished interval counts per book/chapter.
   useEffect(() => {
-    forwardPageCountRef.current = 0;
-    pendingPageAutoGenRef.current = false;
+    forwardPageCountByChapterRef.current.clear();
     furthestPageByChapterRef.current.clear();
-  }, [
-    book?.id,
-    readerSettings.autoGenEnabled,
-    readerSettings.autoGenPageIntervalEnabled,
-    readerSettings.autoGenPageInterval,
-  ]);
+    const prefix = book ? `${book.id}:` : '';
+    for (const [key, value] of Object.entries(readerSettings.autoGenPageProgress || {})) {
+      if (!prefix || !key.startsWith(prefix) || !value || typeof value !== 'object') continue;
+      const furthest = Number(value.furthestPage);
+      const count = Number(value.forwardCount);
+      const chapterId = key.slice(prefix.length);
+      if (Number.isFinite(furthest) && furthest >= 0) furthestPageByChapterRef.current.set(chapterId, Math.floor(furthest));
+      if (Number.isFinite(count) && count >= 0) forwardPageCountByChapterRef.current.set(chapterId, Math.floor(count));
+    }
+    pendingPageAutoGenRef.current = false;
+  }, [book?.id, readerSettings.autoGenPageProgress]);
 
   // Trigger chapter auto-illustration once per chapter when enabled
   useEffect(() => {
@@ -1342,8 +1346,10 @@ export function ReaderView({
     scheduleProgressSave(chapterIndex, visiblePara);
 
     if (!pendingPageAutoGenRef.current) return;
+    if (!book || !chapter) { pendingPageAutoGenRef.current = false; return; }
+    // Let chapter-level generation and its queued image tasks finish first.
+    if (queueTasks.some((task) => task.chapterId === chapter.id && task.status !== 'done' && task.status !== 'error')) return;
     pendingPageAutoGenRef.current = false;
-    if (!book || !chapter) return;
     if (!readerSettings.autoGenEnabled || !readerSettings.autoGenPageIntervalEnabled) return;
 
     const leadPages = clampNumber(Math.round(readerSettings.autoGenPageLead ?? 2), 1, 12);
@@ -1374,12 +1380,12 @@ export function ReaderView({
     ): { window: number[]; anchor: number; excluded: Set<number> } | null => {
       const excluded = getExcludedSet(targetCh);
       const validWindow = candidateIndices.filter((i) => i >= 0 && i < targetCh.paragraphs.length);
+      const minGap = Math.max(0, Math.round(readerSettings.autoGenMinImageGap ?? 0));
       for (const i of validWindow) {
         if (excluded.has(i)) continue;
+        if (minGap > 0 && Array.from({ length: minGap * 2 - 1 }, (_, offset) => i - minGap + 1 + offset).some((near) => excluded.has(near))) continue;
         const cleaned = applyConversion(targetCh.paragraphs[i], book.conversionMode).trim();
-        if (cleaned.length >= 18) {
-          return { window: validWindow, anchor: i, excluded };
-        }
+        if (cleaned.length >= 18) return { window: validWindow, anchor: i, excluded };
       }
       return null;
     };
@@ -1466,9 +1472,9 @@ export function ReaderView({
       fallbackToLatestFemaleScene: Boolean(readerSettings.autoGenUseAiPrompt),
       audience: readerSettings.autoGenAudience || 'neutral',
     });
-    const payload = selectedPayload
-      ? filterAutoPayloadsByMinGap([selectedPayload], targetExcluded, readerSettings.autoGenMinImageGap ?? 0)[0] || null
-      : null;
+    // The candidate selector already checks spacing; do not discard the trigger
+    // in a final filter after a suitable nearby paragraph has been selected.
+    const payload = selectedPayload || null;
     if (!payload) return;
     const useAi = Boolean(readerSettings.autoGenUseAiPrompt);
     const focusWish = readerSettings.autoGenCustomFocus.trim() || undefined;
@@ -1731,15 +1737,23 @@ export function ReaderView({
       if (crossTurn?.animate) return;
       setMenuVisible(false);
       setSelectedParagraph(null);
-      const recordForwardProgress = (isNewAdvance: boolean) => {
-        if (!isNewAdvance) return;
-        if (!readerSettings.autoGenEnabled || !readerSettings.autoGenPageIntervalEnabled) return;
+      const recordForwardProgress = (chapterId: string, nextPage: number, isNewAdvance: boolean) => {
+        if (!isNewAdvance || !book || !readerSettings.autoGenEnabled || !readerSettings.autoGenPageIntervalEnabled) return;
+        const progressKey = `${book.id}:${chapterId}`;
+        const nextCount = (forwardPageCountByChapterRef.current.get(chapterId) || 0) + 1;
         const threshold = clampNumber(Math.round(readerSettings.autoGenPageInterval || 5), 1, 20);
-        forwardPageCountRef.current += 1;
-        if (forwardPageCountRef.current >= threshold) {
-          forwardPageCountRef.current = 0;
-          pendingPageAutoGenRef.current = true;
-        }
+        const completed = nextCount >= threshold;
+        const forwardCount = completed ? 0 : nextCount;
+        forwardPageCountByChapterRef.current.set(chapterId, forwardCount);
+        const progress = {
+          ...(readerSettings.autoGenPageProgress || {}),
+          [progressKey]: {
+            furthestPage: Math.max(nextPage, furthestPageByChapterRef.current.get(chapterId) ?? nextPage),
+            forwardCount,
+          },
+        };
+        onUpdateReaderSettings({ autoGenPageProgress: progress });
+        if (completed) pendingPageAutoGenRef.current = true;
       };
 
       if (delta === 1) {
@@ -1747,7 +1761,8 @@ export function ReaderView({
           const nextPage = Math.min(totalPages - 1, pageIndex + 1);
           let isNewAdvance = false;
           if (chapter) {
-            const curFurthest = furthestPageByChapterRef.current.get(chapter.id);
+            const savedProgress = readerSettings.autoGenPageProgress?.[`${book?.id || ''}:${chapter.id}`];
+            const curFurthest = furthestPageByChapterRef.current.get(chapter.id) ?? savedProgress?.furthestPage;
             const baseline = curFurthest !== undefined ? curFurthest : pageIndex;
             if (nextPage > baseline) {
               furthestPageByChapterRef.current.set(chapter.id, nextPage);
@@ -1756,17 +1771,19 @@ export function ReaderView({
               furthestPageByChapterRef.current.set(chapter.id, baseline);
             }
           }
-          recordForwardProgress(isNewAdvance);
+          if (chapter) recordForwardProgress(chapter.id, nextPage, isNewAdvance);
           setPageIndex(nextPage);
         } else if (chapterIndex < chapters.length - 1) {
           if (chapter && !furthestPageByChapterRef.current.has(chapter.id)) {
             furthestPageByChapterRef.current.set(chapter.id, pageIndex);
           }
-          const isNewChapter = Boolean(nextChapter && !furthestPageByChapterRef.current.has(nextChapter.id));
-          if (isNewChapter && nextChapter) {
-            furthestPageByChapterRef.current.set(nextChapter.id, 0);
+          const nextSaved = nextChapter ? readerSettings.autoGenPageProgress?.[`${book?.id || ''}:${nextChapter.id}`] : undefined;
+          const isNewChapter = Boolean(nextChapter && !furthestPageByChapterRef.current.has(nextChapter.id) && nextSaved === undefined);
+          if (nextChapter && !furthestPageByChapterRef.current.has(nextChapter.id)) {
+            furthestPageByChapterRef.current.set(nextChapter.id, nextSaved?.furthestPage ?? 0);
+            forwardPageCountByChapterRef.current.set(nextChapter.id, nextSaved?.forwardCount ?? 0);
           }
-          recordForwardProgress(isNewChapter);
+          if (nextChapter) recordForwardProgress(nextChapter.id, 0, isNewChapter);
           startCrossTurn('next', dragStartOffsetX ?? 0);
         }
       } else if (pageIndex > 0) {
@@ -1793,6 +1810,8 @@ export function ReaderView({
       readerSettings.autoGenEnabled,
       readerSettings.autoGenPageIntervalEnabled,
       readerSettings.autoGenPageInterval,
+      readerSettings.autoGenPageProgress,
+      onUpdateReaderSettings,
       startCrossTurn,
     ]
   );
