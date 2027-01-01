@@ -41,6 +41,7 @@ export function buildCharacterConsistencyReference(
   characters: CharacterCard[],
   memoryRecords: CharacterMemoryRecord[] = [],
 ): CharacterConsistencyReference {
+  if (characters.length === 0) return { text: '', hasExplicitAgeOrBodyFacts: false };
   const rows: string[] = [];
   let hasExplicitAgeOrBodyFacts = false;
   for (const character of characters) {
