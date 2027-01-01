@@ -280,7 +280,7 @@ export function ConfigView(props: ConfigViewProps) {
   const [translatingCharacterId, setTranslatingCharacterId] = useState<string | null>(null);
   const [characterAppearanceDrafts, setCharacterAppearanceDrafts] = useState<Record<string, { appearanceTags: string; appearanceDescriptionZh: string }>>({});
   const [characterOutfitDrafts, setCharacterOutfitDrafts] = useState<Record<string, string>>({});
-  const autoCharacterTranslationIdsRef = useRef<Set<string>>(new Set());
+  const [batchTranslationLoading, setBatchTranslationLoading] = useState(false);
   const [editingPresetId, setEditingPresetId] = useState(activePresetId || presets[0]?.id || '');
 
   // SillyTavern preset import preview & collapsible section state
@@ -346,35 +346,61 @@ export function ConfigView(props: ConfigViewProps) {
     setTimeout(() => setStatusMessage(''), 3500);
   };
 
-  useEffect(() => {
-    const missingChinese = characters.filter((char) =>
-      char.appearanceTags.trim() &&
-      !char.appearanceDescriptionZh?.trim() &&
-      !autoCharacterTranslationIdsRef.current.has(char.id)
-    );
-    if (missingChinese.length === 0) return;
-    void (async () => {
-      for (const char of missingChinese) {
-        autoCharacterTranslationIdsRef.current.add(char.id);
-        try {
-          const translated = await translatePromptText(char.appearanceTags, 'zh', openaiConfig);
-          if (!/[\u4e00-\u9fff]/.test(translated.text)) continue;
-          setCharacterAppearanceDrafts((previous) => ({
-            ...previous,
-            [char.id]: {
-              appearanceTags: previous[char.id]?.appearanceTags ?? char.appearanceTags,
-              appearanceDescriptionZh: previous[char.id]?.appearanceDescriptionZh?.trim()
-                ? previous[char.id].appearanceDescriptionZh
-                : translated.text.trim(),
-            },
-          }));
-        } catch {
-          // Keep the English source intact; the user can retry with the manual translation button.
+  const translateScopedCharacters = async (scopedChars: CharacterCard[]) => {
+    const targets = scopedChars.filter((char) => {
+      const draft = characterAppearanceDrafts[char.id];
+      return char.appearanceTags.trim() &&
+        !(draft?.appearanceDescriptionZh?.trim() || char.appearanceDescriptionZh?.trim());
+    });
+    if (targets.length === 0) { notify('当前分组没有待翻译的角色'); return; }
+    if (translatingCharacterId || batchTranslationLoading) return;
+    setBatchTranslationLoading(true);
+    let completed = 0;
+    try {
+      for (let offset = 0; offset < targets.length; offset += 3) {
+        const batch = targets.slice(offset, offset + 3);
+        const source = [
+          '请将以下角色的英文生图外貌提示词分别翻译成简体中文。',
+          '必须逐个保留每个角色的标记，严格按原顺序输出；每个角色单独一段。',
+          '输出格式必须是 [[CHARACTER:角色ID]] 中文译文。不要添加说明，不要遗漏或改写标记。',
+          ...batch.map((char) => '[[CHARACTER:' + char.id + ']]\n' + char.appearanceTags.trim()),
+        ].join('\n\n');
+        const translated = await translatePromptText(source, 'zh', openaiConfig);
+        const parsed = new Map<string, string>();
+        const pattern = /\[\[CHARACTER:([^\]]+)\]\]\s*([\s\S]*?)(?=\[\[CHARACTER:|$)/g;
+        let match: RegExpExecArray | null;
+        while ((match = pattern.exec(translated.text)) !== null) {
+          const value = match[2].trim();
+          if (value && /[\u4e00-\u9fff]/.test(value)) parsed.set(match[1], value);
         }
+        if (batch.some((char) => !parsed.has(char.id))) {
+          throw new Error('批量译文的角色标记不完整，已停止本批保存；请改用单个翻译，避免译文对应错位');
+        }
+        setCharacterAppearanceDrafts((previous) => {
+          const next = { ...previous };
+          for (const char of batch) next[char.id] = { appearanceTags: char.appearanceTags, appearanceDescriptionZh: parsed.get(char.id)! };
+          return next;
+        });
+        completed += batch.length;
       }
-    })();
-  }, [characters, openaiConfig]);
+      notify('已完成 ' + completed + ' 位角色的中文翻译，结果暂存中；确认后点击统一保存');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : '批量角色翻译失败，已保留此前成功批次');
+    } finally { setBatchTranslationLoading(false); }
+  };
 
+  const saveScopedCharacterTranslations = (scopedChars: CharacterCard[]) => {
+    const scopedIds = new Set(scopedChars.map((char) => char.id));
+    const pending = characters.filter((char) => scopedIds.has(char.id) && characterAppearanceDrafts[char.id]?.appearanceDescriptionZh?.trim());
+    if (pending.length === 0) { notify('当前分组没有待保存的翻译结果'); return; }
+    onSetCharacters(characters.map((char) => {
+      if (!scopedIds.has(char.id)) return char;
+      const draft = characterAppearanceDrafts[char.id];
+      return draft?.appearanceDescriptionZh?.trim() ? { ...char, appearanceTags: draft.appearanceTags, appearanceDescriptionZh: draft.appearanceDescriptionZh.trim() } : char;
+    }));
+    setCharacterAppearanceDrafts((previous) => { const next = { ...previous }; for (const char of pending) delete next[char.id]; return next; });
+    notify('已保存 ' + pending.length + ' 位角色的外貌翻译');
+  };
   const translateCharacterAppearance = async (char: CharacterCard) => {
     const draft = characterAppearanceDrafts[char.id] || {
       appearanceTags: char.appearanceTags,
@@ -2514,7 +2540,7 @@ export function ConfigView(props: ConfigViewProps) {
                         rows={2}
                         value={appearanceDraft.appearanceDescriptionZh}
                         onChange={(e) => updateChar({ appearanceDescriptionZh: e.target.value })}
-                        placeholder="已有英文提示词时会自动翻译到这里；也可以自行修改"
+                        placeholder="可手动翻译或使用上方批量翻译；翻译结果确认后再保存"
                         className="w-full p-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
                       />
                     </label>
@@ -2831,6 +2857,16 @@ export function ConfigView(props: ConfigViewProps) {
               )}
             </div>
 
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <button type="button" onClick={() => void translateScopedCharacters(scopedChars)}
+                disabled={batchTranslationLoading || !!translatingCharacterId || !scopedChars.some((char) => char.appearanceTags.trim() && !characterAppearanceDrafts[char.id]?.appearanceDescriptionZh?.trim() && !char.appearanceDescriptionZh?.trim())}
+                className="h-9 px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--accent)] disabled:opacity-40">
+                {batchTranslationLoading ? '批量翻译中…' : '批量翻译本组缺失中文的角色'}
+              </button>
+              <button type="button" onClick={() => saveScopedCharacterTranslations(scopedChars)}
+                disabled={batchTranslationLoading || !scopedChars.some((char) => characterAppearanceDrafts[char.id]?.appearanceDescriptionZh?.trim())}
+                className="h-9 px-3 rounded-lg bg-[var(--accent)] text-white text-xs font-medium disabled:opacity-40">保存本组暂存译文</button>
+            </div>
             {activeCharBook && (
               <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 space-y-3">
                 <div>
