@@ -991,6 +991,14 @@ export function ReaderView({
     // also runs after every forward-page counter persistence.
   }, [book?.id, readerSettings.autoGenPageProgress]);
 
+  // A book switch invalidates pending page-turn work from the previous book.
+  // Progress persistence within the same book must never clear an active trigger.
+  useEffect(() => {
+    pendingPageAutoGenRef.current = false;
+    pendingPageTraceByChapterRef.current.clear();
+    autoPageTraceByParagraphRef.current.clear();
+  }, [book?.id]);
+
   // Trigger chapter auto-illustration once per chapter when enabled
   useEffect(() => {
     if (!book || !chapter) return;
