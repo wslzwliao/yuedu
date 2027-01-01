@@ -117,6 +117,8 @@ export interface TwinTailClientRequestInput {
   caller?: string;
   requestId?: string;
   twinTailToolTransport?: boolean;
+  /** yuedu-specific minimum output budget for detected Gemini 4 BaiBai-Image Tag tasks. */
+  twinTailBaiBaiImageMaxTokens?: number;
   /** Internal consistency-audit calls must not pass through TwinTail's native request transformer. */
   bypassTwinTail?: boolean;
 }
@@ -165,6 +167,27 @@ export function prepareTwinTailClientBody(
   input: TwinTailClientRequestInput,
 ): { endpoint: string; body?: Record<string, unknown>; result?: Record<string, unknown>; requestId: string } {
   const twinTailEnabled = isTwinTailExternalPluginEnabled() && input.bypassTwinTail !== true;
+  const manualProfile = (() => {
+    try {
+      const value = window.localStorage.getItem('yuedu:twintail:modelProfileOverride') || 'auto';
+      return ['4a', '4h', 'he', '4c', '4n', '38f'].includes(value) ? value : 'auto';
+    } catch { return 'auto'; }
+  })();
+  const isGemini4Profile = ['4a', '4h', 'he', '4c', '4n'].includes(manualProfile)
+    || /gemini[-_.\\s]*4/i.test(input.model);
+  const isBaiBaiImageTag = isTwinTailBaiBaiImageRequest(
+    input.messages as unknown as PipelineMessage[],
+    input.model,
+  );
+  const configuredBaiBaiImageMaxTokens = Math.min(
+    65536,
+    Math.max(2400, Math.floor(input.twinTailBaiBaiImageMaxTokens ?? 2400)),
+  );
+  const applyBaiBaiImageOutputBudget =
+    twinTailEnabled && isGemini4Profile && isBaiBaiImageTag;
+  const requestMaxTokens = applyBaiBaiImageOutputBudget
+    ? Math.max(input.maxTokens, configuredBaiBaiImageMaxTokens)
+    : input.maxTokens;
   const storyboardToolTransport = twinTailEnabled && input.twinTailToolTransport === true &&
     isTwinTailBaiBaiImageRequest(input.messages as unknown as PipelineMessage[], input.model);
   const sourceMessages = storyboardToolTransport
@@ -183,7 +206,7 @@ export function prepareTwinTailClientBody(
     model: input.model,
     messages: requestMessages,
     temperature: input.temperature,
-    maxTokens: input.maxTokens,
+    maxTokens: requestMaxTokens,
     reasoningEffort: input.reasoningEffort,
     jsonMode: input.jsonMode && !storyboardToolTransport,
     ...(storyboardToolTransport
@@ -205,6 +228,10 @@ export function prepareTwinTailClientBody(
       messageCount: input.messages.length,
       outputLimitBefore: readOutputTokenLimit(input.protocol, provider.body),
       thinkingBefore: readThinkingConfig(input.protocol, provider.body),
+      ...(applyBaiBaiImageOutputBudget ? {
+        baiBaiImageOutputLimitConfigured: configuredBaiBaiImageMaxTokens,
+        baiBaiImageOutputLimitApplied: requestMaxTokens,
+      } : {}),
       ...(input.presetId ? { presetId: input.presetId } : {}),
       ...(input.bookId ? { bookId: input.bookId } : {}),
       ...(typeof input.chapterIndex === 'number' ? { chapterIndex: input.chapterIndex } : {}),
@@ -317,12 +344,6 @@ export function prepareTwinTailClientBody(
     if (injectedStoryType) twinTailRequestBody.type = 'normal';
     // Manual profile selection is a classifier-only alias. The real provider model
     // remains unchanged in the outbound request after TwinTail has classified it.
-    const manualProfile = (() => {
-      try {
-        const value = window.localStorage.getItem('yuedu:twintail:modelProfileOverride') || 'auto';
-        return ['4a', '4h', 'he', '4c', '4n', '38f'].includes(value) ? value : 'auto';
-      } catch { return 'auto'; }
-    })();
     const originalModelValue = twinTailRequestBody.model;
     const profileAliases: Record<string, string> = {
       '4a': 'gemini-4-argon',
