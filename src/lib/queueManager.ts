@@ -626,6 +626,9 @@ class ImageQueueManager {
                 .join('\n\n')
                 .slice(0, 3800),
             },
+            ...(characterConsistencyReference.text
+              ? [{ role: 'user' as const, content: characterConsistencyReference.text }]
+              : []),
           ];
           rawOutput = await callProxy(fallbackMessages, 2200, false, '手动重试');
           parsed = parseLlmPromptOutput(rawOutput, stripTags, promptMode === 'natural');
