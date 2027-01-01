@@ -90,6 +90,8 @@ export interface ChapterMemory {
   characters: Array<{ name: string; aliases?: string[]; appearanceTags?: string; appearanceDescriptionZh?: string; state?: string; relationship?: string }>;
   scenes: Array<{ location: string; description?: string; mood?: string }>;
   visualMoments: Array<{ paragraphIndex: number; summary: string; reason?: string; sceneKey?: string }>;
+  /** Ordered chapter-local outfit changes; never copied into permanent character cards. */
+  outfitTimeline?: Array<{ paragraphIndex: number; characterName: string; outfit: string; change: string; evidence?: string }>;
   /** Chapter-specific magic, illusion, supernatural and fantastical visual phenomena. */
   fantasyElements?: string[];
   illustrationHistory: Array<{ illustrationId: string; paragraphIndex: number; summary: string; sceneKey?: string; createdAt: number }>;
