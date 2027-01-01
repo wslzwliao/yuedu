@@ -151,5 +151,16 @@ const spatialMessages = compilePresetMessages({
 });
 assert.ok(spatialMessages.some((message) => message.content.includes('人物姿势与空间关系约束')));
 assert.ok(spatialMessages.some((message) => message.content.includes('身材娇小') && message.content.includes('身材高大')));
+const spatialDisabledMessages = compilePresetMessages({
+  preset: { blocks: [] } as never,
+  promptMode: 'tags',
+  selection: '阿澄站在高大的守卫身旁。',
+  context: '',
+  matchedCharacters: spatialMessages.length ? [{ ...character, appearanceDescriptionZh: '身材娇小，身高较矮。' }] : [],
+  scheme: {} as never,
+  spatialRelationGuidanceEnabled: false,
+});
+assert.ok(!spatialDisabledMessages.some((message) => message.content.includes('人物姿势与空间关系约束')));
+assert.ok(!spatialDisabledMessages.some((message) => message.content.includes('本段角色体型与比例依据')));
 
 console.log('Character consistency checks passed.');
