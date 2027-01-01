@@ -47,7 +47,10 @@ const originalStoryboard = JSON.stringify({
     characters: [{ name: '阿澄', tag: 'adult woman, tall' }],
     customMetadata: { keep: true },
   }],
-  changes: [{ name: '阿澄', field: 'clothing', value: 'blue coat' }],
+  changes: [
+    { name: '阿澄', field: 'appearance', value: 'adult woman, tall, silver hair' },
+    { name: '阿澄', field: 'clothing', value: 'blue coat' },
+  ],
   extra: 'preserve me',
 });
 const correctedStoryboard = JSON.stringify({
@@ -58,7 +61,10 @@ const correctedStoryboard = JSON.stringify({
     characters: [{ name: '阿澄', tag: 'teenage girl, petite' }],
     customMetadata: { keep: false },
   }],
-  changes: [{ name: '阿澄', field: 'clothing', value: 'blue coat' }],
+  changes: [
+    { name: '阿澄', field: 'appearance', value: 'teenage girl, petite, silver hair' },
+    { name: '阿澄', field: 'clothing', value: 'blue coat' },
+  ],
   extra: 'must not overwrite original',
 });
 const mergedStoryboard = mergeCharacterConsistencyCorrection(originalStoryboard, correctedStoryboard, true);
@@ -68,7 +74,20 @@ assert.equal(merged.images[0].positive_prompt, '1girl, teenage girl, petite, sil
 assert.equal(merged.images[0].negative_prompt, 'low quality');
 assert.deepEqual(merged.images[0].customMetadata, { keep: true });
 assert.equal(merged.extra, 'preserve me');
-assert.deepEqual(merged.changes, JSON.parse(originalStoryboard).changes);
+assert.deepEqual(merged.changes, [
+  { name: '阿澄', field: 'appearance', value: 'teenage girl, petite, silver hair' },
+  { name: '阿澄', field: 'clothing', value: 'blue coat' },
+]);
+
+const unsafeChanges = JSON.stringify({
+  images: [{ position: 'P1', positive_prompt: '1girl, teenage girl, petite' }],
+  changes: [
+    { name: '阿澄', field: 'appearance', value: 'teenage girl, petite, silver hair' },
+    { name: '阿澄', field: 'clothing', value: 'red dress' },
+  ],
+});
+assert.equal(mergeCharacterConsistencyCorrection(originalStoryboard, unsafeChanges, true), null);
+
 
 const changedFrameCount = JSON.stringify({ images: [{ positive_prompt: 'x' }, { positive_prompt: 'y' }], changes: [] });
 assert.equal(mergeCharacterConsistencyCorrection(originalStoryboard, changedFrameCount, true), null);
