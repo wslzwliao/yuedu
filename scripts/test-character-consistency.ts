@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { parseTwinTailCharacterAppearanceUpdates } from '../src/lib/characterExtractor';
 import {
   buildCharacterConsistencyAuditMessages,
   buildCharacterConsistencyReference,
@@ -114,6 +115,17 @@ assert.equal(single.negative, 'bad anatomy');
 assert.equal(single.aspect, 'portrait');
 assert.equal(single.charCaptions[0].caption, 'teenage girl, petite');
 assert.deepEqual(single.metadata, { untouched: true });
+
+const adultCard = {
+  ...character,
+  appearanceTags: 'adult woman, tall, silver hair',
+  appearanceDescriptionZh: '成年女性，高挑身材，银色长发。',
+};
+const syncedAgeCorrection = parseTwinTailCharacterAppearanceUpdates(JSON.stringify({
+  images: [{ characters: [{ name: '阿澄', tag: 'teenage girl, petite, silver hair' }] }],
+  changes: [{ name: '阿澄', field: 'appearance', value: 'teenage girl, petite, silver hair' }],
+}), [adultCard]);
+assert.equal(syncedAgeCorrection[0]?.appearanceTags, 'teenage girl, petite, silver hair');
 
 const auditMessages = buildCharacterConsistencyAuditMessages(reference.text, originalStoryboard);
 assert.equal(auditMessages.length, 2);
