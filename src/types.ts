@@ -256,6 +256,17 @@ export interface CharacterOutfit {
   description: string;
 }
 
+export interface CharacterVisualMark {
+  type?: string;
+  location?: string;
+  silhouette?: string;
+  internalStructure?: string;
+  extensions?: string;
+  colors?: string;
+  activationState?: string;
+  originalDescription?: string;
+}
+
 export interface CharacterCard {
   id: string;
   name: string;
@@ -268,6 +279,8 @@ export interface CharacterCard {
   clothingStylePreference?: 'conservative' | 'moderate' | 'open';
   /** Persistent visible lettering, tattoos, runes or marks; exact wording may be Chinese or English. */
   visualTextDetails?: string;
+  /** Structured, backward-compatible detail fields for a single persistent visual mark. */
+  visualMark?: CharacterVisualMark;
   /** Reusable outfit templates; current wear state remains in characterMemory.currentOutfit. */
   outfits?: CharacterOutfit[];
   bookId?: string; // undefined = global
