@@ -616,6 +616,7 @@ export default function App() {
         scheme,
         endpoint: ep,
         characters,
+        readerSettings,
 
         fallbackContextSnippet: ill.recipe.contextSnippet,
       });
