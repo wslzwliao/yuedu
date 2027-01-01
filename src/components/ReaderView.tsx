@@ -987,7 +987,8 @@ export function ReaderView({
       if (Number.isFinite(furthest) && furthest >= 0) furthestPageByChapterRef.current.set(chapterId, Math.floor(furthest));
       if (Number.isFinite(count) && count >= 0) forwardPageCountByChapterRef.current.set(chapterId, Math.floor(count));
     }
-    pendingPageAutoGenRef.current = false;
+    // Do not clear a pending trigger while restoring updated progress: this effect
+    // also runs after every forward-page counter persistence.
   }, [book?.id, readerSettings.autoGenPageProgress]);
 
   // Trigger chapter auto-illustration once per chapter when enabled
@@ -1607,8 +1608,8 @@ export function ReaderView({
     pendingPageTraceByChapterRef.current.delete(chapter.id);
     recordClientDiagnostic({
       source: '自动翻页生图', stage: '队列提交',
-      outcome: 'success',
-      summary: '自动翻页生图请求已提交',
+      outcome: 'pending',
+      summary: '已调用队列提交入口，等待队列任务确认',
       requestId: traceId,
       detail: `章节=${finalChapter.title}；段落索引=${payload.paragraphIndex}`,
       bookId: book.id, chapterId: finalChapter.id,
@@ -1642,8 +1643,11 @@ export function ReaderView({
     characters,
     onEnqueueImage,
     onEnqueueFromSelection,
-    enqueueManualChapterIllustrations,
     showAutoToast,
+    chapterMemoryLoadedKey,
+    chapterMemories,
+    readerSettings.autoGenSelectionMode,
+    readerSettings.autoGenAudience,
   ]);
 
   // Correlate queued task lifecycle with the originating page-turn trigger.
