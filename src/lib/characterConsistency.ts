@@ -84,7 +84,7 @@ function parseJsonObject(raw: string): Record<string, unknown> | null {
   }
 }
 
-function promptFields(record: Record<string, unknown>): string[] {
+function promptFields(): string[] {
   return ['positive_prompt', 'positive', 'prompt', 'tag', 'danbooru', 'nl'];
 }
 
@@ -114,13 +114,13 @@ export function mergeCharacterConsistencyCorrection(
       if (!revised || typeof revised !== 'object' || Array.isArray(revised)) return source;
       const next = { ...(source as Record<string, unknown>) };
       const revisedRecord = revised as Record<string, unknown>;
-      for (const key of promptFields(next)) {
+      for (const key of promptFields()) {
         if (typeof revisedRecord[key] === 'string') next[key] = revisedRecord[key];
       }
       if (next.prompts && typeof next.prompts === 'object' && revisedRecord.prompts && typeof revisedRecord.prompts === 'object') {
         const prompts = { ...(next.prompts as Record<string, unknown>) };
         const revisedPrompts = revisedRecord.prompts as Record<string, unknown>;
-        for (const key of promptFields(prompts)) if (typeof revisedPrompts[key] === 'string') prompts[key] = revisedPrompts[key];
+        for (const key of promptFields()) if (typeof revisedPrompts[key] === 'string') prompts[key] = revisedPrompts[key];
         next.prompts = prompts;
       }
       if (Array.isArray(next.characters) && Array.isArray(revisedRecord.characters)) {
