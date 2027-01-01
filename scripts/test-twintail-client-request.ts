@@ -587,6 +587,21 @@ try {
   assert.equal(decoderOptions.captureNpcMemo, true, 'NPC memo capture remains enabled when original context is present');
   assert.deepEqual(decoderOptions.npcMemoCtx, { sessionId: 'fixture-book', userFloorIndex: -1, replyFloorIndex: -1 }, 'NPC memo context remains book-scoped');
 
+  const prepareCallsBeforeAuditBypass = prepareRequestCalls;
+  const auditBypass = prepareTwinTailClientBody({
+    protocol: 'openai',
+    baseUrl: 'https://openai-compatible.example/v1',
+    apiKey: 'test-key',
+    model: 'consistency-audit-fixture',
+    messages: [{ role: 'user', content: 'Review age and body consistency only.' }],
+    temperature: 0.4,
+    maxTokens: 1200,
+    bypassTwinTail: true,
+  });
+  assert.equal(prepareRequestCalls, prepareCallsBeforeAuditBypass, 'consistency audit bypasses TwinTail native prepareRequest');
+  assert.ok(auditBypass.body, 'consistency audit still builds a normal provider request');
+  assert.equal(diagnostics.at(-1)?.reason, 'consistency-audit-bypass', 'audit bypass has a distinct diagnostic reason');
+
   // passthrough-clean carries a valid, intentionally cleaned body and must
   // be forwarded; only true bypass/lrl-skip results should fall back untouched.
   nextPrepareKind = 'passthrough-clean';

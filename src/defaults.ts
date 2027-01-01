@@ -32,6 +32,7 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   autoGenUseAiPrompt: false,
   autoGenSelectionMode: 'visual',
   chapterMemoryEnabled: false,
+  ageBodyConsistencyEnabled: true,
   autoGenMaxSearchChars: 12000,
   autoGenPageMaxSearchChars: 2200,
   autoGenMinImageGap: 0,

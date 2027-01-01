@@ -348,6 +348,7 @@ export function ReaderView({
   onGoToShelf,
 }: ReaderViewProps) {
   const [menuVisible, setMenuVisible] = useState(false);
+  const [ageBodySettingsOpen, setAgeBodySettingsOpen] = useState(false);
   const [selectedParagraph, setSelectedParagraph] = useState<number | null>(null);
   const [selectionUnits, setSelectionUnits] = useState<SelectionUnit[]>([]);
   const [selectionCurrentPageIndices, setSelectionCurrentPageIndices] = useState<number[]>([]);
@@ -3237,9 +3238,63 @@ export function ReaderView({
                 </span>
               )}
             </button>
+            <button
+              type="button"
+              onClick={() => setAgeBodySettingsOpen(true)}
+              title="年龄与体型一致性设置"
+              aria-label="年龄与体型一致性设置"
+              className={`min-h-[40px] min-w-[40px] px-2 rounded-lg text-base hover:bg-[var(--bg-subtle)] flex items-center justify-center ${readerSettings.ageBodyConsistencyEnabled !== false ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'}`}
+            >
+              <span aria-hidden="true">🔞</span>
+            </button>
           </div>
         </div>
       </header>
+
+      {ageBodySettingsOpen && (
+        <div
+          className="fixed inset-0 z-[70] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setAgeBodySettingsOpen(false)}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="age-body-settings-title"
+            className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-hairline)] shadow-xl p-5 space-y-4"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 id="age-body-settings-title" className="text-base font-semibold">年龄与体型一致性</h2>
+                <p className="mt-1 text-xs leading-5 text-[var(--text-secondary)]">根据正文、角色卡和已有记忆中的明确资料，检查提示词是否擅自改变角色年龄或体型。</p>
+              </div>
+              <button type="button" onClick={() => setAgeBodySettingsOpen(false)} aria-label="关闭" className="h-8 w-8 shrink-0 rounded-lg hover:bg-[var(--bg-subtle)] flex items-center justify-center">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] p-3 space-y-2 text-xs leading-5 text-[var(--text-secondary)]">
+              <p>开启后，首次提示词生成完成时，如果正文或角色资料包含明确年龄、年龄阶段或体型信息，会额外请求模型进行一次复核。</p>
+              <p>复核只尝试修正年龄和体型，不主动改动服装、动作、镜头等内容；复核失败或结果不符合原结构时，仍使用第一次生成结果。</p>
+              <p>这会增加符合条件任务的模型调用次数和费用；关闭后不再发起这次额外请求。</p>
+            </div>
+            <label className="flex items-center justify-between gap-4 rounded-xl border border-[var(--border-hairline)] p-3">
+              <span className="min-w-0">
+                <span className="block text-sm font-medium">启用年龄与体型复核</span>
+                <span className="block mt-0.5 text-xs text-[var(--text-muted)]">仅在检测到明确资料时触发</span>
+              </span>
+              <input
+                type="checkbox"
+                checked={readerSettings.ageBodyConsistencyEnabled !== false}
+                onChange={(event) => onUpdateReaderSettings({ ageBodyConsistencyEnabled: event.target.checked })}
+                className="h-5 w-5 shrink-0 accent-[var(--accent)]"
+              />
+            </label>
+            <div className="flex justify-end">
+              <button type="button" onClick={() => setAgeBodySettingsOpen(false)} className="h-9 px-4 rounded-lg bg-[var(--accent)] text-white text-sm font-medium">完成</button>
+            </div>
+          </section>
+        </div>
+      )}
 
       {/* Floating Bottom Overlay Menu (toggled by single tap) */}
       <footer

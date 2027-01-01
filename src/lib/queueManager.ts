@@ -49,6 +49,7 @@ import { applyTwinTailStoryboardFramePolicy, isTwinTailBaiBaiImageRequest, parse
 import { processTwinTailResponse, prepareTwinTailClientBody } from './twintailClientRequest';
 import { isTwinTailExternalPluginEnabled } from './twintailEmbeddedHost';
 import { recordClientDiagnostic } from './clientDiagnostics';
+import { buildCharacterConsistencyAuditMessages, buildCharacterConsistencyReference, mergeCharacterConsistencyCorrection } from './characterConsistency';
 
 type Listener = (tasks: QueueTask[], newIllustration?: Illustration) => void;
 
@@ -415,6 +416,7 @@ class ImageQueueManager {
       const memoryStore = await loadCharacterMemory();
       const bookMemoryRecords = memoryStore.records.filter((r) => r.bookId === book.id);
       const chapterCastHint = formatChapterCastHint(bookMemoryRecords, chapter.index);
+      const characterConsistencyReference = buildCharacterConsistencyReference(rawSelection, matchedChars, bookMemoryRecords);
       // Keep original text/context intact; the retired cleaning layer is no longer applied.
       const cleanedSelection = rawSelection;
       const cleanedContext = contextSnippet;
@@ -458,6 +460,10 @@ class ImageQueueManager {
 
         twinTailStoryboardEnabled = isTwinTailExternalPluginEnabled() && isTwinTailBaiBaiImageRequest(compiledMessages, cloudConfig.model);
 
+        if (characterConsistencyReference.text.trim()) {
+          compiledMessages.push({ role: 'user', content: characterConsistencyReference.text });
+        }
+
 
         if (memoryContext.trim()) {
           compiledMessages.push({
@@ -496,7 +502,8 @@ class ImageQueueManager {
           msgs: typeof compiledMessages,
           tokens: number,
           allowJsonMode = true,
-          sourceLabel = '手动选区'
+          sourceLabel = '手动选区',
+          applyTwinTailStoryboardFlow = true
         ): Promise<string> => {
           let twinTailRequestId = '';
           const filtered = msgs;
@@ -505,7 +512,7 @@ class ImageQueueManager {
             // Build TwinTail's provider-specific prepared body separately for each
             // endpoint so failover across OpenAI-compatible protocols stays valid.
             const twinTailToolTransportActive =
-              twinTailStoryboardEnabled && cloudConfig.twinTailToolTransportEnabled === true;
+              applyTwinTailStoryboardFlow && twinTailStoryboardEnabled && cloudConfig.twinTailToolTransportEnabled === true;
             const { response: res } = await fetchAiWithRotation(
               cloudConfig,
               (endpoint) => {
@@ -526,6 +533,7 @@ class ImageQueueManager {
                   presetId: preset?.id,
                   caller: sourceLabel,
                   twinTailToolTransport: twinTailToolTransportActive,
+                  bypassTwinTail: !applyTwinTailStoryboardFlow,
                 });
                 twinTailRequestId = twinTailPrepared.requestId;
                 return {
@@ -541,7 +549,7 @@ class ImageQueueManager {
                   twinTailPreparedBody: twinTailPrepared?.body,
                   twinTailRequestId: twinTailPrepared.requestId,
                   twinTailToolTransportEnabled: twinTailToolTransportActive,
-                  twinTailStoryboardRequest: twinTailStoryboardEnabled,
+                  twinTailStoryboardRequest: twinTailStoryboardEnabled && applyTwinTailStoryboardFlow,
                 };
               },
               sourceLabel
@@ -618,6 +626,9 @@ class ImageQueueManager {
                 .join('\n\n')
                 .slice(0, 3800),
             },
+            ...(characterConsistencyReference.text
+              ? [{ role: 'user' as const, content: characterConsistencyReference.text }]
+              : []),
           ];
           rawOutput = await callProxy(fallbackMessages, 2200, false, '手动重试');
           parsed = parseLlmPromptOutput(rawOutput, stripTags, promptMode === 'natural');
@@ -625,6 +636,42 @@ class ImageQueueManager {
 
         if (parsed.rejectedReason) {
           throw new Error(parsed.rejectedReason);
+        }
+
+        if (input.readerSettings?.ageBodyConsistencyEnabled !== false && characterConsistencyReference.hasExplicitAgeOrBodyFacts && rawOutput.trim()) {
+          try {
+            const auditMessages = buildCharacterConsistencyAuditMessages(characterConsistencyReference.text, rawOutput);
+            const auditedOutput = await callProxy(
+              auditMessages as typeof compiledMessages,
+              6000,
+              true,
+              '角色年龄体型一致性复核',
+              false
+            );
+            const correctedOutput = mergeCharacterConsistencyCorrection(rawOutput, auditedOutput, twinTailStoryboardEnabled);
+            if (correctedOutput) {
+              const previousOutput = rawOutput;
+              rawOutput = correctedOutput;
+              parsed = parseLlmPromptOutput(rawOutput, stripTags, promptMode === 'natural');
+              if (twinTailStoryboardEnabled && !validateTwinTailStoryboard(parseTwinTailStoryboardOutput(rawOutput, promptMode === 'natural'))) {
+                console.info('[yuedu:character-consistency]', { requestId: task.id, outcome: 'corrected', mode: 'storyboard' });
+              } else if (!twinTailStoryboardEnabled && parsed.positive) {
+                console.info('[yuedu:character-consistency]', { requestId: task.id, outcome: rawOutput === previousOutput ? 'unchanged' : 'corrected', mode: 'single' });
+              } else {
+                rawOutput = previousOutput;
+                parsed = parseLlmPromptOutput(rawOutput, stripTags, promptMode === 'natural');
+                console.warn('[yuedu:character-consistency]', { requestId: task.id, outcome: 'discarded-invalid-correction' });
+              }
+            } else {
+              console.info('[yuedu:character-consistency]', { requestId: task.id, outcome: 'no-valid-correction', mode: twinTailStoryboardEnabled ? 'storyboard' : 'single' });
+            }
+          } catch (error) {
+            console.warn('[yuedu:character-consistency]', {
+              requestId: task.id,
+              outcome: 'audit-failed-original-preserved',
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
         }
 
         if (!parsed.positive && !(twinTailStoryboardEnabled && parseTwinTailStoryboardOutput(rawOutput, promptMode === 'natural'))) {
