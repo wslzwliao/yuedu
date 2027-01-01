@@ -69,7 +69,7 @@
 
 - 当前开发分支：`feature/character-consistency-check`。开始前已从当时 `main` HEAD `20ea55761e9d2e211980794933f977f03f6dc01a` 创建完整备份分支：`backup/age-body-check-2027-01-01`。本轮修改暂不合并回 `main`。
 - `src/lib/characterConsistency.ts` 负责生成前建立证据基准、生成后复核提示词，以及受限合并复核结果。
-- 生成前：从本次目标正文中提取明确点名角色的句子；结合角色卡 `appearanceDescriptionZh`、`appearanceTags`、`note` 和本书角色记忆 `appearance`，整理每个匹配角色的年龄/年龄阶段与体型证据。没有明确证据的字段标记为未知，不推断年龄或身材。
+- 生成前：从本次目标正文中提取明确点名角色的句子，并在不与其他已匹配角色混淆时补充相邻句中的年龄/体型证据；识别阿拉伯数字年龄、中文年龄阶段/年龄表达、英文年龄阶段、身高体重和中英文体型描述。结合角色卡 `appearanceDescriptionZh`、`appearanceTags`、`note` 和本书角色记忆 `appearance`，整理每个匹配角色的年龄/年龄阶段与体型证据。没有明确证据的字段标记为未知，不推断年龄或身材。
 - 基准会作为独立 user 消息加入 AI 提炼请求；TwinTail 任务识别在注入该基准前完成，避免改变原版任务识别签名。现有年龄规则和原生预设仍保留。
 - 生成后：仅当基准中确实识别到明确年龄或体型证据时，才额外调用一次同一 AI 配置进行一致性复核。复核只检查年龄/年龄阶段、身高和体型，不重新创作场景。
 - 复核请求通过 `prepareTwinTailClientBody({ bypassTwinTail: true })` 走同一服务商协议，但明确旁路 TwinTail 原生 `prepareRequest`，避免复核请求被再次改写成插图任务；正常首次生成仍完整走原 TwinTail 处理链。
@@ -77,6 +77,7 @@
 - TwinTail 复核结果必须保持原分镜数量，并且 `changes` 完全一致；结构不符、字段无法解析、复核请求失败时，丢弃复核结果并保留第一次生成结果，不让校验失败阻断原本生图流程。
 - 复核规则明确禁止为通过审核而更改年龄、把未成年角色改写成成年人、添加性化内容或规避服务商审核。它是角色设定一致性检查，不是审核绕过功能。
 - 测试脚本：`npm run test:character-consistency`；`npm run test:twintail-client-request` 增加了复核请求不经过 TwinTail 原生 `prepareRequest` 的旁路测试。
+- 本轮尚未取得实际测试通过结果：GitHub Actions 对本轮提交没有返回 workflow run；当前执行环境无法连接 GitHub 克隆仓库，因此尚未运行本地 lint/build/测试。不要将其标记为已通过。
 - 回滚方式：切换到 `backup/age-body-check-2027-01-01` 即可恢复本轮修改前的完整仓库状态；当前 feature 分支与 main 隔离。
 
 ## TwinTail 适配要点
