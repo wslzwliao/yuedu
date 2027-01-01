@@ -62,15 +62,21 @@ export function buildCharacterConsistencyReference(
     const sentences = sourceSentences(targetText, aliases, otherNames);
     const memory = memoryRecords.find((record) => record.characterId === character.id);
     const profile = profileText(character, memory);
-    const ageEvidence = [...sentences, profile].filter((value) => AGE_PATTERNS.some((pattern) => pattern.test(value)));
-    const bodyEvidence = [profile, ...sentences].filter((value) => BODY_PATTERNS.some((pattern) => pattern.test(value)));
-    if (ageEvidence.length || bodyEvidence.length) hasExplicitAgeOrBodyFacts = true;
+    const ageStoryEvidence = sentences.filter((value) => AGE_PATTERNS.some((pattern) => pattern.test(value)));
+    const ageProfileEvidence = profile && AGE_PATTERNS.some((pattern) => pattern.test(profile)) ? [profile] : [];
+    const bodyStoryEvidence = sentences.filter((value) => BODY_PATTERNS.some((pattern) => pattern.test(value)));
+    const bodyProfileEvidence = profile && BODY_PATTERNS.some((pattern) => pattern.test(profile)) ? [profile] : [];
+    if (ageStoryEvidence.length || ageProfileEvidence.length || bodyStoryEvidence.length || bodyProfileEvidence.length) {
+      hasExplicitAgeOrBodyFacts = true;
+    }
     rows.push([
       '角色：' + character.name,
       '正文中与该角色直接关联的原文：' + (sentences.join(' | ') || '本段未找到直接点名句；不得仅凭其他角色线索推断。'),
+      '正文年龄证据（最高优先级）：' + (ageStoryEvidence.join(' | ') || '正文没有明确年龄/年龄阶段证据。'),
+      '角色卡年龄证据（仅作辅助，若与正文冲突则服从正文）：' + (ageProfileEvidence.join(' | ') || '角色卡没有明确年龄/年龄阶段证据。'),
       '角色卡/连续性外貌资料：' + (profile || '暂无明确资料'),
-      '可识别的年龄证据：' + (ageEvidence.join(' | ') || '没有明确年龄/年龄阶段证据，保持未知，不得自行补成年或幼龄设定。'),
-      '可识别的体型证据：' + (bodyEvidence.join(' | ') || '没有明确体型证据，不得自行编造或改变既定体型。'),
+      '正文体型证据：' + (bodyStoryEvidence.join(' | ') || '正文没有明确体型证据。'),
+      '角色卡体型证据（仅作辅助，若与正文冲突则服从正文）：' + (bodyProfileEvidence.join(' | ') || '角色卡没有明确体型证据。'),
     ].join('\n'));
   }
   return {
