@@ -307,6 +307,8 @@ export interface ReaderSettings {
   bgImageOpacity?: number;
   bgImageTextTone?: 'auto' | 'dark' | 'light';
   manualGenPreference?: string;
+  /** Global preference used only when AI needs to fill in unspecified outfit design details. */
+  clothingStylePreference?: 'conservative' | 'moderate' | 'open';
   inlineIllustrationWidth?: number;
   inlineIllustrationMaxHeight?: number;
   imageRoutingMode?: ImageRoutingMode;
