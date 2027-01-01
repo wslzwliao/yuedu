@@ -938,7 +938,7 @@ export function ReaderView({
       const recent = recentAutoTextsRef.current.get(targetChapter.id) || [];
       recentAutoTextsRef.current.set(targetChapter.id, [...recent.slice(-9), payload.rawSelection]);
       if (useAi) {
-        onEnqueueFromSelection(targetChapter, payload.paragraphIndex, payload.rawSelection, focusWish, 'single');
+        onEnqueueFromSelection(targetChapter, payload.paragraphIndex, payload.rawSelection, [focusWish, payload.contextSnippet].filter(Boolean).join('\n\n') || undefined, 'single');
       } else {
         onEnqueueImage(payload);
       }
@@ -1040,9 +1040,9 @@ export function ReaderView({
       recentAutoTextsRef.current.set(chapter.id, [...prevList.slice(-9), payload.rawSelection]);
       if (useAi) {
 
-        const sceneWish = [focusWish, payload.requiresContextualInference ? "【自动选段剧情推断模式】结合目标正文及紧邻前后文，优先围绕所选偏向对应的角色推断其当前合理状态，但偏向仅决定画面优先级，绝不改变角色身份、性别、年龄、体型或服装风格。若画面实际出现异性角色，必须按正文和角色卡准确绘制其性别特征、体型、发型及服装，不得把男性女性化或把女性男性化；男性角色不得无依据出现裙装、吊带袜、腿环、裸露大腿或女性化服饰，优先完整保留角色原有裤装、长袍、护腿及衣摆结构。不得只复述原文，也不得创造新事件、改变地点或改写事件结果。" : ''].filter(Boolean).join('\n');
+        const sceneWish = [focusWish, payload.contextSnippet, payload.requiresContextualInference ? "【自动选段剧情推断模式】结合目标正文及紧邻前后文，优先围绕所选偏向对应的角色推断其当前合理状态，但偏向仅决定画面优先级，绝不改变角色身份、性别、年龄、体型或服装风格。若画面实际出现异性角色，必须按正文和角色卡准确绘制其性别特征、体型、发型及服装，不得把男性女性化或把女性男性化；男性角色不得无依据出现裙装、吊带袜、腿环、裸露大腿或女性化服饰，优先完整保留角色原有裤装、长袍、护腿及衣摆结构。不得只复述原文，也不得创造新事件、改变地点或改写事件结果。" : ''].filter(Boolean).join('\n');
 
-        onEnqueueFromSelection(chapter, payload.paragraphIndex, payload.rawSelection, sceneWish || undefined, 'single');
+        onEnqueueFromSelection(chapter, payload.paragraphIndex, payload.rawSelection, sceneWish || payload.contextSnippet || undefined, 'single');
       } else {
         onEnqueueImage(payload);
       }
