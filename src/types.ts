@@ -316,6 +316,8 @@ export interface ReaderSettings {
   chapterMemoryEnabled?: boolean;
   /** Whether to run the optional post-generation age/body consistency audit. */
   ageBodyConsistencyEnabled?: boolean;
+  /** Whether to add prompt guidance for character poses, spatial relations and relative body proportions. */
+  spatialRelationGuidanceEnabled?: boolean;
   /** Long chapters are only scanned up to this many source characters in automatic mode. */
   autoGenMaxSearchChars?: number;
   /** Page-turn selection scans a much smaller local window for a single illustration. */
