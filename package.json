@@ -28,7 +28,8 @@
     "test:chapter-memory-ai": "tsx scripts/test-chapter-memory-ai.ts",
     "test:chapter-memory-history": "tsx scripts/test-chapter-memory-history.ts",
     "test:auto-selection": "tsx scripts/test-auto-selection.ts",
-    "test:scheme-aspect-character-sync": "tsx scripts/test-scheme-aspect-character-sync.ts"
+    "test:scheme-aspect-character-sync": "tsx scripts/test-scheme-aspect-character-sync.ts",
+    "test:character-consistency": "tsx scripts/test-character-consistency.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
