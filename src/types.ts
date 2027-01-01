@@ -318,6 +318,8 @@ export interface ReaderSettings {
   autoGenMaxSearchChars?: number;
   /** Page-turn selection scans a much smaller local window for a single illustration. */
   autoGenPageMaxSearchChars?: number;
+  /** Per-book/per-chapter page-turn watermark and unspent interval count. */
+  autoGenPageProgress?: Record<string, { furthestPage: number; forwardCount: number }>;
   /** Minimum paragraph distance between generated illustrations; 0 disables spacing enforcement. */
   autoGenMinImageGap?: number;
   bgImageDataUrl?: string;
