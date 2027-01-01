@@ -434,9 +434,11 @@ try {
     temperature: 0.25,
     maxTokens: 4096,
     twinTailToolTransport: true,
+    twinTailBaiBaiImageMaxTokens: 8192,
   }).body;
   assert.ok(qwenPlusStoryboardBody, 'Qwen Plus request still builds a provider body');
   assert.equal(qwenPlusStoryboardBody.tools, undefined, 'non-Max Qwen is not given the storyboard carrier tool');
+  assert.equal(qwenPlusStoryboardBody.max_tokens, 4096, 'BaiBai-Image Gemini 4 budget does not affect non-Gemini models');
 
   const anthropicRestoredBody = prepareTwinTailClientBody({
     protocol: 'anthropic',
