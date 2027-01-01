@@ -372,7 +372,7 @@ function buildCharacterTagUpdateInstruction(formatHint: string, summary: string)
     `新增角色的 appearanceTags 使用${formatHint}；已有角色发生变化时，输出合并后的最新完整 appearanceTags，而不是只输出增量。`,
     '将正文明确的新外貌特征合并进旧标签；保留未被正文改变的固有特征。没有依据的特征不猜测，不得用短标签覆盖已有详细标签。',
     '必须区分长期外貌与当前画面状态：永久发色、瞳色、体貌等可更新角色卡；当前服装、妆容、姿势、表情、伤口、湿发等只用于本次画面，除非正文明确说明是长期变化。',
-    '纹身、胎记、文字、符文、淫纹和印记属于角色固定视觉特征，正文有明确依据时直接补入 characters.visualTextDetails；不能只放在章节记忆或待审核列表。',
+    '纹身、胎记、文字、符文、淫纹和印记属于角色固定视觉特征，正文有明确依据时同时补入 characters.visualTextDetails 与 characters.visualMark；不能只放在章节记忆或待审核列表。',
     '图片提示词必须直接采用本次分析得到的最新角色外貌；新外貌与旧角色卡冲突时，以正文明确的新设定为准，同时保留未改变的特征。',
     '每个角色必须独立输出，不能把多名角色合并为 girl/1girl。至少保留正文明确且有辨识度的发色、发型、瞳色、肤色、体型、脸部特征、服装和配饰；未提及的项目不编造。',
     '新角色必须有明确身份及至少一项可辨识外貌依据；只有姓名或泛化性别标签时不新增。专属昵称/头衔可加入 aliases，普通称谓不得加入；关系说明写入 note。',
@@ -382,7 +382,7 @@ function buildCharacterTagUpdateInstruction(formatHint: string, summary: string)
     '同一个印记只允许一个规范名称和一套结构描述；不得把 tattoo、pubic tattoo、womb tattoo、crest、sigil、covenant mark 等同义或互相矛盾的旧标签全部累积。只有原文明确确认是同一个印记时才归并；含义或是否同一印记不确定时保留原文并等待审核。不得把普通魔法印记擅自设计成子宫形、私密部位纹身或其他特定形状。',
     '输出前分别检查服装档案与固定印记：是否包含可确认的结构信息、是否混入临时状态、是否把未知内容当事实、是否与旧档案冲突。只补充有依据的缺失信息；若正文未提供更多细节，保留原描述，不要用冗长重复词制造“更详细”的假象。',
     'gender、personality、history、status 仅在正文明确提供依据时填写。',
-    '格式示例："characters": [{"name":"角色全名","aliases":[],"appearanceTags":"完整英文外貌标签","appearanceDescriptionZh":"完整中文外貌介绍","visualTextDetails":"固定淫纹/纹身的位置和图案","outfits":[{"name":"女仆工作服","description":"完整服装细节"}],"note":"简短中文说明"}]',
+    '格式示例："characters": [{"name":"角色全名","aliases":[],"appearanceTags":"完整英文外貌标签","appearanceDescriptionZh":"完整中文外貌介绍","visualTextDetails":"固定印记的自然语言完整描述","visualMark":{"type":"类型","location":"位置","silhouette":"轮廓","internalStructure":"内部结构","extensions":"延伸形态","colors":"颜色","activationState":"激活状态","originalDescription":"原文"},"outfits":[{"name":"女仆工作服","description":"完整服装细节"}],"note":"简短中文说明"}]',
     `已有角色档案参考：\n${summary}`,
   ].join('\n');
 }
@@ -409,7 +409,7 @@ export function buildCharacterSyncInstruction(
 
   return [
     '【角色卡自动同步（附加可选字段）】',
-    '固定视觉特征（纹身、淫纹、胎记、符文、身体印记、永久文字等）直接写入 characters.visualTextDetails，不再要求用户通过额外审核才能进入角色卡。只依据正文或可靠的已有角色资料；不得猜测归属、位置、图案。',
+    '固定视觉特征（纹身、淫纹、胎记、符文、身体印记、永久文字等）直接写入 characters.visualTextDetails，并按可确认信息同步写入 characters.visualMark 结构化字段；不再要求用户通过额外审核才能进入角色卡。只依据正文或可靠的已有角色资料；不得猜测归属、位置、图案。',
     '对旧角色卡逐项补全：只要已有角色在本次正文/上下文中被明确提及，检查英文提示词、中文外貌介绍、固定视觉特征、服装档案是否缺失。仅姓名、人物状态或一个有内容的提示词框不算完整角色卡。',
     '角色已经拥有的固定印记，即使本章只是再次提到或正文明确说明其早已存在，也应写入 visualTextDetails；不要只在新增/改变时才记录。没有提及不能推断为不存在或删除。',
     '同名服装直接更新并补充细节；明确是另一套服装时新增，最多四套。四套上限不阻止更新已有服装。',
