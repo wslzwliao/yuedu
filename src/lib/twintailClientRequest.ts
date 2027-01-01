@@ -169,6 +169,7 @@ export function prepareTwinTailClientBody(
   const twinTailEnabled = isTwinTailExternalPluginEnabled() && input.bypassTwinTail !== true;
   const manualProfile = (() => {
     try {
+      if (typeof window === 'undefined') return 'auto';
       const value = window.localStorage.getItem('yuedu:twintail:modelProfileOverride') || 'auto';
       return ['4a', '4h', 'he', '4c', '4n', '38f'].includes(value) ? value : 'auto';
     } catch { return 'auto'; }
@@ -179,10 +180,10 @@ export function prepareTwinTailClientBody(
     input.messages as unknown as PipelineMessage[],
     input.model,
   );
-  const configuredBaiBaiImageMaxTokens = Math.min(
-    65536,
-    Math.max(2400, Math.floor(input.twinTailBaiBaiImageMaxTokens ?? 2400)),
-  );
+  const rawBaiBaiImageMaxTokens = input.twinTailBaiBaiImageMaxTokens ?? 2400;
+  const configuredBaiBaiImageMaxTokens = Number.isFinite(rawBaiBaiImageMaxTokens)
+    ? Math.min(65536, Math.max(2400, Math.floor(rawBaiBaiImageMaxTokens)))
+    : 2400;
   const applyBaiBaiImageOutputBudget =
     twinTailEnabled && isGemini4Profile && isBaiBaiImageTag;
   const requestMaxTokens = applyBaiBaiImageOutputBudget
