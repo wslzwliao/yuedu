@@ -264,6 +264,8 @@ export interface CharacterCard {
   appearanceTags: string;
   /** User-editable Chinese source description for the English appearance prompt. */
   appearanceDescriptionZh?: string;
+  /** Per-character preference used only when the story and outfit records leave clothing details unspecified. */
+  clothingStylePreference?: 'conservative' | 'moderate' | 'open';
   /** Persistent visible lettering, tattoos, runes or marks; exact wording may be Chinese or English. */
   visualTextDetails?: string;
   /** Reusable outfit templates; current wear state remains in characterMemory.currentOutfit. */
@@ -307,8 +309,6 @@ export interface ReaderSettings {
   bgImageOpacity?: number;
   bgImageTextTone?: 'auto' | 'dark' | 'light';
   manualGenPreference?: string;
-  /** Global preference used only when AI needs to fill in unspecified outfit design details. */
-  clothingStylePreference?: 'conservative' | 'moderate' | 'open';
   inlineIllustrationWidth?: number;
   inlineIllustrationMaxHeight?: number;
   imageRoutingMode?: ImageRoutingMode;
