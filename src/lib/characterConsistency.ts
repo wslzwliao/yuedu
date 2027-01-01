@@ -142,8 +142,8 @@ function mergeAppearanceChanges(original: unknown, corrected: unknown): unknown[
 }
 
 /**
- * Merge only prompt text from the audit response. Frame counts, changes, clothing,
- * metadata, character identities and every other original field remain untouched.
+ * Merge only prompt text and permitted appearance corrections. Frame counts, clothing,
+ * tattoo changes, metadata and character identities remain untouched.
  */
 export function mergeCharacterConsistencyCorrection(
   originalRaw: string,
