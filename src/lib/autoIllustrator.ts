@@ -499,7 +499,7 @@ export function generateAutoParagraphPayloadWithMemory(params: {
   const targetCue = params.audience === 'neutral' ? null : params.audience === 'female' ? /他|男孩|少年|男人|男子|男修|男弟子|丈夫|父亲|哥哥|弟弟|师兄|师弟/ : /她|女孩|少女|女人|女子|姑娘|女修|女弟子|女仆|妻子|母亲|姐姐|妹妹|夫人|公主|仙子|学姐|学妹|师姐|师妹/;
   const rankMoment = (item: { paragraphIndex: number }) => targetCue && targetCue.test(params.chapter.paragraphs[item.paragraphIndex] || '') ? 2 : 0;
   if (mode === 'visual' || !memory || memory.status !== 'ready' || memory.visualMoments.length === 0) {
-    return generateAutoParagraphPayload(params);
+    return attachOutfitTimeline(generateAutoParagraphPayload(params), memory, params.characters);
   }
   if (mode === 'hybrid') {
     // Rank only moments inside the active page window and its own character budget.
@@ -521,9 +521,9 @@ export function generateAutoParagraphPayloadWithMemory(params: {
       .sort((a, b) => rankMoment(b) - rankMoment(a) || a.paragraphIndex - b.paragraphIndex);
     for (const item of candidates) {
       const candidate = generateAutoParagraphPayload({ ...params, windowIndices: [item.paragraphIndex] });
-      if (candidate) return candidate;
+      if (candidate) return attachOutfitTimeline(candidate, memory, params.characters);
     }
-    return generateAutoParagraphPayload(params);
+    return attachOutfitTimeline(generateAutoParagraphPayload(params), memory, params.characters);
   }
   const window = new Set(params.windowIndices || []);
   const maxChars = Math.max(1000, Math.min(100000, Math.round(params.maxSearchChars || 2200)));
@@ -542,7 +542,7 @@ export function generateAutoParagraphPayloadWithMemory(params: {
     .filter((item) => !params.excludedIndices?.has(item.paragraphIndex))
     .sort((a, b) => rankMoment(b) - rankMoment(a) || a.paragraphIndex - b.paragraphIndex);
   const moment = candidates[0];
-  if (!moment) return generateAutoParagraphPayload(params);
+  if (!moment) return attachOutfitTimeline(generateAutoParagraphPayload(params), memory, params.characters);
   const index = moment.paragraphIndex;
   const raw = stripCustomXmlTags(applyConversion(params.chapter.paragraphs[index] || '', params.book.conversionMode), params.stripTags || DEFAULT_STRIP_TAGS).trim();
   const context = [index > 0 ? params.chapter.paragraphs[index - 1] : '', index + 1 < params.chapter.paragraphs.length ? params.chapter.paragraphs[index + 1] : '']
@@ -550,7 +550,7 @@ export function generateAutoParagraphPayloadWithMemory(params: {
     .filter(Boolean).join('\n').slice(0, 1200);
   return buildLocalAutoPayload({
     book: params.book, chapter: params.chapter, paragraphIndex: index,
-    rawSelection: raw, contextSnippet: context,
+    rawSelection: raw, contextSnippet: [context, renderOutfitTimelineAt(memory, index, matchCharactersInText(raw, params.characters, params.book.id))].filter(Boolean).join('\\n\\n').slice(0, 3800),
     matchedChars: matchCharactersInText(raw, params.characters, params.book.id),
     scheme: params.scheme, endpoint: params.endpoint,
     defaultPromptMode: params.defaultPromptMode, customFocus: params.customFocus, audience: params.audience,
