@@ -295,7 +295,9 @@ const twinTailNativeChanges = parseTwinTailCharacterAppearanceUpdates(JSON.strin
 assert.equal(twinTailNativeChanges.length, 1, 'explicit TwinTail native changes should create one card draft');
 assert.match(twinTailNativeChanges[0].visualTextDetails || '', /淫纹/);
 assert.match(twinTailNativeChanges[0].appearanceDescriptionZh || '', /翡翠色眼睛/);
-assert.equal(twinTailNativeChanges[0].outfits?.length, 1);
-assert.match(twinTailNativeChanges[0].outfits?.[0].description || '', /armored chest/);
-assert.doesNotMatch(twinTailNativeChanges[0].outfits?.[0].description || '', /partially lifted/);
+assert.equal(
+  twinTailNativeChanges[0].outfits?.length,
+  undefined,
+  'TwinTail storyboard clothing changes must not be persisted as permanent outfit templates'
+);
 
