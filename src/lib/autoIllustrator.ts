@@ -347,7 +347,7 @@ export function generateAutoChapterPayloads(params: {
   return payloads;
 }
 
-export function generateAutoChapterPayloadsWithMemory(params: {
+function renderOutfitTimelineAt(memory: ChapterMemory | undefined, paragraphIndex: number, matchedCharacters: CharacterCard[]): string {\n  const timeline = memory?.outfitTimeline || [];\n  if (!timeline.length) return '';\n  const names = new Set(matchedCharacters.flatMap((card) => [card.name, ...card.aliases]));\n  const latest = new Map<string, typeof timeline[number]>();\n  for (const item of timeline) {\n    if (item.paragraphIndex > paragraphIndex) break;\n    if (names.size && !names.has(item.characterName)) continue;\n    latest.set(item.characterName, item);\n  }\n  if (!latest.size) return '';\n  return '【本章截至当前段落的服装连续性状态；不得把后续变化提前】\\n' + [...latest.values()].map((item) => item.characterName + '：' + (item.outfit || '正文未明确完整穿着') + (item.change ? '；状态变化：' + item.change : '')).join('\\n');\n}\n\nexport function generateAutoChapterPayloadsWithMemory(params: {
   mode: 'visual' | 'ai' | 'hybrid';
   memory?: ChapterMemory;
   book: Book;
@@ -404,7 +404,7 @@ export function generateAutoChapterPayloadsWithMemory(params: {
     const matched = matchCharactersInText(raw, params.characters, params.book.id);
     return buildLocalAutoPayload({
       book: params.book, chapter: params.chapter, paragraphIndex: index,
-      rawSelection: raw, contextSnippet: context, matchedChars: matched,
+      rawSelection: raw, contextSnippet: [context, timelineContext].filter(Boolean).join('\\n\\n').slice(0, 2600), matchedChars: matched,
       scheme: params.scheme, endpoint: params.endpoint,
       defaultPromptMode: params.defaultPromptMode, customFocus: params.customFocus, audience: params.audience,
     });
