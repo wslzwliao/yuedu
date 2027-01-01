@@ -327,7 +327,7 @@ export function compilePresetMessages(params: {
       '【全局服装风格倾向｜仅用于未明确部分】',
       clothingStyleGuidance[clothingStylePreference],
       '严格优先遵循目标正文明确描述、角色服装档案以及最近确认的当前穿着记忆。若已有服装结构或具体部件，不得按此倾向重新设计、删改或替换；只对确实未定义的细节作有限补充。此倾向不改变角色年龄、身份、体型、固定外貌、固定印记或剧情动作。',
-    ].join('\\n'),
+    ].join('\n'),
   });
 
   const outfitCharacters = matchedCharacters.filter((character) => (character.outfits || []).length > 0);
