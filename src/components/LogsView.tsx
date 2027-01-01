@@ -28,10 +28,10 @@ export function LogsView({ activeQueueCount }: LogsViewProps) {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
           <h1 className="font-serif-editorial text-2xl sm:text-3xl font-semibold tracking-tight">
-            接口与插件日志
+            接口与TwinTail 运行日志
           </h1>
           <p className="text-xs sm:text-sm text-[var(--text-secondary)] mt-1">
-            完整记录生图、AI 模型请求与双马尾插件运行日志，支持连续全文查看与一键复制，密钥自动脱敏
+            按用途分开展示：AI 请求（包含提示词提炼和翻译）、生图接口、TwinTail 插件运行记录与队列任务历史。
           </p>
         </div>
 
@@ -58,7 +58,7 @@ export function LogsView({ activeQueueCount }: LogsViewProps) {
       </div>
 
       <div className="flex gap-1 rounded-lg bg-[var(--bg-subtle)] p-1 w-fit">
-        <button type="button" onClick={() => setView('api')} className={'rounded-md px-3 py-1.5 text-xs font-medium ' + (view === 'api' ? 'bg-[var(--bg-surface)] shadow-sm text-[var(--text-primary)]' : 'text-[var(--text-secondary)]')}>接口与聚合日志</button>
+        <button type="button" onClick={() => setView('api')} className={'rounded-md px-3 py-1.5 text-xs font-medium ' + (view === 'api' ? 'bg-[var(--bg-surface)] shadow-sm text-[var(--text-primary)]' : 'text-[var(--text-secondary)]')}>AI / 生图接口</button>
         <button type="button" onClick={() => setView('plugin')} className={'rounded-md px-3 py-1.5 text-xs font-medium ' + (view === 'plugin' ? 'bg-[var(--bg-surface)] shadow-sm text-[var(--text-primary)]' : 'text-[var(--text-secondary)]')}>插件日志</button>
         <button type="button" onClick={() => setView('runs')} className={'rounded-md px-3 py-1.5 text-xs font-medium ' + (view === 'runs' ? 'bg-[var(--bg-surface)] shadow-sm text-[var(--text-primary)]' : 'text-[var(--text-secondary)]')}>任务历史</button>
       </div>
