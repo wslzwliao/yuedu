@@ -60,6 +60,35 @@ export function getCurrentTwinTailChatMessages(): Record<string, unknown>[] {
   return currentChatMessages;
 }
 
+function readOutputTokenLimit(protocol: ProviderProtocol, body: Record<string, unknown>): number | null {
+  if (protocol === 'gemini') {
+    const generationConfig = body.generationConfig;
+    if (generationConfig && typeof generationConfig === 'object') {
+      const value = (generationConfig as Record<string, unknown>).maxOutputTokens;
+      return typeof value === 'number' ? value : null;
+    }
+    return null;
+  }
+  const key = protocol === 'responses' ? 'max_output_tokens' : 'max_tokens';
+  const value = body[key];
+  return typeof value === 'number' ? value : null;
+}
+
+function readThinkingConfig(protocol: ProviderProtocol, body: Record<string, unknown>): string {
+  const values: Record<string, unknown> = {};
+  for (const key of ['reasoning_effort', 'reasoning', 'thinking']) {
+    if (body[key] !== undefined) values[key] = body[key];
+  }
+  if (protocol === 'gemini') {
+    const generationConfig = body.generationConfig;
+    if (generationConfig && typeof generationConfig === 'object') {
+      const thinkingConfig = (generationConfig as Record<string, unknown>).thinkingConfig;
+      if (thinkingConfig !== undefined) values.generationConfigThinkingConfig = thinkingConfig;
+    }
+  }
+  return Object.keys(values).length ? JSON.stringify(values) : '(none)';
+}
+
 function contentText(content: unknown): string {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
@@ -174,6 +203,8 @@ export function prepareTwinTailClientBody(
       model: input.model,
       caller: input.caller || 'yuedu-reader',
       messageCount: input.messages.length,
+      outputLimitBefore: readOutputTokenLimit(input.protocol, provider.body),
+      thinkingBefore: readThinkingConfig(input.protocol, provider.body),
       ...(input.presetId ? { presetId: input.presetId } : {}),
       ...(input.bookId ? { bookId: input.bookId } : {}),
       ...(typeof input.chapterIndex === 'number' ? { chapterIndex: input.chapterIndex } : {}),
@@ -622,6 +653,8 @@ export function prepareTwinTailClientBody(
             : '',
           anthropicNormalized ? 'anthropicNormalized=true' : '',
           `bodyKeys=[${Object.keys(body).join(',')}]`,
+          `maxTokens=${readOutputTokenLimit(input.protocol, provider.body) ?? '(unset)'}->${readOutputTokenLimit(input.protocol, body) ?? '(unset)'}`,
+          `thinking=${readThinkingConfig(input.protocol, provider.body)}->${readThinkingConfig(input.protocol, body)}`,
         ].filter(Boolean);
         diagnostic(result.kind === 'passthrough-clean' ? 'passthrough-clean' : 'prepared',
           typeof summaryInfo?.tierReason === 'string' ? summaryInfo.tierReason : undefined, {
@@ -637,6 +670,9 @@ export function prepareTwinTailClientBody(
           effectiveModelProfile: summaryInfo?.modelProfile,
           toolNames,
           anthropicNormalized,
+          outputLimitAfter: readOutputTokenLimit(input.protocol, body),
+          thinkingAfter: readThinkingConfig(input.protocol, body),
+          outputLimitChanged: readOutputTokenLimit(input.protocol, provider.body) !== readOutputTokenLimit(input.protocol, body),
           summary: summaryInfo,
         });
         return { endpoint: provider.endpoint, body, result, requestId };
