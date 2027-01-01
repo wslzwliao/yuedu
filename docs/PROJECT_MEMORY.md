@@ -599,3 +599,11 @@
 - 关闭时，`compilePresetMessages()` 不再追加 `CHARACTER_SPATIAL_RELATION_INSTRUCTION`，也不再附加本段命中角色的体型比例资料；其他角色视觉规则、年龄一致性规则和既有预设不变。
 - 该开关只控制提示词规则注入，不增加模型请求，不修改 TwinTail 原生 schema、年龄与体型复核开关或默认行为。适用范围仍限于经过 `compilePresetMessages()` 的提示词路径。
 - 回归测试覆盖默认开启时规则和角色资料注入，以及显式关闭时两者均不注入。
+
+
+## TwinTail 输出预算与思考参数诊断（2027-01-02）
+
+- `src/lib/twintailClientRequest.ts` 在请求适配诊断中记录 provider 原始请求体的输出 Token 上限，以及 TwinTail 处理并完成协议归一化后的最终输出上限；兼容 OpenAI `max_tokens`、Responses `max_output_tokens`、Anthropic `max_tokens` 和 Gemini `generationConfig.maxOutputTokens`。
+- 同时记录处理前后的思考配置摘要（`reasoning_effort`、`reasoning`、`thinking`，以及 Gemini `thinkingConfig`），并标记输出上限是否发生变化。日志不记录正文、完整提示词、API 密钥或完整请求体。
+- 该诊断只观测、不修改 TwinTail 原版策略。现有回归夹具已验证手动 4H 档位下，TwinTail 将 OpenAI 兼容请求的 `max_tokens` 从 4096 调整为 65536，并移除不兼容的温度/推理字段；新断言检查日志准确记录调整前后数值。
+- 日志中的“处理后”指 yuedu 适配器完成协议归一化、准备交给网络层的请求体，不代表上游服务商最终接受的预算；需结合服务商返回的 `finishReason` 与 usage 判断是否截断。真实 4H 请求仍需用新日志验证是否命中相同策略。
