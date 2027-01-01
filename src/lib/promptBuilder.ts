@@ -116,6 +116,17 @@ export const AGE_CONSISTENCY_INSTRUCTION = [
   'Depict every character at the age and developmental stage established by the target story and character card. Never age up a child, teenager, or otherwise underage character into an adult; never age down an adult. Preserve age-appropriate facial features, body proportions, height, and overall appearance. Do not interpret the generic tags girl/boy as permission to change the character\'s age. If the exact age is unknown, do not invent an adult age or mature appearance; follow the story\'s observable age cues without making unsupported assumptions. Preset style, beauty, or composition requirements must never override the character\'s established age. Preserve each character\'s canonical age and age-appropriate appearance.',
 ].join('\\n');
 
+export const CHARACTER_SPATIAL_RELATION_INSTRUCTION = [
+  '【人物姿势与空间关系约束｜跨预设通用规则】',
+  '先从目标正文提取每个人物当前明确的姿势和空间关系，再组织画面；本规则独立于画风预设，Tag 模式、自然语言模式及 TwinTail 分镜提炼均应遵循。',
+  '【姿势】逐个区分站立、坐姿、跪姿、行走、倚靠、躺卧、转身、抬手、伸手等明确动作；保留身体朝向、四肢动作、支撑点和动作对象。不得把一个角色的动作复制给另一个角色，也不得把“看向/面对”误写成身体实际接触或支撑关系。',
+  '【空间关系】多人画面先确定人物数量及各自位置，再确定前后、左右、高低、远近、朝向、视线和遮挡关系；明确谁在前景/背景、谁靠近谁、谁位于谁的左/右侧。左右以画面构图为准；角色身体自身左右另行明确标注，不能混淆。',
+  '【接触与支撑】只有正文明确描述或可直接确认的接触才写入；区分站在旁边、面对面、靠近、触碰、扶持、拥抱等不同关系。明确人物由地面、座椅、墙面或其他物体支撑时，保留正确支撑点，避免身体悬空、穿插或关节方向错误。',
+  '【体型差与比例】如果正文、角色卡或连续性记忆明确提供身高、体格、肩宽、身形等差异，必须按角色分别绑定，并在同框时保持相对比例；例如明确的高矮差、体格差、宽肩与纤细体格差。不得把某一角色的体型标签套给另一角色，不得因镜头透视把设定中的身高/体格差消除或反转。没有明确依据时，不推测具体身高、体重或夸张体型差，只保持自然比例。',
+  '【镜头与姿势分离】镜头俯视/仰视、近景/远景、透视和画面裁切属于摄影构图，不等于人物姿势或人物身高变化；先确定人物真实姿势与相对位置，再安排镜头。不得仅为适配镜头而擅自改变人物动作、站位或身体比例。',
+  '【信息不足时】正文没有交代的姿势、接触、站位或体型差保持未指定，不要为了画面完整而自行补成复杂动作；优先采用不冲突、自然且简洁的构图。若人物关系无法确认，宁可保持适度距离和独立姿态。',
+  '【逐帧连续性】同一分镜组/连续画面中，除非正文明确发生移动或动作变化，否则人物左右位置、前后层次、朝向、相对身高和体型比例保持一致；动作变化必须有正文依据，不能无故跳位、换边或改变支撑关系。',
+].join('\\n');
 export const CHARACTER_VISUAL_DETAIL_INSTRUCTION = [
   '【角色外观细节与画面精致度｜角色卡执行规则】',
   '对目标正文中实际出场且匹配角色卡的每个角色，优先使用角色卡中已确认的外貌与视觉信息；首次出场时，将已有信息具体转化为可执行的绘图描述，不要只用 girl/boy、beautiful、long hair 等笼统类别词代替。',
@@ -389,6 +400,29 @@ export function compilePresetMessages(params: {
     role: 'user',
     content: AGE_CONSISTENCY_INSTRUCTION,
   });
+
+  compiled.push({
+    role: 'system',
+    content: CHARACTER_SPATIAL_RELATION_INSTRUCTION,
+  });
+
+  const spatialCharacterProfiles = matchedCharacters
+    .map((character) => {
+      const profile = [character.appearanceDescriptionZh, character.appearanceTags, character.note]
+        .filter((value): value is string => typeof value === 'string' && value.trim()).join('；');
+      return profile ? `- ${character.name}：${profile}` : '';
+    })
+    .filter(Boolean);
+  if (spatialCharacterProfiles.length > 0) {
+    compiled.push({
+      role: 'user',
+      content: [
+        '【本段角色体型与比例依据｜仅限已明确资料】',
+        '以下资料用于区分各角色自己的身高、体格和外观比例；只提取明确描述，不得推测或互换角色。多人同框时按这些资料保持相对比例，正文当前动作与站位仍优先。',
+        ...spatialCharacterProfiles,
+      ].join('\\n'),
+    });
+  }
 
   return compiled;
 }
@@ -757,4 +791,3 @@ export function splitFullPrompt(
 export function combineFullPrompt(basePrompt: string, scheme: ImageScheme): string {
   return joinPromptParts(scheme.prefixPrompt, basePrompt, scheme.suffixPrompt);
 }
-
