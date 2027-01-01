@@ -533,7 +533,7 @@ try {
     maxTokens: 4096,
     twinTailToolTransport: true,
   }).body;
-  assert.equal(responsesGeminiTokenBody?.max_output_tokens, 65536, 'TwinTail Gemini Story token floor maps to Responses max_output_tokens');
+  assert.equal(responsesGeminiTokenBody?.max_output_tokens, 4096, 'BaiBai-Image plugin tier preserves its supplied budget through the Responses bridge');
   assert.equal(responsesGeminiTokenBody?.max_tokens, undefined, 'OpenAI-only max_tokens is not leaked to Responses');
 
   const responsesMixedToolsBody = prepareTwinTailClientBody({
