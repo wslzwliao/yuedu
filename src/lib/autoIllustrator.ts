@@ -351,7 +351,8 @@ export function renderOutfitTimelineAt(
   memory: ChapterMemory | undefined,
   paragraphIndex: number,
   matchedCharacters: CharacterCard[],
-  previousMemories: ChapterMemory[] = []
+  previousMemories: ChapterMemory[] = [],
+  currentChapter?: { bookId: string; chapterIndex: number; chapterTitle?: string }
 ): string {
   const normalize = (value: string) => value.toLocaleLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
   const names = new Set(matchedCharacters.flatMap((card) => [card.name, ...card.aliases]).map(normalize).filter(Boolean));
@@ -363,7 +364,7 @@ export function renderOutfitTimelineAt(
   const latest = new Map<string, { characterName: string; outfit: string; change: string; chapterTitle: string; paragraphIndex: number; current: boolean }>();
   // Carry forward the latest confirmed state from up to five earlier chapters.
   const prior = previousMemories
-    .filter((item) => item.bookId === memory?.bookId && item.chapterIndex < (memory?.chapterIndex ?? Number.MAX_SAFE_INTEGER) && item.status === 'ready')
+    .filter((item) => item.bookId === (currentChapter?.bookId || memory?.bookId) && item.chapterIndex < (currentChapter?.chapterIndex ?? memory?.chapterIndex ?? Number.MAX_SAFE_INTEGER) && item.status === 'ready')
     .sort((a, b) => b.chapterIndex - a.chapterIndex)
     .slice(0, 5);
   for (const chapterMemory of prior) {
@@ -387,7 +388,7 @@ export function renderOutfitTimelineAt(
 function attachOutfitTimeline<T extends AutoEnqueuePayload>(payload: T | null, memory: ChapterMemory | undefined, characters: CharacterCard[], previousMemories: ChapterMemory[] = []): T | null {
   if (!payload) return null;
   const matched = characters.filter((card) => payload.characterIds.includes(card.id));
-  const timelineContext = renderOutfitTimelineAt(memory, payload.paragraphIndex, matched, previousMemories);
+  const timelineContext = renderOutfitTimelineAt(memory, payload.paragraphIndex, matched, previousMemories, { bookId: payload.bookId, chapterIndex: payload.chapterIndex, chapterTitle: payload.chapterTitle });
   if (!timelineContext) return payload;
   return { ...payload, contextSnippet: [payload.contextSnippet, timelineContext].filter(Boolean).join('\n\n').slice(0, 3800) };
 }\n\nexport function generateAutoChapterPayloadsWithMemory(params: {
@@ -446,7 +447,7 @@ function attachOutfitTimeline<T extends AutoEnqueuePayload>(payload: T | null, m
       .map((value) => stripCustomXmlTags(applyConversion(value, params.book.conversionMode), params.stripTags || DEFAULT_STRIP_TAGS).trim())
       .filter(Boolean).join('\n').slice(0, 1200);
     const matched = matchCharactersInText(raw, params.characters, params.book.id);
-    const timelineContext = renderOutfitTimelineAt(memory, index, matched, params.previousMemories);
+    const timelineContext = renderOutfitTimelineAt(memory, index, matched, params.previousMemories, { bookId: params.book.id, chapterIndex: params.chapter.index, chapterTitle: params.chapter.title });
     return buildLocalAutoPayload({
       book: params.book, chapter: params.chapter, paragraphIndex: index,
       rawSelection: raw, contextSnippet: [context, timelineContext].filter(Boolean).join('\n\n').slice(0, 3800), matchedChars: matched,
@@ -570,7 +571,7 @@ export function generateAutoParagraphPayloadWithMemory(params: {
     .filter(Boolean).join('\n').slice(0, 1200);
   return buildLocalAutoPayload({
     book: params.book, chapter: params.chapter, paragraphIndex: index,
-    rawSelection: raw, contextSnippet: [context, renderOutfitTimelineAt(memory, index, matchCharactersInText(raw, params.characters, params.book.id), params.previousMemories)].filter(Boolean).join('\n\n').slice(0, 3800),
+    rawSelection: raw, contextSnippet: [context, renderOutfitTimelineAt(memory, index, matchCharactersInText(raw, params.characters, params.book.id), params.previousMemories, { bookId: params.book.id, chapterIndex: params.chapter.index, chapterTitle: params.chapter.title })].filter(Boolean).join('\n\n').slice(0, 3800),
     matchedChars: matchCharactersInText(raw, params.characters, params.book.id),
     scheme: params.scheme, endpoint: params.endpoint,
     defaultPromptMode: params.defaultPromptMode, customFocus: params.customFocus, audience: params.audience,
