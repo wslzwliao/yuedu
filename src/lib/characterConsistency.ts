@@ -101,6 +101,15 @@ function promptFields(): string[] {
   return ['positive_prompt', 'positive', 'prompt', 'tag', 'danbooru', 'nl'];
 }
 
+function stableStringify(value: unknown): string {
+  if (Array.isArray(value)) return '[' + value.map(stableStringify).join(',') + ']';
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    return '{' + Object.keys(record).sort().map((key) => JSON.stringify(key) + ':' + stableStringify(record[key])).join(',') + '}';
+  }
+  return JSON.stringify(value);
+}
+
 /**
  * Merge only prompt text from the audit response. Frame counts, changes, clothing,
  * metadata, character identities and every other original field remain untouched.
@@ -120,13 +129,18 @@ export function mergeCharacterConsistencyCorrection(
     const sourceFrames = original[collectionKey] as unknown[];
     const revisedFrames = corrected[collectionKey] as unknown[];
     if (sourceFrames.length === 0 || sourceFrames.length !== revisedFrames.length) return null;
-    if (JSON.stringify(original.changes ?? null) !== JSON.stringify(corrected.changes ?? null)) return null;
+    if (stableStringify(original.changes ?? null) !== stableStringify(corrected.changes ?? null)) return null;
     const mergedFrames = sourceFrames.map((source, index) => {
       if (!source || typeof source !== 'object' || Array.isArray(source)) return source;
       const revised = revisedFrames[index];
       if (!revised || typeof revised !== 'object' || Array.isArray(revised)) return source;
       const next = { ...(source as Record<string, unknown>) };
       const revisedRecord = revised as Record<string, unknown>;
+      for (const identityKey of ['position', 'page', 'id', 'paragraph', 'index']) {
+        if (stableStringify((source as Record<string, unknown>)[identityKey] ?? null) !== stableStringify(revisedRecord[identityKey] ?? null)) {
+          return source;
+        }
+      }
       for (const key of promptFields()) {
         if (typeof revisedRecord[key] === 'string') next[key] = revisedRecord[key];
       }
