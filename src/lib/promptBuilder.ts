@@ -260,6 +260,7 @@ export function compilePresetMessages(params: {
   contextCandidates?: CharacterCard[];
   chapterCastHint?: string;
   scheme: ImageScheme;
+  novelClothingStylePreference?: 'conservative' | 'moderate' | 'open';
 }): CompiledMessage[] {
   const {
     preset,
@@ -270,6 +271,7 @@ export function compilePresetMessages(params: {
     contextCandidates = [],
     chapterCastHint = '',
     scheme,
+    novelClothingStylePreference = 'moderate',
   } = params;
 
   const sections: string[] = [];
@@ -324,9 +326,9 @@ export function compilePresetMessages(params: {
       role: 'user',
       content: [
         '【角色个人服装风格倾向｜逐角色执行】',
-        '以下倾向只对对应角色的服装未定义细节生效，不是全局画风要求；不同角色必须分别遵循各自档案。',
+        '本书统一倾向作为所有角色的默认值；角色卡若单独指定倾向，则以角色卡为准。倾向只对服装未定义细节生效，不是画风方案通用提示词。',
         ...matchedCharacters.map((character) => {
-          const preference = character.clothingStylePreference || 'moderate';
+          const preference = character.clothingStylePreference || novelClothingStylePreference;
           return '- ' + character.name + '：' + clothingStyleGuidance[preference];
         }),
         '严格优先遵循目标正文明确描述、该角色服装档案以及最近确认的当前穿着记忆。已有服装结构或具体部件不得按倾向重新设计、删改或替换；只对确实未定义的细节作有限补充。此倾向不改变角色年龄、身份、体型、固定外貌、固定印记或剧情动作。',
