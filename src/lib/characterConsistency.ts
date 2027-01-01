@@ -110,6 +110,37 @@ function stableStringify(value: unknown): string {
   return JSON.stringify(value) ?? String(value);
 }
 
+function isAppearanceChange(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const field = String((value as Record<string, unknown>).field || '').trim().toLowerCase();
+  return ['appearance', 'appearance_tags', 'appearancetags', 'traits', 'appearance_description', 'appearance_description_zh', 'appearance_zh'].includes(field);
+}
+
+function mergeAppearanceChanges(original: unknown, corrected: unknown): unknown[] | null {
+  if (!Array.isArray(original) || !Array.isArray(corrected) || original.length !== corrected.length) return null;
+  const merged: unknown[] = [];
+  for (let index = 0; index < original.length; index += 1) {
+    const source = original[index];
+    const revised = corrected[index];
+    if (!source || typeof source !== 'object' || Array.isArray(source) ||
+        !revised || typeof revised !== 'object' || Array.isArray(revised)) return null;
+    const current = source as Record<string, unknown>;
+    const update = revised as Record<string, unknown>;
+    if (stableStringify(current.name ?? null) !== stableStringify(update.name ?? null) ||
+        stableStringify(current.field ?? null) !== stableStringify(update.field ?? null)) return null;
+    if (isAppearanceChange(current)) {
+      const currentOther = { ...current }; delete currentOther.value;
+      const updateOther = { ...update }; delete updateOther.value;
+      if (stableStringify(currentOther) !== stableStringify(updateOther)) return null;
+      merged.push(typeof update.value === 'string' ? { ...current, value: update.value } : source);
+    } else {
+      if (stableStringify(current) !== stableStringify(update)) return null;
+      merged.push(source);
+    }
+  }
+  return merged;
+}
+
 /**
  * Merge only prompt text from the audit response. Frame counts, changes, clothing,
  * metadata, character identities and every other original field remain untouched.
@@ -129,7 +160,11 @@ export function mergeCharacterConsistencyCorrection(
     const sourceFrames = original[collectionKey] as unknown[];
     const revisedFrames = corrected[collectionKey] as unknown[];
     if (sourceFrames.length === 0 || sourceFrames.length !== revisedFrames.length) return null;
-    if (stableStringify(original.changes ?? null) !== stableStringify(corrected.changes ?? null)) return null;
+    const mergedChanges = original.changes == null && corrected.changes == null
+      ? original.changes
+      : mergeAppearanceChanges(original.changes, corrected.changes);
+    if (original.changes != null && !mergedChanges) return null;
+    if (original.changes == null && corrected.changes != null) return null;
     const mergedFrames = sourceFrames.map((source, index) => {
       if (!source || typeof source !== 'object' || Array.isArray(source)) return source;
       const revised = revisedFrames[index];
@@ -163,7 +198,7 @@ export function mergeCharacterConsistencyCorrection(
       }
       return next;
     });
-    return JSON.stringify({ ...original, [collectionKey]: mergedFrames });
+    return JSON.stringify({ ...original, [collectionKey]: mergedFrames, ...(Array.isArray(mergedChanges) ? { changes: mergedChanges } : {}) });
   }
 
   const next = { ...original };
@@ -205,7 +240,7 @@ export function buildCharacterConsistencyAuditMessages(
         '不得推测未知年龄或体型；不得把儿童、青少年或其他未成年角色改成成年人，也不得把成年人改成未成年人。',
         '不得为了通过审核改变年龄、身体发育阶段或外貌；不得新增裸露、性行为或任何性化内容；不得弱化、隐藏或规避服务商安全审核。',
         '只修改必要的年龄/体型词句，保留动作、姿势、镜头、服装、画风、光影、场景、分镜顺序和所有无关标签。',
-        '严格保留输入 JSON 的顶层结构、字段名称、分镜数量、分镜顺序、角色名称、changes、服装字段、负面提示词和所有元数据。不要添加说明或 Markdown 围栏。',
+        '严格保留输入 JSON 的顶层结构、字段名称、分镜数量、分镜顺序、角色名称、服装/纹身等 changes 项、负面提示词和所有元数据。只有 changes 中明确属于 appearance/appearance_tags/appearance_description 的 value 可以为修正年龄或体型而作最小修改；其他 changes 项必须原样保留。不要添加说明或 Markdown 围栏。',
         '如果没有明确冲突，原样返回输入 JSON。输出必须是完整 JSON。',
       ].join('\n'),
     },
