@@ -58,7 +58,11 @@ Object.defineProperty(globalThis, 'window', {
         if (preparedBody.model === 'gemini-4-hydrogen') {
           delete preparedBody.reasoning_effort;
           delete preparedBody.temperature;
-          preparedBody.max_tokens = 65536;
+          // Match TwinTail v5.6.31: the 65536 floor applies to story-tier
+          // requests, while BaiBai-Image plugin tiers retain their supplied cap.
+          if (classifyTwinTailBaiBaiTask((preparedBody.messages || []) as Array<{ role: string; content: unknown }>) !== 'baibai_image_tag') {
+            preparedBody.max_tokens = 65536;
+          }
         }
         if (['anthropic-tool-restore-fixture', 'responses-tool-restore-fixture', 'responses-bridge-fixture', 'gemini-tool-restore-fixture'].includes(String(preparedBody.model))) {
           // Simulate the plugin dropping the carrier definition for each native protocol.
@@ -395,7 +399,7 @@ try {
   assert.equal(capturedBody.temperature, 0.25, 'original provider temperature reaches TwinTail before transformation');
   assert.equal(capturedBody.reasoning_effort, 'low', 'original reasoning effort reaches TwinTail before transformation');
   assert.equal(openAiGeminiBody.temperature, undefined, 'Gemini 4 TwinTail policy removes unsupported temperature');
-  assert.equal(openAiGeminiBody.max_tokens, 65536, 'Gemini story tier receives TwinTail output-token floor');
+  assert.equal(openAiGeminiBody.max_tokens, 4096, 'BaiBai-Image plugin tier preserves its supplied output-token budget by default');
   assert.equal(openAiGeminiBody.reasoning_effort, undefined, 'TwinTail native-thinking policy is not undone by yuedu adapter');
   assert.equal(openAiGeminiBody.stream, false);
   assert.equal(openAiGeminiBody.response_format, undefined, 'JSON mode is disabled when function transport is active');
@@ -404,6 +408,22 @@ try {
   assert.ok((openAiGeminiBody.tools as Array<Record<string, unknown>>).some((tool) =>
     (tool.function as Record<string, unknown> | undefined)?.name === 'submit_story_output'
   ), 'TwinTail-prepared OpenAI-compatible Gemini body retains the storyboard carrier tool');
+
+  const openAiGeminiBudgetBody = prepareTwinTailClientBody({
+    protocol: 'openai',
+    baseUrl: 'https://openai-compatible.example/v1',
+    apiKey: 'test-key',
+    model: 'gemini-4-hydrogen',
+    messages: openAiGeminiTagMessages,
+    temperature: 0.25,
+    maxTokens: 4096,
+    twinTailBaiBaiImageMaxTokens: 8192,
+  }).body;
+  assert.ok(openAiGeminiBudgetBody, 'BaiBai-Image budget override still prepares a provider request');
+  assert.equal(capturedBody.max_tokens, 8192, 'configured BaiBai-Image budget is applied before TwinTail preparation');
+  assert.equal(openAiGeminiBudgetBody.max_tokens, 8192, 'TwinTail plugin tier preserves the configured BaiBai-Image budget');
+  assert.equal(diagnostics.at(-1)?.baiBaiImageOutputLimitConfigured, 8192, 'diagnostic records the configured BaiBai-Image output budget');
+  assert.equal(diagnostics.at(-1)?.baiBaiImageOutputLimitApplied, 8192, 'diagnostic records the applied BaiBai-Image output budget');
 
   const qwenPlusStoryboardBody = prepareTwinTailClientBody({
     protocol: 'openai',
