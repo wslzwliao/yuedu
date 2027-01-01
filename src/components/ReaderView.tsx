@@ -998,14 +998,7 @@ export function ReaderView({
     const chKey = `ch:${chapter.id}`;
     if (autoTriggeredKeysRef.current.has(chKey)) return;
     const usesChapterMemory = readerSettings.chapterMemoryEnabled && (readerSettings.autoGenSelectionMode === 'ai' || readerSettings.autoGenSelectionMode === 'hybrid');
-    if (usesChapterMemory && chapterMemoryLoadedKey !== book.id) {
-      recordClientDiagnostic({
-        source: '自动翻页生图', stage: '章节记忆等待', outcome: 'pending',
-        summary: '章节记忆尚未加载，保留本次触发等待重试',
-        requestId: traceId, bookId: book.id, chapterId: finalChapter.id,
-      });
-      return;
-    }
+    if (usesChapterMemory && chapterMemoryLoadedKey !== book.id) return;
 
     // Wait for the persistent record lookup for this exact chapter; never use
     // the previous chapter's result during a chapter transition.
@@ -1538,7 +1531,14 @@ export function ReaderView({
     const finalChapter = targetChapter;
     const finalAnchor = targetAnchor;
     const usesChapterMemory = readerSettings.chapterMemoryEnabled && (readerSettings.autoGenSelectionMode === 'ai' || readerSettings.autoGenSelectionMode === 'hybrid');
-    if (usesChapterMemory && chapterMemoryLoadedKey !== book.id) return;
+    if (usesChapterMemory && chapterMemoryLoadedKey !== book.id) {
+      recordClientDiagnostic({
+        source: '自动翻页生图', stage: '章节记忆等待', outcome: 'pending',
+        summary: '章节记忆尚未加载，保留本次触发等待重试',
+        requestId: traceId, bookId: book.id, chapterId: finalChapter.id,
+      });
+      return;
+    }
     const recentTexts = recentAutoTextsRef.current.get(finalChapter.id) || [];
     const selectedPayload = generateAutoParagraphPayloadWithMemory({
       mode: readerSettings.autoGenSelectionMode || 'visual',
