@@ -2547,20 +2547,23 @@ export function ConfigView(props: ConfigViewProps) {
                     <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 space-y-2">
                       <div>
                         <span className="text-xs font-medium text-[var(--text-primary)]">该角色的服装风格倾向</span>
-                        <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">只影响这名角色在正文和服装档案未说明时的补充设计；不会覆盖已有服装或当前穿着。</p>
+                        <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">默认跟随整本小说设置；也可以单独覆盖。只影响正文和服装档案未说明的细节。</p>
                       </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         {([
+                          { value: 'inherit', label: '跟随小说设置', description: '使用本书统一倾向' },
                           { value: 'conservative', label: '保守', description: '端庄、覆盖度较高' },
                           { value: 'moderate', label: '适中', description: '兼顾设定与美感' },
                           { value: 'open', label: '开放', description: '更性感、较高露肤度' },
                         ] as const).map((option) => {
-                          const selected = (char.clothingStylePreference || 'moderate') === option.value;
+                          const selected = option.value === 'inherit'
+                            ? !char.clothingStylePreference
+                            : char.clothingStylePreference === option.value;
                           return (
                             <button
                               key={option.value}
                               type="button"
-                              onClick={() => updateChar({ clothingStylePreference: option.value })}
+                              onClick={() => updateChar({ clothingStylePreference: option.value === 'inherit' ? undefined : option.value })}
                               aria-pressed={selected}
                               className={`min-w-0 flex items-start gap-2 rounded-lg border p-3 text-left transition-colors ${
                                 selected
@@ -2827,6 +2830,50 @@ export function ConfigView(props: ConfigViewProps) {
                 </button>
               )}
             </div>
+
+            {activeCharBook && (
+              <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 space-y-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-[var(--text-primary)]">整本小说的服装风格</h3>
+                  <p className="mt-1 text-xs leading-relaxed text-[var(--text-muted)]">作为《{activeCharBook.title}》所有角色的默认倾向。角色卡单独设置后，以角色卡为准；正文和已有服装档案始终优先。</p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {([
+                    { value: 'conservative', label: '保守', description: '端庄、覆盖度较高' },
+                    { value: 'moderate', label: '适中', description: '兼顾设定与美感' },
+                    { value: 'open', label: '开放', description: '更性感、较高露肤度' },
+                  ] as const).map((option) => {
+                    const selected = (readerSettings.bookClothingStylePreferences?.[activeCharBook.id] || 'moderate') === option.value;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        onClick={() => onSetReaderSettings({
+                          bookClothingStylePreferences: {
+                            ...(readerSettings.bookClothingStylePreferences || {}),
+                            [activeCharBook.id]: option.value,
+                          },
+                        })}
+                        aria-pressed={selected}
+                        className={`min-w-0 flex items-start gap-2 rounded-lg border p-3 text-left transition-colors ${
+                          selected
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                            : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] hover:border-[var(--accent)]'
+                        }`}
+                      >
+                        <span className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
+                          selected ? 'border-[var(--accent)] bg-[var(--accent)] text-white' : 'border-[var(--text-muted)]'
+                        }`}>{selected ? <Check className="h-3 w-3" /> : null}</span>
+                        <span className="min-w-0">
+                          <span className="block text-xs font-medium">{option.label}</span>
+                          <span className="mt-0.5 block text-[11px] leading-snug text-[var(--text-muted)]">{option.description}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
 
             {/* AI Auto-Extract / Update Characters scoped to current novel */}
             {activeCharBook && (
