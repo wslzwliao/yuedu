@@ -812,7 +812,7 @@ export function buildDirectRawPrompt(params: {
       const appearance = c.appearanceTags.trim();
       const visualText = c.visualTextDetails?.trim();
       const visualTextPrompt = visualText
-        ? `fixed visible tattoo/mark lettering, preserve exact wording and placement, render only when the body area is actually visible (never through clothing): ${visualText}`
+        ? `one unified fixed tattoo/mark design (keep all described parts connected as a single design; do not split its central shape, extensions, inner structure or decorative elements into separate tattoos/crests), preserve exact wording, shape and placement, render only when the body area is actually visible (never through clothing): ${visualText}`
         : '';
       return [appearance, visualTextPrompt].filter(Boolean).join(', ');
     })
