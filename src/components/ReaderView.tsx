@@ -3241,9 +3241,9 @@ export function ReaderView({
             <button
               type="button"
               onClick={() => setAgeBodySettingsOpen(true)}
-              title="年龄与体型一致性设置"
-              aria-label="年龄与体型一致性设置"
-              className={`min-h-[40px] min-w-[40px] px-2 rounded-lg text-base hover:bg-[var(--bg-subtle)] flex items-center justify-center ${readerSettings.ageBodyConsistencyEnabled !== false ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'}`}
+              title="角色一致性设置"
+              aria-label="角色一致性设置"
+              className={`min-h-[40px] min-w-[40px] px-2 rounded-lg text-base hover:bg-[var(--bg-subtle)] flex items-center justify-center ${readerSettings.ageBodyConsistencyEnabled !== false || readerSettings.spatialRelationGuidanceEnabled !== false ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'}`}
             >
               <span aria-hidden="true">🔞</span>
             </button>
@@ -3265,8 +3265,8 @@ export function ReaderView({
           >
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h2 id="age-body-settings-title" className="text-base font-semibold">年龄与体型一致性</h2>
-                <p className="mt-1 text-xs leading-5 text-[var(--text-secondary)]">根据正文、角色卡和已有记忆中的明确资料，检查提示词是否擅自改变角色年龄或体型。</p>
+                <h2 id="age-body-settings-title" className="text-base font-semibold">角色一致性设置</h2>
+                <p className="mt-1 text-xs leading-5 text-[var(--text-secondary)]">分别控制年龄与体型复核，以及人物姿势、站位和比例约束。</p>
               </div>
               <button type="button" onClick={() => setAgeBodySettingsOpen(false)} aria-label="关闭" className="h-8 w-8 shrink-0 rounded-lg hover:bg-[var(--bg-subtle)] flex items-center justify-center">
                 <X className="w-4 h-4" />
@@ -3286,6 +3286,22 @@ export function ReaderView({
                 type="checkbox"
                 checked={readerSettings.ageBodyConsistencyEnabled !== false}
                 onChange={(event) => onUpdateReaderSettings({ ageBodyConsistencyEnabled: event.target.checked })}
+                className="h-5 w-5 shrink-0 accent-[var(--accent)]"
+              />
+            </label>
+            <div className="rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] p-3 space-y-2 text-xs leading-5 text-[var(--text-secondary)]">
+              <p>人物姿势与空间关系约束只会在提示词中补充人物动作、朝向、前后左右位置、接触支撑和明确体型差等规则，不会额外调用模型。</p>
+              <p>关闭后，这组规则及对应的角色体型比例资料不再注入提示词；年龄与体型复核开关仍独立生效。</p>
+            </div>
+            <label className="flex items-center justify-between gap-4 rounded-xl border border-[var(--border-hairline)] p-3">
+              <span className="min-w-0">
+                <span className="block text-sm font-medium">启用人物姿势与空间关系约束</span>
+                <span className="block mt-0.5 text-xs text-[var(--text-muted)]">控制姿势、站位、体型差与连续分镜位置规则</span>
+              </span>
+              <input
+                type="checkbox"
+                checked={readerSettings.spatialRelationGuidanceEnabled !== false}
+                onChange={(event) => onUpdateReaderSettings({ spatialRelationGuidanceEnabled: event.target.checked })}
                 className="h-5 w-5 shrink-0 accent-[var(--accent)]"
               />
             </label>
