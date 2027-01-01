@@ -79,9 +79,19 @@ assert.equal(
   'a scheme must use its own bound endpoint instead of the global active endpoint'
 );
 assert.equal(
-  resolveSchemeEndpoint({ endpointId: 'ep-disabled' }, previewEndpoints, 'ep-style-a'),
+  resolveSchemeEndpoint({ endpointId: 'ep-disabled' }, previewEndpoints, 'ep-style-a')?.id,
+  'ep-style-a',
+  'a disabled bound endpoint should fall back to the selected usable API without changing the saved binding'
+);
+assert.equal(
+  resolveSchemeEndpoint({ endpointId: 'ep-removed' }, previewEndpoints)?.id,
+  'ep-style-a',
+  'a removed bound endpoint should fall back to the first usable API'
+);
+assert.equal(
+  resolveSchemeEndpoint({ endpointId: 'ep-disabled' }, previewEndpoints.filter((endpoint) => !endpoint.enabled)),
   undefined,
-  'a disabled bound endpoint must not silently fall back to another API'
+  'a missing usable fallback must remain unresolved'
 );
 assert.equal(
   resolveSchemeEndpoint({}, previewEndpoints, 'ep-style-b')?.id,
