@@ -350,7 +350,7 @@ export function generateAutoChapterPayloads(params: {
 export function renderOutfitTimelineAt(memory: ChapterMemory | undefined, paragraphIndex: number, matchedCharacters: CharacterCard[]): string {
   const timeline = memory?.outfitTimeline || [];
   if (!timeline.length) return '';
-  const normalize = (value: string) => value.toLocaleLowerCase().replace(/[\\s\\p{P}\\p{S}]+/gu, '');
+  const normalize = (value: string) => value.toLocaleLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
   const names = new Set(matchedCharacters.flatMap((card) => [card.name, ...card.aliases]).map(normalize).filter(Boolean));
   if (!names.size) return '';
   const latest = new Map<string, typeof timeline[number]>();
