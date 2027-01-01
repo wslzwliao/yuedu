@@ -441,6 +441,7 @@ class ImageQueueManager {
           contextCandidates,
           chapterCastHint,
           scheme,
+          clothingStylePreference: input.readerSettings?.clothingStylePreference || 'moderate',
         });
 
         if (compiledBase.length === 0) {
