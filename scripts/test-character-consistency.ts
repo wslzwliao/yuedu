@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { parseTwinTailCharacterAppearanceUpdates } from '../src/lib/characterExtractor';
+import { CHARACTER_SPATIAL_RELATION_INSTRUCTION, compilePresetMessages } from '../src/lib/promptBuilder';
 import {
   buildCharacterConsistencyAuditMessages,
   buildCharacterConsistencyReference,
@@ -130,4 +131,25 @@ assert.equal(syncedAgeCorrection[0]?.appearanceTags, 'teenage girl, petite, silv
 const auditMessages = buildCharacterConsistencyAuditMessages(reference.text, originalStoryboard);
 assert.equal(auditMessages.length, 2);
 assert.match(auditMessages[0].content, /不得为了通过审核改变年龄/);
+assert.match(CHARACTER_SPATIAL_RELATION_INSTRUCTION, /前后、左右、高低、远近/);
+assert.match(CHARACTER_SPATIAL_RELATION_INSTRUCTION, /体型差与比例/);
+assert.match(CHARACTER_SPATIAL_RELATION_INSTRUCTION, /没有明确依据时，不推测/);
+const spatialMessages = compilePresetMessages({
+  preset: { blocks: [] } as never,
+  promptMode: 'tags',
+  selection: '阿澄站在高大的守卫身旁。',
+  context: '',
+  matchedCharacters: [{
+    ...character,
+    appearanceDescriptionZh: '身材娇小，身高较矮。',
+  }, {
+    id: 'c2', name: '守卫', aliases: [],
+    appearanceTags: 'tall, broad-shouldered, muscular build',
+    appearanceDescriptionZh: '身材高大，肩膀宽阔。',
+  }],
+  scheme: {} as never,
+});
+assert.ok(spatialMessages.some((message) => message.content.includes('人物姿势与空间关系约束')));
+assert.ok(spatialMessages.some((message) => message.content.includes('身材娇小') && message.content.includes('身材高大')));
+
 console.log('Character consistency checks passed.');
