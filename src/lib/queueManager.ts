@@ -444,6 +444,7 @@ class ImageQueueManager {
           chapterCastHint,
           scheme,
           novelClothingStylePreference: input.readerSettings?.bookClothingStylePreferences?.[input.book.id] || 'moderate',
+          spatialRelationGuidanceEnabled: input.readerSettings?.spatialRelationGuidanceEnabled !== false,
         });
 
         if (compiledBase.length === 0) {
