@@ -175,7 +175,7 @@ export function prepareTwinTailClientBody(
     } catch { return 'auto'; }
   })();
   const isGemini4Profile = ['4a', '4h', 'he', '4c', '4n'].includes(manualProfile)
-    || /gemini[-_.\\s]*4/i.test(input.model);
+    || /gemini[-_.\s]*4/i.test(input.model);
   const isBaiBaiImageTag = isTwinTailBaiBaiImageRequest(
     input.messages as unknown as PipelineMessage[],
     input.model,
