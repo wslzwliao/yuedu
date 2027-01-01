@@ -22,6 +22,14 @@ assert.equal(reference.hasExplicitAgeOrBodyFacts, true);
 assert.match(reference.text, /十六岁/);
 assert.match(reference.text, /娇小纤细/);
 
+const adjacentEvidence = buildCharacterConsistencyReference(
+  '阿澄望向窗外。她今年十六岁，身材娇小纤细。',
+  [{ ...character, appearanceTags: '1girl, silver hair', appearanceDescriptionZh: '', note: '' }],
+);
+assert.equal(adjacentEvidence.hasExplicitAgeOrBodyFacts, true);
+assert.match(adjacentEvidence.text, /十六岁/);
+
+
 const unknown = buildCharacterConsistencyReference('阿澄望向窗外。', [{
   ...character,
   appearanceTags: '1girl, silver hair',
