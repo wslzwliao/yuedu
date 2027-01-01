@@ -366,6 +366,10 @@ try {
   assert.equal(manualProfileDiagnostic?.providerModel, 'provider-alias-2026', 'diagnostic preserves the actual provider model ID');
   assert.equal(manualProfileDiagnostic?.classifierModel, 'gemini-4-hydrogen', 'diagnostic exposes the classifier-only model alias');
   assert.equal(manualProfileDiagnostic?.manualProfileOverride, '4h', 'diagnostic records the selected manual profile');
+  assert.equal(manualProfileDiagnostic?.outputLimitBefore, 4096, 'diagnostic records the original output-token limit');
+  assert.equal(manualProfileDiagnostic?.outputLimitAfter, 65536, 'diagnostic records TwinTail-adjusted output-token limit');
+  assert.equal(manualProfileDiagnostic?.outputLimitChanged, true, 'diagnostic flags an output-token limit adjustment');
+  assert.ok(String(manualProfileDiagnostic?.detail).includes('maxTokens=4096->65536'), 'diagnostic detail compares pre/post output limits');
   assert.ok(String(manualProfileDiagnostic?.detail).includes('providerModel=provider-alias-2026'));
   assert.ok(String(manualProfileDiagnostic?.detail).includes('manualProfileOverride=4h'));
   modelProfileOverride = 'auto';
