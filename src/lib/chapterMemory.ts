@@ -36,6 +36,17 @@ export function normalizeChapterMemory(input: unknown): ChapterMemory | null {
       ? [{ paragraphIndex, summary, reason: cleanText(moment.reason, 200), sceneKey: cleanText(moment.sceneKey, 160) }]
       : [];
   }) : [];
+  const outfitTimeline = Array.isArray(row.outfitTimeline) ? row.outfitTimeline.slice(0, 80).flatMap((item) => {
+    if (!item || typeof item !== 'object') return [];
+    const change = item as Record<string, unknown>;
+    const paragraphIndex = Number(change.paragraphIndex);
+    const characterName = cleanText(change.characterName, 120);
+    const outfit = cleanText(change.outfit, 600);
+    const description = cleanText(change.change, 300);
+    return Number.isInteger(paragraphIndex) && paragraphIndex >= 0 && characterName && (outfit || description)
+      ? [{ paragraphIndex, characterName, outfit, change: description, evidence: cleanText(change.evidence, 300) }]
+      : [];
+  }).sort((a, b) => a.paragraphIndex - b.paragraphIndex) : [];
   const illustrationHistory = Array.isArray(row.illustrationHistory) ? row.illustrationHistory.slice(-MAX_ITEMS).flatMap((item) => {
     if (!item || typeof item !== 'object') return [];
     const image = item as Record<string, unknown>;
@@ -52,7 +63,7 @@ export function normalizeChapterMemory(input: unknown): ChapterMemory | null {
     chapterTitle: cleanText(row.chapterTitle, 240), version: 1, status,
     summary: cleanText(row.summary, MAX_SUMMARY),
     keyEvents: stringList(row.keyEvents, MAX_ITEMS, 400),
-    characters, scenes, visualMoments, fantasyElements: stringList(row.fantasyElements, 16, 300), illustrationHistory,
+    characters, scenes, visualMoments, outfitTimeline, fantasyElements: stringList(row.fantasyElements, 16, 300), illustrationHistory,
     sourceContentHash: cleanText(row.sourceContentHash, 160) || undefined,
     generatedAt: Number(row.generatedAt) || undefined,
     updatedAt: Number(row.updatedAt) || Date.now(),
@@ -64,7 +75,7 @@ export function createEmptyChapterMemory(chapter: Chapter): ChapterMemory {
     id: chapter.id, bookId: chapter.bookId, chapterId: chapter.id,
     chapterIndex: chapter.index, chapterTitle: chapter.title, version: 1,
     status: 'empty', summary: '', keyEvents: [], characters: [], scenes: [],
-    visualMoments: [], fantasyElements: [], illustrationHistory: [], updatedAt: Date.now(),
+    visualMoments: [], outfitTimeline: [], fantasyElements: [], illustrationHistory: [], updatedAt: Date.now(),
   };
 }
 
@@ -152,6 +163,7 @@ export function buildChapterMemoryFromIllustrationSelections(
     keyEvents,
     characters: [...mergedCharacters.values()].slice(0, MAX_ITEMS),
     visualMoments,
+    outfitTimeline: previous?.outfitTimeline || [],
     fantasyElements,
     illustrationHistory: previous?.illustrationHistory || [],
     sourceContentHash: hashChapterContent(chapter),
@@ -179,6 +191,7 @@ export function renderChapterMemoryContext(memories: ChapterMemory[], maxChars =
       memory.keyEvents.length ? '事件：' + memory.keyEvents.slice(0, 8).join('；') : '',
       memory.characters.length ? '人物：' + memory.characters.slice(0, 12).map((item) => item.name + (item.state ? '（' + item.state + '）' : '')).join('、') : '',
       memory.scenes.length ? '场景：' + memory.scenes.slice(0, 8).map((item) => item.location + (item.mood ? '（' + item.mood + '）' : '')).join('、') : '',
+      memory.outfitTimeline?.length ? '本章服装/可见状态时间线：' + memory.outfitTimeline.slice(0, 24).map((item) => '段落' + item.paragraphIndex + ' ' + item.characterName + '：' + item.outfit + (item.change ? '；' + item.change : '')).join('；') : '',
       memory.fantasyElements?.length ? '幻想/超自然视觉要素：' + memory.fantasyElements.slice(0, 10).join('；') : '',
     ].filter(Boolean).join('\n');
     if (chunk) chunks.push(chunk);
