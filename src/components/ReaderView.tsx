@@ -28,6 +28,7 @@ import {
   filterAutoPayloadsByMinGap,
   generateAutoChapterPayloadsWithMemory,
   generateAutoParagraphPayloadWithMemory,
+  renderOutfitTimelineAt,
   type AutoEnqueuePayload,
 } from '../lib/autoIllustrator';
 import { compressBackgroundImageFile } from '../lib/imageCompress';
@@ -4269,10 +4270,14 @@ export function ReaderView({
                   onClick={() => {
                     const pref = (readerSettings.manualGenPreference || '').trim();
                     const pickedText = effectiveText;
-                    const matchedCharacterIds = matchCharactersInText(pickedText, characters, book.id).map((character) => character.id);
+                    const matchedCharacters = matchCharactersInText(pickedText, characters, book.id);
+                    const matchedCharacterIds = matchedCharacters.map((character) => character.id);
+                    const outfitContext = readerSettings.chapterMemoryEnabled
+                      ? renderOutfitTimelineAt(chapterMemories.find((item) => item.chapterId === chapter.id), anchorParaIdx, matchedCharacters)
+                      : '';
                     closeSelectionModal();
                     void persistChapterIllustrationMemory(chapter, [{ paragraphIndex: anchorParaIdx, rawSelection: pickedText, characterIds: matchedCharacterIds }], 'manual-selection');
-                    onEnqueueFromSelection(chapter, anchorParaIdx, pickedText, pref || undefined);
+                    onEnqueueFromSelection(chapter, anchorParaIdx, pickedText, [pref, outfitContext].filter(Boolean).join('\n\n') || undefined);
                     showAutoToast(usingFreeSel ? '已按划选文字转入后台生成' : '已转入后台自动生成');
                   }}
                   className="flex-1 min-w-[140px] h-11 px-4 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-medium flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40"
