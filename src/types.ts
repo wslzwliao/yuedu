@@ -314,6 +314,8 @@ export interface ReaderSettings {
   autoGenSelectionMode?: 'visual' | 'ai' | 'hybrid';
   /** Whether compact per-chapter narrative memories may be read/updated. */
   chapterMemoryEnabled?: boolean;
+  /** Whether to run the optional post-generation age/body consistency audit. */
+  ageBodyConsistencyEnabled?: boolean;
   /** Long chapters are only scanned up to this many source characters in automatic mode. */
   autoGenMaxSearchChars?: number;
   /** Page-turn selection scans a much smaller local window for a single illustration. */
