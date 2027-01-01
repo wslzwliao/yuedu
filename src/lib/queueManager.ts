@@ -534,6 +534,7 @@ class ImageQueueManager {
                   presetId: preset?.id,
                   caller: sourceLabel,
                   twinTailToolTransport: twinTailToolTransportActive,
+                  twinTailBaiBaiImageMaxTokens: cloudConfig.twinTailBaiBaiImageMaxTokens,
                   bypassTwinTail: !applyTwinTailStoryboardFlow,
                 });
                 twinTailRequestId = twinTailPrepared.requestId;
