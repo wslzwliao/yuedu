@@ -533,6 +533,7 @@ class ImageQueueManager {
                   presetId: preset?.id,
                   caller: sourceLabel,
                   twinTailToolTransport: twinTailToolTransportActive,
+                  bypassTwinTail: !applyTwinTailStoryboardFlow,
                 });
                 twinTailRequestId = twinTailPrepared.requestId;
                 return {
@@ -639,7 +640,7 @@ class ImageQueueManager {
             const auditMessages = buildCharacterConsistencyAuditMessages(characterConsistencyReference.text, rawOutput);
             const auditedOutput = await callProxy(
               auditMessages as typeof compiledMessages,
-              2400,
+              6000,
               true,
               '角色年龄体型一致性复核',
               false
