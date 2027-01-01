@@ -260,6 +260,7 @@ export function compilePresetMessages(params: {
   contextCandidates?: CharacterCard[];
   chapterCastHint?: string;
   scheme: ImageScheme;
+  clothingStylePreference?: 'conservative' | 'moderate' | 'open';
 }): CompiledMessage[] {
   const {
     preset,
@@ -270,6 +271,7 @@ export function compilePresetMessages(params: {
     contextCandidates = [],
     chapterCastHint = '',
     scheme,
+    clothingStylePreference = 'moderate',
   } = params;
 
   const sections: string[] = [];
@@ -313,6 +315,20 @@ export function compilePresetMessages(params: {
       content: renderPresetTemplate(block.content, vars, promptMode),
     }))
     .filter((m) => m.content.length > 0);
+
+  const clothingStyleGuidance: Record<'conservative' | 'moderate' | 'open', string> = {
+    conservative: '服装补充倾向：保守。仅在正文和角色档案未规定的细节上，优先端庄、完整、覆盖度较高的设计；避免主动增加透视、暴露、内衣化或刻意强调身体曲线的元素。',
+    moderate: '服装补充倾向：适中。仅在正文和角色档案未规定的细节上，兼顾角色身份、场景功能与审美，可采用适度露肤、贴身剪裁或装饰性设计，但不为追求性感而重设计既有服装。',
+    open: '服装补充倾向：开放。仅在正文和角色档案未规定的细节上，可偏向更性感、开放式或较高露肤度的服装设计，例如露肩、露背、开衩或轻薄材质；不得因此自动改变既有服装、添加正文未要求的脱衣动作，或将服装倾向等同于画面必须出现裸露/性行为。',
+  };
+  compiled.push({
+    role: 'user',
+    content: [
+      '【全局服装风格倾向｜仅用于未明确部分】',
+      clothingStyleGuidance[clothingStylePreference],
+      '严格优先遵循目标正文明确描述、角色服装档案以及最近确认的当前穿着记忆。若已有服装结构或具体部件，不得按此倾向重新设计、删改或替换；只对确实未定义的细节作有限补充。此倾向不改变角色年龄、身份、体型、固定外貌、固定印记或剧情动作。',
+    ].join('\\n'),
+  });
 
   const outfitCharacters = matchedCharacters.filter((character) => (character.outfits || []).length > 0);
   if (outfitCharacters.length > 0) {
